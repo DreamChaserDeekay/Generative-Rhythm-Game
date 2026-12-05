@@ -1227,7 +1227,7 @@ function KeysPanel({
           </div>
         </div>
         <p className="settings-note">
-          건너뛰기는 첫 노트가 5초 넘게 남았을 때만 동작해 FEVER와 같은 키를 씁니다. Shift를 누른 채 다른 키를 누르면, Shift와 함께 지정한 기능이 없을 때 그 키의 기능이 동작합니다.
+          건너뛰기는 첫 노트가 3.5초 넘게 남았을 때와 마지막 노트 뒤로 곡이 2초 넘게 남았을 때 동작하며 FEVER와 같은 키를 씁니다. Shift를 누른 채 다른 키를 누르면, Shift와 함께 지정한 기능이 없을 때 그 키의 기능이 동작합니다.
         </p>
         {PLAY_ACTIONS.filter((a) => shared.has(a) || enabledKeyModes.some((m) => laneKeysFor(settings, m).some((code) => laneTakes(code, playKeys[a])))).map((action) => {
           const modes = enabledKeyModes.filter((m) => laneKeysFor(settings, m).some((code) => laneTakes(code, playKeys[action])));
@@ -1254,7 +1254,7 @@ type PadCapture = { kind: 'lane'; mode: KeyModeId; lane: number; run: boolean } 
 const PAD_PLAY_LABELS: Record<PadPlayButton, [string, string]> = {
   start: ['Start', '짧게 누르면 일시정지 · 누른 채 레인 1·2로 노트 속도 −/+, 3·4로 노트 등장 위치 −/+'],
   select: ['Select', `Start와 함께 ${RETRY_HOLD_MS / 1000}초 누르면 다시 하기`],
-  fever: ['FEVER', '수동 FEVER, 첫 노트가 멀면 인트로 건너뛰기'],
+  fever: ['FEVER', '수동 FEVER, 첫 노트가 멀거나 마지막 노트 뒤로 곡이 길면 건너뛰기'],
 };
 const MENU_LABELS: Record<MenuButton, string> = { ok: '결정', back: '취소', up: '위', down: '아래', left: '왼쪽', right: '오른쪽', options: '옵션', retry: '다시 하기' };
 const MENU_DIRECTIONS: ReadonlySet<MenuButton> = new Set(['up', 'down', 'left', 'right']);
