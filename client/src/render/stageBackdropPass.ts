@@ -430,12 +430,14 @@ export class StageBackdropPass {
     perfNow: number,
     moving: boolean,
     emissiveScale: number,
+    tapeStop = 0,
   ): void {
     if (this.disposed) return;
     const since = Number.isNaN(this.lastPerf) ? 0 : Math.max(0, perfNow - this.lastPerf);
     const dt = Math.min(100, since);
     this.lastPerf = perfNow;
-    if (moving) this.flow += (dt / 1000) * s.speed;
+    const flowScale = Math.max(0.04, 1 - Math.min(1, Math.max(0, tapeStop)) * 0.96);
+    if (moving && !this.options.still) this.flow += (dt / 1000) * s.speed * flowScale;
 
     const u = this.material.uniforms;
     const { main, second, accent } = this.palette;

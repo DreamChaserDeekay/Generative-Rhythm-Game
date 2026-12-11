@@ -8,9 +8,11 @@ import { StageBackdropPass, type BackdropPassOptions } from './stageBackdropPass
 import { HitVfxSystem, MISS_COLOR, type HitGrade } from './hitVfx';
 import { JudgeRippleFx } from './judgeRippleFx';
 import { CyberStage3D, type CyberStageStats } from './cyberStage';
+import { FxRibbon3D, type FxVisualStats } from './fxRibbon3d';
 import { createKeyBeamMaterial } from './keyBeamFx';
 import { createVfxTextures, type VfxTextureSet } from './vfxTextures';
 import type { AudioReactorFrame } from '../audio/audioReactor';
+import type { FxVisual } from '../audio/fxRack';
 import type { StageDirective } from '../stage/aiDirector';
 import type { StageState } from '../stage/sample';
 import type { StageFrame } from './stageFx';
@@ -367,6 +369,8 @@ export interface PostStageFrame {
   audio?: AudioReactorFrame | null;
   /** Phase 3 per-song AI Stage Director section directive (optional). */
   directive?: StageDirective | null;
+  /** Phase 4 live audio FX visual snapshot (`fx.visualAt(songNow)`, optional). */
+  fx?: FxVisual | null;
 }
 
 export interface TrackFrame {
@@ -871,6 +875,8 @@ export class TrackRenderer {
   private readonly judgeRipple: JudgeRippleFx;
   /** Phase 3 outer-track 3D cyber arena stage (spotlights/lasers, neon gates, 3D EQ pillars, 3D warp beams, rail underglow). */
   private readonly cyberStage: CyberStage3D;
+  /** Phase 4 3D side FX energy ribbons & outer plasma arcs synchronized to `FxRack.visualAt`. */
+  private readonly fxRibbon: FxRibbon3D;
   private readonly beamMats: THREE.RawShaderMaterial[] = [];
   private clipFarWorldZ = -1e4;
   private clipNearWorldZ = 1e4;
@@ -886,9 +892,19 @@ export class TrackRenderer {
     cssHeight: 720,
     perfNow: 0,
     moving: false,
+    fx: null,
   };
   /** Cached dataset telemetry values so DOM attributes are written only when they change. */
-  private readonly lastPostData = { chroma: '', invert: '', flash: '', backdropPx: '', cyberStage: '', stageArch: '', stageWarp: '' };
+  private readonly lastPostData = {
+    chroma: '',
+    invert: '',
+    flash: '',
+    backdropPx: '',
+    cyberStage: '',
+    stageArch: '',
+    stageWarp: '',
+    fxVisual: '__unset__',
+  };
   private readonly barLines: boolean;
   private readonly fitWidth: number | null;
   private readonly noteGeometry: THREE.BufferGeometry;
@@ -1225,6 +1241,13 @@ export class TrackRenderer {
     this.judgeGroup.add(this.judgeRipple.sceneMesh);
     this.bloomScene.add(this.judgeRipple.bloomMesh);
     this.cyberStage = new CyberStage3D(this.scene, this.bloomScene, this.vfxTextures, {
+      trackWidth: this.geometry.width,
+      trackLength: this.geometry.length,
+      railOuter: this.railPx * PX,
+      reducedFlash: this.reducedFlash,
+      still: this.stillMotion,
+    });
+    this.fxRibbon = new FxRibbon3D(this.scene, this.bloomScene, this.vfxTextures, {
       trackWidth: this.geometry.width,
       trackLength: this.geometry.length,
       railOuter: this.railPx * PX,
@@ -1835,6 +1858,12 @@ export class TrackRenderer {
     this.hitVfx.reset();
     this.judgeRipple.reset();
     this.cyberStage.reset();
+    this.fxRibbon.reset();
+  }
+
+  /** Telemetry snapshot of Phase 4 3D side FX energy ribbons & plasma arcs (for verification/tests). */
+  get fxVisualStats(): FxVisualStats {
+    return this.fxRibbon.stats;
   }
 
   /** Telemetry snapshot of Phase 3 outer-track 3D cyber arena & 3D warp beams (for verification/tests). */
@@ -2038,6 +2067,15 @@ export class TrackRenderer {
           this.pageCanvas.dataset.stageWarp = csWarp;
         }
 
+        const fxVisual = frame.post?.fx ?? null;
+        this.fxRibbon.update(fxVisual, perfNow, this.post.active, this.post.profile.emissiveScale, this.post.profile.quality);
+        const fxs = this.fxRibbon.stats;
+        const fxTag = fxs.active ? `${fxs.leftKind}:${fxs.rightKind}` : '';
+        if (fxTag !== this.lastPostData.fxVisual) {
+          this.lastPostData.fxVisual = fxTag;
+          this.pageCanvas.dataset.fxVisual = fxTag;
+        }
+
         if (this.post.active) {
           const end = this.trackEndNow();
           const cx = Math.min(2.5, Math.max(-1.5, end.x));
@@ -2053,8 +2091,9 @@ export class TrackRenderer {
           p.cssHeight = this.cssHeight;
           p.perfNow = perfNow;
           p.moving = frame.post?.moving ?? false;
+          p.fx = fxVisual;
 
-          // Step 1: Render integrated HDR backdrop (with backdrop-only shockwave) into capped backdropTarget
+          // Step 1: Render integrated HDR backdrop (with backdrop-only shockwave & FX tape-stop flow) into capped backdropTarget
           let drewBackdrop = false;
           if (hasBackdrop && this.backdropPass && postState && this.post.beginBackdrop(this.renderer)) {
             this.backdropPass.setCenter(end.x, end.y);
@@ -2065,6 +2104,7 @@ export class TrackRenderer {
               perfNow,
               p.moving,
               this.post.profile.emissiveScale,
+              fxVisual?.tapeStop ?? 0,
             );
             drewBackdrop = true;
           }
@@ -2734,6 +2774,7 @@ export class TrackRenderer {
     this.hitVfx.dispose();
     this.judgeRipple.dispose();
     this.cyberStage.dispose();
+    this.fxRibbon.dispose();
     this.scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Sprite) {
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];

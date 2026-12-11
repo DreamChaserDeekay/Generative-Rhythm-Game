@@ -8,9 +8,11 @@ import {
   KAWASE_DOWN_FRAGMENT,
   KAWASE_UP_FRAGMENT,
   backdropTargetSize,
+  fxScreenParams,
   isSoftwareRendererName,
   neutralHybridToneMap,
   postProfileFor,
+  restFxScreenState,
   shockwaveParams,
 } from './postFx';
 import { INTEGRATED_BACKDROP_FRAGMENT } from './stageBackdropPass';
@@ -176,5 +178,46 @@ describe('GLSL 300 es split-pass shader invariants', () => {
     expect(BACKDROP_DISPLAY_FRAGMENT).toContain('ditherTri');
     expect(BLOOM_OVERLAY_FRAGMENT).toContain('clamp(uv + pxShift, vec2(0.001), vec2(0.999))');
     expect(BLOOM_OVERLAY_FRAGMENT).toContain('toneMapBloom');
+  });
+
+  it('maps Phase 4 FxVisual into backdrop-only GPU post params while suppressing glitch/strobe under reducedFlash & still', () => {
+    const out = restFxScreenState();
+    expect(fxScreenParams(null, false, false, out)).toEqual(restFxScreenState());
+
+    const active = {
+      kinds: ['filter', 'retrigger', 'gate'] as ('filter' | 'retrigger' | 'gate')[],
+      lowpass: 0.9,
+      highpass: 0,
+      gate: 1,
+      retrigger: 1,
+      slice: 2,
+      slicePhase: 0.25,
+      sweep: 0.7,
+      bitcrush: 0,
+      echo: 0,
+      sidechain: 0.6,
+      tapeStop: 0,
+    };
+
+    const norm = fxScreenParams(active, false, false, out);
+    expect(norm.lowpass).toBeCloseTo(0.9, 4);
+    expect(norm.retrigger).toBe(1);
+    expect(norm.slice).toBe(2);
+    expect(norm.gate).toBe(1);
+    expect(norm.chromaBoostPx).toBeGreaterThan(2);
+
+    const rf = fxScreenParams(active, true, false, out);
+    expect(rf.retrigger).toBe(0);
+    expect(rf.gate).toBe(0);
+    expect(rf.chromaBoostPx).toBe(0);
+    expect(rf.lowpass).toBeCloseTo(0.9, 4);
+
+    const st = fxScreenParams(active, false, true, out);
+    expect(st.retrigger).toBe(0);
+    expect(st.gate).toBe(0);
+    expect(st.sweep).toBe(0);
+    expect(st.sidechain).toBe(0);
+    expect(st.chromaBoostPx).toBe(0);
+    expect(st.lowpass).toBeCloseTo(0.45, 4);
   });
 });

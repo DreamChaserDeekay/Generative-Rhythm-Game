@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { FxVisual } from '../audio/fxRack';
 import { PaceWatch } from '../stage/backdrop';
 import { stageLook, type StageLook } from '../stage/layers';
 import type { StageState } from '../stage/sample';
@@ -178,6 +179,95 @@ export interface PostFrameParams {
   perfNow: number;
   /** Whether gameplay is actively advancing (pace watch only steps down while running). */
   moving: boolean;
+  /** Phase 4 live FX audio visual snapshot (`fx.visualAt(songNow)`), optional. */
+  fx?: FxVisual | null;
+}
+
+/** Sanitized GPU backdrop FX state computed from `FxVisual` with WCAG / `reducedFlash` / `still` guarantees. */
+export interface FxScreenState {
+  lowpass: number;
+  highpass: number;
+  tapeStop: number;
+  bitcrush: number;
+  sweep: number;
+  sidechain: number;
+  echo: number;
+  gate: number;
+  retrigger: number;
+  slice: number;
+  slicePhase: number;
+  chromaBoostPx: number;
+}
+
+export function restFxScreenState(): FxScreenState {
+  return {
+    lowpass: 0,
+    highpass: 0,
+    tapeStop: 0,
+    bitcrush: 0,
+    sweep: 0,
+    sidechain: 0,
+    echo: 0,
+    gate: 0,
+    retrigger: 0,
+    slice: 0,
+    slicePhase: 0,
+    chromaBoostPx: 0,
+  };
+}
+
+const clamp01 = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x);
+
+/**
+ * Maps live `FxVisual` values to backdrop-only GPU post-processing parameters (zero heap allocation).
+ * Guarantees:
+ *   - 0 across all fields when `fx` is null or idle (exact bit-for-bit identity).
+ *   - `reducedFlash`: disables high-rate `gate`, `retrigger` glitch & chromatic fringe.
+ *   - `still`: freezes all dynamic oscillations (`sweep`, `sidechain`, `gate`, `retrigger`) to 0 and locks continuous FX steady.
+ */
+export function fxScreenParams(
+  fx: FxVisual | null | undefined,
+  reducedFlash: boolean,
+  still: boolean,
+  out: FxScreenState = restFxScreenState(),
+): FxScreenState {
+  out.lowpass = 0;
+  out.highpass = 0;
+  out.tapeStop = 0;
+  out.bitcrush = 0;
+  out.sweep = 0;
+  out.sidechain = 0;
+  out.echo = 0;
+  out.gate = 0;
+  out.retrigger = 0;
+  out.slice = 0;
+  out.slicePhase = 0;
+  out.chromaBoostPx = 0;
+  if (!fx) return out;
+
+  const hasKinds = fx.kinds.length > 0;
+  if (!hasKinds && fx.echo <= 0.005) return out;
+
+  out.lowpass = still ? (fx.lowpass > 0.05 ? 0.45 : 0) : clamp01(fx.lowpass);
+  out.highpass = still ? (fx.highpass > 0.05 ? 0.45 : 0) : clamp01(fx.highpass);
+  out.tapeStop = still ? (fx.tapeStop > 0.05 ? 0.5 : 0) : clamp01(fx.tapeStop);
+  out.bitcrush = fx.bitcrush > 0.5 ? (reducedFlash ? 0.5 : 1) : 0;
+  out.echo = still ? (fx.echo > 0.05 ? 0.4 : 0) : clamp01(fx.echo);
+
+  if (!still) {
+    out.sweep = Math.max(-1, Math.min(1, fx.sweep)) * (reducedFlash ? 0.4 : 1);
+    out.sidechain = clamp01(fx.sidechain) * (reducedFlash ? 0.35 : 1);
+    if (!reducedFlash) {
+      out.gate = fx.gate > 0.5 ? 1 : 0;
+      if (fx.retrigger > 0.5) {
+        out.retrigger = 1;
+        out.slice = Math.max(0, fx.slice);
+        out.slicePhase = clamp01(fx.slicePhase);
+      }
+      out.chromaBoostPx = out.highpass * 1.6 + out.retrigger * (1 - out.slicePhase * 0.6) * 4.5 + Math.abs(out.sweep) * 1.4;
+    }
+  }
+  return out;
 }
 
 /** Computes backdrop-only radial shockwave refraction parameters from the stage's drop burst state. */
@@ -350,6 +440,10 @@ uniform float uChromaPx;
 uniform float uWash;
 uniform vec3 uWashColor;
 uniform float uVignette;
+uniform vec2 uFxCenter;
+uniform vec4 uFxFilter; // x=lowpass, y=highpass, z=tapeStop, w=bitcrush
+uniform vec4 uFxMod;    // x=sweep(-1..1), y=sidechain, z=echo, w=gate(0/1)
+uniform vec3 uFxGlitch; // x=retrigger(0/1), y=slice, z=slicePhase
 
 vec3 toneMapNeutralHybrid(vec3 color) {
   const float startCompression = 0.88;
@@ -362,6 +456,13 @@ vec3 toneMapNeutralHybrid(vec3 color) {
   color *= newPeak / peak;
   float g = 1.0 - 1.0 / (desaturation * (peak - newPeak) + 1.0);
   return mix(color, vec3(newPeak), g);
+}
+
+vec3 hueShiftLumSafe(vec3 c, float angle) {
+  const vec3 k = vec3(0.57735027);
+  float ca = cos(angle);
+  float sa = sin(angle);
+  return max(vec3(0.0), c * ca + cross(k, c) * sa + k * dot(k, c) * (1.0 - ca));
 }
 
 vec3 linearToSrgb(vec3 c) {
@@ -379,7 +480,51 @@ float ditherTri(vec2 fragCoord) {
 
 void main() {
   vec2 uv = vUv;
+  float lowpass = uFxFilter.x;
+  float highpass = uFxFilter.y;
+  float tapeStop = uFxFilter.z;
+  float bitcrush = uFxFilter.w;
+  float sweep = uFxMod.x;
+  float sidechain = uFxMod.y;
+  float echo = uFxMod.z;
+  float gate = uFxMod.w;
+  float retrigger = uFxGlitch.x;
+
+  // Phase 4 Backdrop-ONLY FX spatial transforms (3D track, notes & judge line render directly to screen untouched)
+  float fxScale = 1.0 - 0.16 * lowpass + 0.08 * highpass - 0.055 * sidechain;
+  if (abs(fxScale - 1.0) > 0.0005) {
+    uv = uFxCenter + (uv - uFxCenter) * fxScale;
+  }
+  if (abs(sweep) > 0.005) {
+    vec2 rel = uv - uFxCenter;
+    float dist = length(rel);
+    float ang = 0.075 * sweep * smoothstep(0.14, 0.68, dist);
+    float ca = cos(ang);
+    float sa = sin(ang);
+    uv = uFxCenter + mat2(ca, sa, -sa, ca) * rel;
+  }
+  if (tapeStop > 0.005) {
+    uv.y -= 0.038 * tapeStop;
+  }
+  if (retrigger > 0.005) {
+    // Luminance-neutral horizontal beat-slice glitch strictly on outer backdrop flanks (0 under reducedFlash/still)
+    float flank = smoothstep(0.14, 0.38, abs(vUv.x - 0.5));
+    float bandId = floor(vUv.y * 18.0);
+    float h = fract(sin(bandId * 91.7 + uFxGlitch.y * 37.3) * 43758.5453) * 2.0 - 1.0;
+    float punch = (1.0 - uFxGlitch.z * 0.65) * retrigger * flank;
+    uv.x += h * 0.032 * punch;
+  }
+  if (bitcrush > 0.005) {
+    vec2 grid = mix(vec2(160.0, 90.0), vec2(112.0, 63.0), bitcrush);
+    uv = (floor(clamp(uv, vec2(0.001), vec2(0.999)) * grid) + 0.5) / grid;
+  }
+  uv = clamp(uv, vec2(0.001), vec2(0.999));
+
   vec3 hdr = texture(uBackdrop, uv).rgb;
+  if (echo > 0.005) {
+    vec2 echoUv = clamp(uFxCenter + (uv - uFxCenter) * 0.91, vec2(0.001), vec2(0.999));
+    hdr = mix(hdr, texture(uBackdrop, echoUv).rgb, 0.28 * echo);
+  }
 
   // Edge-safe radial chromatic aberration on backdrop (zero at screen center, quadratic toward corners, clamped UVs)
   if (uChromaPx > 0.05) {
@@ -398,11 +543,35 @@ void main() {
   }
 
   vec3 mapped = linearToSrgb(toneMapNeutralHybrid(hdr));
+  if (abs(sweep) > 0.005) {
+    mapped = hueShiftLumSafe(mapped, sweep * 0.48);
+  }
+  if (highpass > 0.005) {
+    // Crisp airy cool cyan shift (luminance-bounded)
+    float y = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
+    mapped = mix(mapped, clamp(vec3(y * 0.88, y * 1.03, min(1.0, y * 1.12)), 0.0, 1.0), 0.28 * highpass);
+  }
+  if (gate > 0.005) {
+    // WCAG-safe rhythmic gate sync: luminance-preserving chromatic shift on outer flanks (delta L < 0.05 even at 10 Hz)
+    float flank = smoothstep(0.16, 0.44, abs(vUv.x - 0.5));
+    float y = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
+    vec3 coolGate = clamp(vec3(y * 0.78, y * 0.97, min(1.0, y * 1.25)), 0.0, 1.0);
+    mapped = mix(mapped, coolGate, flank * 0.42 * gate);
+  }
+  if (tapeStop > 0.005) {
+    float y = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
+    mapped = mix(mapped, vec3(y * 0.92, y * 0.88, y * 1.04), 0.62 * tapeStop);
+  }
+  if (bitcrush > 0.005) {
+    float steps = mix(24.0, 14.0, bitcrush);
+    mapped = floor(mapped * steps + 0.5) / steps;
+  }
   if (uWash > 0.001) mapped = mix(mapped, clamp(mapped + uWashColor * 0.55, 0.0, 1.0), uWash);
-  if (uVignette > 0.001) {
+  float totalVig = min(1.0, uVignette + lowpass * 0.34);
+  if (totalVig > 0.001) {
     vec2 ve = (vUv - vec2(0.5, 0.44)) * vec2(1.18, 1.25);
     float vig = smoothstep(0.32, 1.15, length(ve));
-    mapped *= 1.0 - uVignette * 0.85 * vig;
+    mapped *= 1.0 - totalVig * 0.85 * vig;
   }
   mapped = clamp(mapped + ditherTri(gl_FragCoord.xy), 0.0, 1.0);
   outColor = vec4(mapped, 1.0);
@@ -528,6 +697,7 @@ export class PostPipeline {
   private readonly options: PostPipelineOptions;
   private readonly watch = new PaceWatch();
   private readonly lookScratch: StageLook = { sat: 1, invert: false, chroma: 0 };
+  private readonly fxScratch: FxScreenState = restFxScreenState();
 
   private backdropTarget: THREE.WebGLRenderTarget | null = null;
   private bloomDown: THREE.WebGLRenderTarget[] = [];
@@ -577,6 +747,10 @@ export class PostPipeline {
       uWash: { value: 0 },
       uWashColor: { value: new THREE.Vector3(0.22, 0.89, 1) },
       uVignette: { value: 0 },
+      uFxCenter: { value: new THREE.Vector2(0.5, 0.9) },
+      uFxFilter: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uFxMod: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uFxGlitch: { value: new THREE.Vector3(0, 0, 0) },
     });
     this.bloomOverlayPass = makePass(
       this.triangle,
@@ -760,7 +934,8 @@ export class PostPipeline {
     }
 
     const look = stage ? stageLook(stage, params.cssHeight, this.lookScratch) : null;
-    const chromaPx = look && !params.reducedFlash ? look.chroma : 0;
+    const fxState = fxScreenParams(params.fx, params.reducedFlash, params.still, this.fxScratch);
+    const chromaPx = !params.reducedFlash ? (look ? look.chroma : 0) + fxState.chromaBoostPx : 0;
     const wash = stage ? Math.min(1, Math.max(0, stage.wash)) * 0.14 : 0;
     const vignette = stage ? Math.min(1, Math.max(0, stage.vignette)) * 0.85 : 0;
 
@@ -773,6 +948,10 @@ export class PostPipeline {
     u.uWash.value = wash;
     u.uWashColor.value.set(params.washColor[0], params.washColor[1], params.washColor[2]);
     u.uVignette.value = vignette;
+    u.uFxCenter.value.set(params.centerX, params.centerY);
+    u.uFxFilter.value.set(fxState.lowpass, fxState.highpass, fxState.tapeStop, fxState.bitcrush);
+    u.uFxMod.value.set(fxState.sweep, fxState.sidechain, fxState.echo, fxState.gate);
+    u.uFxGlitch.value.set(fxState.retrigger, fxState.slice, fxState.slicePhase);
 
     renderer.setRenderTarget(null);
     renderer.setClearColor(0x000000, 1);
@@ -833,7 +1012,8 @@ export class PostPipeline {
     // Additive HDR Bloom Overlay onto default screen framebuffer (never clears direct SDR 3D track!)
     const stage = params.stage;
     const look = stage ? stageLook(stage, params.cssHeight, this.lookScratch) : null;
-    const chromaPx = look && !params.reducedFlash ? look.chroma : 0;
+    const fxState = fxScreenParams(params.fx, params.reducedFlash, params.still, this.fxScratch);
+    const chromaPx = !params.reducedFlash ? (look ? look.chroma : 0) + fxState.chromaBoostPx * 0.5 : 0;
     const invert = Boolean(look && look.invert && !params.reducedFlash);
     const shock = shockwaveParams(stage, params.reducedFlash, params.still);
 

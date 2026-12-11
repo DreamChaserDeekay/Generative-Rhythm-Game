@@ -645,6 +645,7 @@ export class PlayController {
     if (!this.fx) return;
     this.fx.releaseAll();
     this.setup.canvas.dataset.fx = '';
+    this.setup.canvas.dataset.fxVisual = '';
   }
 
   /** A play that starts while the window is away (left during the loading) starts paused. */
@@ -719,6 +720,7 @@ export class PlayController {
     delete this.setup.canvas.dataset.postInvert;
     delete this.setup.canvas.dataset.backdropPx;
     delete this.setup.canvas.dataset.fx;
+    delete this.setup.canvas.dataset.fxVisual;
     this.fx?.dispose();
     this.engine.setInsert(null);
     delete this.setup.bgRoot.dataset.stage;
@@ -831,6 +833,7 @@ export class PlayController {
     this.engine.setInsert(this.fx);
     this.fxHeld.clear();
     this.setup.canvas.dataset.fx = '';
+    this.setup.canvas.dataset.fxVisual = '';
     this.engine.setMusicVolume(musicLevel(settings));
     this.engine.setSfxVolume(sfxLevel(settings));
     if (this.practice) {
@@ -1230,6 +1233,7 @@ export class PlayController {
         } else {
           this.postFrame.directive = null;
         }
+        this.postFrame.fx = this.fx && stageMoving ? this.fx.visualAt(songNow) : null;
         track.post = this.postFrame;
         this.renderer.render(track, perfNow);
         // the HUD lying on the track follows the camera's tilt and zoom
