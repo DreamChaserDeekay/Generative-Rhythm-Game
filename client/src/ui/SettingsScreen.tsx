@@ -854,7 +854,16 @@ export function SettingsScreen({
             bigStep={0.25}
             format={pct}
             onChange={(v) => set('sfxVolume', v)}
-            help="타격음의 크기입니다."
+            help="타격음과 메뉴 소리의 크기입니다."
+          />
+          <Toggle
+            {...row}
+            label="메뉴 소리"
+            testId="opt-ui-sound"
+            value={settings.uiSound}
+            defaultValue={d.uiSound}
+            onChange={(v) => set('uiSound', v)}
+            help="메뉴에서 커서를 옮기거나 값을 바꾸고, 화면에 들어가고 나올 때 짧은 소리를 냅니다. 크기는 효과음을 따릅니다. 플레이 중에는 나지 않습니다."
           />
           <Toggle {...row} label="타격음" testId="opt-hit-sound" value={settings.hitSound} defaultValue={d.hitSound} onChange={(v) => set('hitSound', v)} help="키를 누를 때 짧은 소리를 냅니다." />
           <Toggle

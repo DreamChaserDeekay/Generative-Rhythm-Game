@@ -5,7 +5,8 @@ import { menuMusic, PREVIEW_VOLUME } from '../audio/songPreview';
 import type { ReplayData } from '../engine/replay';
 import { GamepadMenuBridge, RESULT_PAD_KEYS, SELECT_PAD_KEYS, setPadMenuKeys, SHOULDER_KEYS } from '../input/gamepad';
 import type { Chart, StemName } from '../engine/types';
-import { loadSettings, musicLevel, padMenuKeysFor, resetSettings, saveSettings, withEntry, type Settings, type SettingsChange } from '../settings/settings';
+import { loadSettings, musicLevel, padMenuKeysFor, resetSettings, saveSettings, sfxLevel, withEntry, type Settings, type SettingsChange } from '../settings/settings';
+import { setUiSoundLevel, watchUi } from './uiSound';
 import { CalibrationScreen, type CalibrationStep } from './CalibrationScreen';
 import { newEditorSession, type EditorSession } from './editorSession';
 import type { PlayOutcome } from './PlayController';
@@ -156,6 +157,14 @@ export function App() {
     else menuMusic.stop();
   }, [screen.name]);
   useEffect(() => menuMusic.setVolume(musicLevel(settings) * PREVIEW_VOLUME), [settings.musicVolume, settings.muted]);
+
+  // The menus' sounds (uiSound.ts): for what a key, a click or the wheel changes on a menu screen. A play, the
+  // calibration and the editor have their keys to themselves.
+  const menuSounds = screen.name === 'select' || screen.name === 'settings' || screen.name === 'result';
+  const soundsOn = useRef(menuSounds);
+  soundsOn.current = menuSounds;
+  useEffect(() => watchUi(() => soundsOn.current), []);
+  useEffect(() => setUiSoundLevel(settings.uiSound ? sfxLevel(settings) : 0), [settings.uiSound, settings.sfxVolume, settings.muted]);
 
   // the window or full screen (the desktop app's window, or the browser's full screen)
   useDisplayMode(settings.displayMode, (displayMode) => {

@@ -147,6 +147,8 @@ export interface Settings {
   keysound: boolean;
   /** FX 사운드: a side (FX) long note puts an effect on the song while it is held (audio/fxRack.ts). */
   fxSound: boolean;
+  /** 메뉴 소리: the menus tick as the cursor moves and sound as a screen is gone into or left (ui/uiSound.ts), at 효과음's level. */
+  uiSound: boolean;
   /** SDVX-style camera tilt / zoom from the chart (0 = off .. 1). */
   cameraFx: number;
   /**
@@ -258,6 +260,7 @@ export const DEFAULT_SETTINGS: Settings = {
   pacemaker: 'OFF',
   keysound: true,
   fxSound: true,
+  uiSound: true,
   cameraFx: 0.6,
   stageFx: 'standard',
   stageBackdrop: true,
@@ -390,6 +393,7 @@ export function sanitizeSettings(raw: Partial<Settings>): Settings {
   s.stageFx = pick(s.stageFx, STAGE_FX, d.stageFx);
   s.stageBackdrop = typeof s.stageBackdrop === 'boolean' ? s.stageBackdrop : d.stageBackdrop;
   s.fxSound = typeof s.fxSound === 'boolean' ? s.fxSound : d.fxSound;
+  s.uiSound = typeof s.uiSound === 'boolean' ? s.uiSound : d.uiSound;
   s.hitEffectSize = pick(s.hitEffectSize, HIT_EFFECT_SIZES, d.hitEffectSize);
   // side notes are always laid over half the keys (DJMAX's side tracks); lanes of their own are no longer offered
   s.sideNotes = 'half';
