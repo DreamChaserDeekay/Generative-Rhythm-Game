@@ -273,6 +273,8 @@ export class PlayController {
    */
   private fx: FxRack | null = null;
   private fxCues: Map<number, FxCue> = new Map();
+  /** The FX long notes held now: their effects come back once a paused play is where it stopped. */
+  private readonly fxHeld = new Set<number>();
   private readonly framePose: CameraPoseFx = { roll: 0, fovScale: 1, pitch: 0, shiftX: 0, shiftY: 0 };
   private readonly showPose: CameraPoseFx = { roll: 0, fovScale: 1, pitch: 0, shiftX: 0, shiftY: 0 };
   /** The screen's height (px), as of the last layout. */
@@ -740,6 +742,7 @@ export class PlayController {
     this.fxCues = settings.fxSound && buffer ? planFx(this.session.notes, keyModes[keyMode].lanes, (t) => this.tempo.beatToMs(this.tempo.msToBeat(t) + 1) - t) : new Map();
     if (this.fxCues.size > 0) this.fx = new FxRack(this.engine.ctx, this.engine);
     this.engine.setInsert(this.fx);
+    this.fxHeld.clear();
     this.setup.canvas.dataset.fx = '';
     this.engine.setMusicVolume(musicLevel(settings));
     this.engine.setSfxVolume(sfxLevel(settings));
@@ -1050,6 +1053,14 @@ export class PlayController {
         if (this.inputOpensAt !== null && songNow >= this.inputOpensAt) {
           this.inputOpensAt = null;
           this.input.resume(perfNow);
+          // FX 사운드: the long notes still held have their effects again (the pause took them off)
+          if (this.fx && this.fxHeld.size > 0) {
+            for (const note of this.fxHeld) {
+              const cue = this.fxCues.get(note);
+              if (cue) this.fx.engage(cue, songNow);
+            }
+            this.setup.canvas.dataset.fx = this.fx.names;
+          }
         }
         if (this.auto) {
           for (const i of this.auto.take(judgeNow)) this.input.injectAt(i.lane, i.down, i.timeMs);
@@ -1392,8 +1403,13 @@ export class PlayController {
       // FX 사운드: a side long note's effect is on the song while the note is held
       const cue = this.fx ? this.fxCues.get(e.noteIndex) : undefined;
       if (this.fx && cue) {
-        if (e.type === 'holdStart') this.fx.engage(cue, this.engine.songTimeAtPerf(now));
-        else this.fx.release(e.noteIndex);
+        if (e.type === 'holdStart') {
+          this.fxHeld.add(e.noteIndex);
+          this.fx.engage(cue, this.engine.songTimeAtPerf(now));
+        } else {
+          this.fxHeld.delete(e.noteIndex);
+          this.fx.release(e.noteIndex);
+        }
         this.setup.canvas.dataset.fx = this.fx.names;
       }
     } else if (e.type === 'key' && e.down && this.settings.hitSound && !this.voices && !this.stemVoices) {

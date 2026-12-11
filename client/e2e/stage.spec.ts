@@ -146,10 +146,31 @@ test('FX 사운드: a side long note puts its effect on the song while it is hel
   await expect(canvas).toHaveAttribute('data-fx', '', { timeout: 10_000 });
   await expect(canvas).toHaveAttribute('data-fx', 'gate', { timeout: 30_000 });
   await expect(canvas).toHaveAttribute('data-fx', '', { timeout: 10_000 });
-  // a pause takes whatever is on off
-  await page.keyboard.press('Escape');
-  await expect(page.getByTestId('pause-menu')).toBeVisible();
+  // a pause takes whatever is on off (here: the moment the next effect comes on), and once the play is back
+  // where it stopped the note still held has its effect again, until it ends
+  await page.evaluate(() => {
+    const w = window as unknown as { __fxSeen: string[] };
+    w.__fxSeen = [];
+    const fxCanvas = document.querySelector<HTMLElement>('.play-canvas')!;
+    let paused = false;
+    new MutationObserver(() => {
+      const fx = fxCanvas.dataset.fx ?? '';
+      w.__fxSeen.push(fx);
+      if (fx !== '' && !paused) {
+        paused = true;
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', bubbles: true, cancelable: true }));
+      }
+    }).observe(fxCanvas, { attributes: true, attributeFilter: ['data-fx'] });
+  });
+  await expect(page.getByTestId('pause-menu')).toBeVisible({ timeout: 30_000 });
   await expect(canvas).toHaveAttribute('data-fx', '');
+  const seen = () => page.evaluate(() => (window as unknown as { __fxSeen: string[] }).__fxSeen);
+  const before = (await seen()).length;
+  expect((await seen()).filter((fx) => fx !== '')).toEqual(['filter']);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('pause-menu')).toHaveCount(0);
+  await expect.poll(async () => (await seen()).slice(before).includes('filter'), { timeout: 30_000 }).toBe(true);
+  await expect(canvas).toHaveAttribute('data-fx', '', { timeout: 10_000 });
 });
 
 test('FX 사운드 끔: no effect on the song', async ({ page }) => {
