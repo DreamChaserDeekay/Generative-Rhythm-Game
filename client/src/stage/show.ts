@@ -330,8 +330,13 @@ export function planShow(s: Structure, options: ShowOptions): Show {
         plan.to('letterbox', Math.max(scene.t0, scene.t1 - 2 * beat), 0, 2 * beat, 'inOut');
       }
       if (scene.kind === 'outro') {
-        plan.to('sat', scene.t0 + barMs, 0.6, Math.max(0, scene.t1 - scene.t0 - barMs), 'linear');
-        plan.to('letterbox', Math.max(scene.t0 + barMs, scene.t1 - 2 * barMs), 0.9, Math.min(2 * barMs, Math.max(0, scene.t1 - scene.t0 - barMs)), 'inOut');
+        // the colour slowly goes, and the bars close over its last two bars: where it has the room for them (a
+        // close of a bar or less after a final hit only comes down to its look: nothing snaps shut as the play ends)
+        const room = scene.t1 - scene.t0 - barMs;
+        if (room >= beat) {
+          plan.to('sat', scene.t0 + barMs, 0.6, room, 'linear');
+          plan.to('letterbox', Math.max(scene.t0 + barMs, scene.t1 - 2 * barMs), 0.9, Math.min(2 * barMs, room), 'inOut');
+        }
       }
       return;
     }

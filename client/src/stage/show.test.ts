@@ -250,6 +250,24 @@ describe('a song that goes on after its last note', () => {
     expect(show.hits.some((h) => h.kind === 'bump' && h.t > 12 * bar && h.t < s.lastMs)).toBe(true);
   });
 
+  it('a close of less than a bar (the song over soon after a final hit) only comes down: nothing snaps', () => {
+    // the last note on bar 20's line, the song over three beats later
+    const short = structureOf({ notes: [...notes, { t: 20 * bar, lane: 0 }], lanes: keys4, timing: timingAt(120), sections, durationMs: 20 * bar + 3 * beat });
+    expect(short.scenes[short.scenes.length - 1]).toMatchObject({ kind: 'outro', t0: 20 * bar });
+    const closing = planShow(short, { level: 'standard', seed: 7 });
+    for (const track of TRACKS) {
+      // no key after the last note is a step to another value (a jump): each move there takes its time
+      const keys = closing.tracks[track];
+      keys.forEach((k, i) => {
+        if (i === 0 || k.t < 20 * bar || k.ease !== 'step') return;
+        expect(k.v, `${track} at ${k.t}`).toBeCloseTo(keys[i - 1].v, 9);
+      });
+    }
+    // and well after the song (the play's end is still on the screen) the bars are open
+    expect(at(closing, 20 * bar + 10_000).letterbox).toBe(0);
+    expect(at(closing, 20 * bar + 10_000).glow).toBeLessThan(0.2);
+  });
+
   it('comes down into its close within a bar, stays there, and closes its bars as the song ends', () => {
     const peak = at(show, 19 * bar);
     const down = at(show, 21 * bar + 100);
