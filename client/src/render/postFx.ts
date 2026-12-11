@@ -222,6 +222,9 @@ const clamp01 = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x);
  * Maps live `FxVisual` values to backdrop-only GPU post-processing parameters (zero heap allocation).
  * Guarantees:
  *   - 0 across all fields when `fx` is null or idle (exact bit-for-bit identity).
+ *   - Retrigger backdrop glitch seed is strictly rate-limited (<= 1.82 Hz via `perfNow / 550`) with steady
+ *     chromatic fringe (no 10 Hz sawtooth jumps) so high-contrast jackets at brightness 1.0 stay WCAG 2.3.1 safe;
+ *     exact rapid beat-slice rhythm is communicated by the small-area 3D side ribbon (`FxRibbon3D`).
  *   - `reducedFlash`: disables high-rate `gate`, `retrigger` glitch & chromatic fringe.
  *   - `still`: freezes all dynamic oscillations (`sweep`, `sidechain`, `gate`, `retrigger`) to 0 and locks continuous FX steady.
  */
@@ -230,6 +233,7 @@ export function fxScreenParams(
   reducedFlash: boolean,
   still: boolean,
   out: FxScreenState = restFxScreenState(),
+  perfNow = 0,
 ): FxScreenState {
   out.lowpass = 0;
   out.highpass = 0;
@@ -261,10 +265,12 @@ export function fxScreenParams(
       out.gate = fx.gate > 0.5 ? 1 : 0;
       if (fx.retrigger > 0.5) {
         out.retrigger = 1;
-        out.slice = Math.max(0, fx.slice);
-        out.slicePhase = clamp01(fx.slicePhase);
+        // Strictly <= 1.82 Hz stepped seed (every 550 ms) with steady envelope (zero 10 Hz sawtooth jumps)
+        out.slice = Math.floor(Math.max(0, perfNow) / 550);
+        out.slicePhase = 0;
       }
-      out.chromaBoostPx = out.highpass * 1.6 + out.retrigger * (1 - out.slicePhase * 0.6) * 4.5 + Math.abs(out.sweep) * 1.4;
+      // Steady chromatic fringe while retrigger is held (no per-slice sawtooth spike)
+      out.chromaBoostPx = out.highpass * 1.6 + out.retrigger * 2.2 + Math.abs(out.sweep) * 1.4;
     }
   }
   return out;
@@ -507,12 +513,13 @@ void main() {
     uv.y -= 0.038 * tapeStop;
   }
   if (retrigger > 0.005) {
-    // Luminance-neutral horizontal beat-slice glitch strictly on outer backdrop flanks (0 under reducedFlash/still)
-    float flank = smoothstep(0.14, 0.38, abs(vUv.x - 0.5));
-    float bandId = floor(vUv.y * 18.0);
-    float h = fract(sin(bandId * 91.7 + uFxGlitch.y * 37.3) * 43758.5453) * 2.0 - 1.0;
-    float punch = (1.0 - uFxGlitch.z * 0.65) * retrigger * flank;
-    uv.x += h * 0.032 * punch;
+    // WCAG 2.3.1 safe outer cyber tear-lines: sparse (1-in-7 bands => < 15% of any 341x256 window),
+    // amplitude <= 0.010 UV, and seed stepped <= 1.82 Hz (zero 10 Hz sawtooth; 0 under reducedFlash/still)
+    float flank = smoothstep(0.18, 0.40, abs(vUv.x - 0.5));
+    float bandId = floor(vUv.y * 24.0);
+    float activeBand = step(mod(bandId + mod(uFxGlitch.y * 3.0, 7.0), 7.0), 0.5);
+    float dir = fract(sin(bandId * 91.7 + uFxGlitch.y * 37.3) * 43758.5453) < 0.5 ? -1.0 : 1.0;
+    uv.x += dir * 0.010 * retrigger * flank * activeBand;
   }
   if (bitcrush > 0.005) {
     vec2 grid = mix(vec2(160.0, 90.0), vec2(112.0, 63.0), bitcrush);
@@ -934,7 +941,7 @@ export class PostPipeline {
     }
 
     const look = stage ? stageLook(stage, params.cssHeight, this.lookScratch) : null;
-    const fxState = fxScreenParams(params.fx, params.reducedFlash, params.still, this.fxScratch);
+    const fxState = fxScreenParams(params.fx, params.reducedFlash, params.still, this.fxScratch, params.perfNow);
     const chromaPx = !params.reducedFlash ? (look ? look.chroma : 0) + fxState.chromaBoostPx : 0;
     const wash = stage ? Math.min(1, Math.max(0, stage.wash)) * 0.14 : 0;
     const vignette = stage ? Math.min(1, Math.max(0, stage.vignette)) * 0.85 : 0;
@@ -1012,7 +1019,7 @@ export class PostPipeline {
     // Additive HDR Bloom Overlay onto default screen framebuffer (never clears direct SDR 3D track!)
     const stage = params.stage;
     const look = stage ? stageLook(stage, params.cssHeight, this.lookScratch) : null;
-    const fxState = fxScreenParams(params.fx, params.reducedFlash, params.still, this.fxScratch);
+    const fxState = fxScreenParams(params.fx, params.reducedFlash, params.still, this.fxScratch, params.perfNow);
     const chromaPx = !params.reducedFlash ? (look ? look.chroma : 0) + fxState.chromaBoostPx * 0.5 : 0;
     const invert = Boolean(look && look.invert && !params.reducedFlash);
     const shock = shockwaveParams(stage, params.reducedFlash, params.still);

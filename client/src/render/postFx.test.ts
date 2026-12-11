@@ -199,20 +199,27 @@ describe('GLSL 300 es split-pass shader invariants', () => {
       tapeStop: 0,
     };
 
-    const norm = fxScreenParams(active, false, false, out);
+    const norm = fxScreenParams(active, false, false, out, 1100);
     expect(norm.lowpass).toBeCloseTo(0.9, 4);
     expect(norm.retrigger).toBe(1);
+    // Retrigger backdrop glitch seed is strictly rate-limited (<= 1.82 Hz via perfNow/550), independent of rapid audio slices
     expect(norm.slice).toBe(2);
+    expect(norm.slicePhase).toBe(0);
     expect(norm.gate).toBe(1);
     expect(norm.chromaBoostPx).toBeGreaterThan(2);
 
-    const rf = fxScreenParams(active, true, false, out);
+    // Rapid 100ms audio slice advance within the same 550ms window keeps both backdrop glitch seed and chromaBoost steady (0 sawtooth)
+    const nextSlice = fxScreenParams({ ...active, slice: 9, slicePhase: 0.9 }, false, false, restFxScreenState(), 1200);
+    expect(nextSlice.slice).toBe(norm.slice);
+    expect(nextSlice.chromaBoostPx).toBeCloseTo(norm.chromaBoostPx, 9);
+
+    const rf = fxScreenParams(active, true, false, out, 1100);
     expect(rf.retrigger).toBe(0);
     expect(rf.gate).toBe(0);
     expect(rf.chromaBoostPx).toBe(0);
     expect(rf.lowpass).toBeCloseTo(0.9, 4);
 
-    const st = fxScreenParams(active, false, true, out);
+    const st = fxScreenParams(active, false, true, out, 1100);
     expect(st.retrigger).toBe(0);
     expect(st.gate).toBe(0);
     expect(st.sweep).toBe(0);

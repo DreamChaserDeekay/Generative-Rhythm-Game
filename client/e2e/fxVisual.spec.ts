@@ -120,3 +120,41 @@ test('Phase 4 live 6K+FX gameplay E2E: side FX long notes synchronize data-fx & 
 
   expect(glErrors, glErrors.join('\n')).toEqual([]);
 });
+
+test('Phase 4 WCAG 2.3.1 worst-case high-contrast jacket regression: 60fps 4s at brightness 1.0 (retrigger 150/200 BPM, gate 10Hz, sidechain 200 BPM)', async ({
+  page,
+}) => {
+  test.setTimeout(720_000);
+  const glErrors = watchWebGlErrors(page);
+  await page.goto('/');
+
+  const cases = await page.evaluate(async () => {
+    const mod = (await import('/e2e/fxVisualProbe.ts' as string)) as typeof import('./fxVisualProbe');
+    return await mod.runHighContrastFxWcagRegression();
+  });
+
+  expect(glErrors, glErrors.join('\n')).toEqual([]);
+
+  const byName = new Map(cases.map((c) => [c.name, c]));
+  const baseMixedKaleido = byName.get('mixed-kaleido-none')!;
+  const baseCheckerKaleido = byName.get('checker-kaleido-none')!;
+  const baseCheckerTunnel = byName.get('checker-tunnel-none')!;
+
+  const pairs: Array<[string, number, number]> = [
+    ['mixed-kaleido-retrigger-150', baseMixedKaleido.flashesPerSec, 2.0],
+    ['mixed-kaleido-retrigger-200', baseMixedKaleido.flashesPerSec, 2.0],
+    ['checker-kaleido-gate-10hz', baseCheckerKaleido.flashesPerSec, 2.0],
+    ['checker-kaleido-sidechain-200', baseCheckerKaleido.flashesPerSec, 2.0],
+    // Pre-existing `tunnel` scrolling a 32px B/W checkerboard at brightness 1.0 has its own baseline (<= 3/s WCAG 2.3.1);
+    // retrigger must never add flashes above that `none` twin and must remain strictly <= 3.0/s.
+    ['checker-tunnel-retrigger-150', baseCheckerTunnel.flashesPerSec, Math.max(2.0, baseCheckerTunnel.flashesPerSec)],
+    ['checker-tunnel-retrigger-200', baseCheckerTunnel.flashesPerSec, Math.max(2.0, baseCheckerTunnel.flashesPerSec)],
+  ];
+
+  for (const [name, baseRate, maxCap] of pairs) {
+    const c = byName.get(name)!;
+    expect(c.flashesPerSec, `${name}: ${c.flashesPerSec}/s (max=${c.maxWindowPx}px)`).toBeLessThanOrEqual(3.0);
+    expect(c.flashesPerSec, `${name}: ${c.flashesPerSec}/s (cap=${maxCap}/s, max=${c.maxWindowPx}px)`).toBeLessThanOrEqual(maxCap);
+    expect(c.flashesPerSec, `${name}: ${c.flashesPerSec}/s exceeded none baseline ${baseRate}/s`).toBeLessThanOrEqual(baseRate);
+  }
+});
