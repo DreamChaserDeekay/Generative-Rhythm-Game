@@ -37,7 +37,7 @@ import { aiMakingLabel, analysisStamp, chartKey, chartStore, GENERATION_PARAMS, 
 import { desktopShell } from './displayMode';
 import { CHART_FILE, entryFiles, sortDrop, type DroppedFile } from './dropFiles';
 import { pointText, speedText } from './format';
-import { ArrowIcon, FilmIcon, PencilIcon, SearchIcon, StarIcon } from './icons';
+import { ArrowIcon, DropIcon, FilmIcon, PencilIcon, SearchIcon, StarIcon } from './icons';
 import { namedPictures } from './importPictures';
 import { useMakingSongs, type SongMaking } from './makingSongs';
 import { lampClass, LampMark } from './lamps';
@@ -1794,6 +1794,29 @@ export function SongSelectScreen(props: Props) {
             </>
           ) : firstRun ? (
             <section className="detail-empty first-run" data-testid="first-run" ref={startPanel} aria-label="시작하기">
+              {/* what the game does with a song, in the three steps a first play takes */}
+              <h2 className="first-title">
+                어떤 곡이든,
+                <br />
+                채보와 무대를 만들어 드립니다
+              </h2>
+              <ol className="first-steps" data-testid="first-steps">
+                <li>
+                  <b>1</b>
+                  <span>곡 넣기</span>
+                  <small>음악 파일을 끌어다 놓거나 고릅니다</small>
+                </li>
+                <li>
+                  <b>2</b>
+                  <span>채보 만들기</span>
+                  <small>난이도를 고르고 Enter를 누르면 만듭니다</small>
+                </li>
+                <li>
+                  <b>3</b>
+                  <span>플레이</span>
+                  <small>곡의 흐름에 맞춰 카메라와 배경이 연출됩니다</small>
+                </li>
+              </ol>
               <button className="primary" data-testid="first-upload" onClick={() => fileInput.current?.click()}>
                 음악 파일 고르기
               </button>
@@ -1892,7 +1915,19 @@ export function SongSelectScreen(props: Props) {
             {filtered.length === 0 && (
               <div className="empty-list">
                 {songs.length === 0 ? (
-                  <b>{offline ? '서버에 연결되면 곡을 추가할 수 있습니다.' : !loaded ? '' : '음악 파일을 끌어다 놓거나 곡 추가(+)로 넣으세요.'}</b>
+                  offline || !loaded ? (
+                    <b>{offline ? '서버에 연결되면 곡을 추가할 수 있습니다.' : ''}</b>
+                  ) : (
+                    // an empty library: where files are dropped (the whole window takes them: this shows it)
+                    <div className="drop-zone" data-testid="drop-zone">
+                      <DropIcon />
+                      <b>음악 파일을 여기에 끌어다 놓으세요</b>
+                      <span>mp3 · ogg · wav · flac · m4a · 채보 파일(.osz · .osu · .bms)</span>
+                      <span>
+                        <kbd>+</kbd> 곡 추가
+                      </span>
+                    </div>
+                  )
                 ) : query.trim() ? (
                   <>
                     <b>'{query.trim()}'에 맞는 곡이 없습니다</b>

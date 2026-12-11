@@ -6702,6 +6702,58 @@ button.key-cap.clash:hover:not(:disabled) {
   margin: 0;
 }
 
+/* a first run: what the game does with a song (a headline in the song title's own type), the three steps of
+   a first play, then the buttons */
+.detail-empty .first-title {
+  margin: 0 0 var(--sp-2);
+  font-size: 2.25rem;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.first-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-4);
+  align-self: stretch;
+  margin: 0 0 var(--sp-4);
+  padding: var(--sp-4) 0 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.first-steps li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.125rem 0.625rem;
+  align-items: baseline;
+}
+
+.first-steps b {
+  grid-row: span 2;
+  font-family: var(--font-display);
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--accent);
+}
+
+.first-steps span {
+  font-size: 1.0625rem;
+  font-weight: 800;
+}
+
+.first-steps small {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--text-dim);
+}
+
+.detail-empty.first-run {
+  max-width: 38rem;
+}
+
 .detail-empty.first-run button {
   min-width: 16rem;
   justify-content: flex-start;
@@ -7190,6 +7242,28 @@ button.key-cap.clash:hover:not(:disabled) {
 .empty-list b {
   font-size: 1.25rem;
   font-weight: 800;
+}
+
+/* an empty library: where files are dropped, drawn as the place it is (a dashed frame, the mark of files coming in) */
+.drop-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 3rem 2rem;
+  text-align: center;
+  border: 2px dashed var(--line-strong);
+}
+
+.drop-zone .icon {
+  width: 3rem;
+  height: 3rem;
+  margin-bottom: 0.5rem;
+  color: var(--accent);
+}
+
+.empty-list:has(.drop-zone) {
+  top: 22%;
 }
 
 .empty-list span {
