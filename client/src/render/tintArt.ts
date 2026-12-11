@@ -113,7 +113,7 @@ export function lightMaterial(params: THREE.MeshBasicMaterialParameters, core: n
         // premultiplied: the colour as much as it shows, the alpha as bright as the light
         float lightAlpha = diffuseColor.a * lightTexel.a;
         diffuseColor.rgb = sRGBTransferEOTF( vec4( lit, 1.0 ) ).rgb * lightAlpha;
-        diffuseColor.a = max( lit.r, max( lit.g, lit.b ) ) * lightAlpha;
+        diffuseColor.a = min( 1.0, max( lit.r, max( lit.g, lit.b ) ) * lightAlpha );
       #endif`,
     );
   };

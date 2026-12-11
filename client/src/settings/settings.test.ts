@@ -373,6 +373,13 @@ describe('settings', () => {
     expect(sanitizeSettings({ turntableSteps: 2.4, pauseOnBlur: 'no' as never })).toMatchObject({ turntableSteps: 2, pauseOnBlur: true });
   });
 
+  it('keeps the effect quality preset (settings saved before the option: high)', () => {
+    expect(DEFAULT_SETTINGS.fxQuality).toBe('high');
+    expect(sanitizeSettings({}).fxQuality).toBe('high');
+    for (const q of ['ultra', 'high', 'medium', 'low'] as const) expect(sanitizeSettings({ fxQuality: q }).fxQuality).toBe(q);
+    expect(sanitizeSettings({ fxQuality: 'extreme' as never }).fxQuality).toBe('high');
+  });
+
   it('keeps the display mode (settings saved before it, or of an unknown kind: a window)', () => {
     expect(sanitizeSettings({}).displayMode).toBe('window');
     expect(sanitizeSettings({ displayMode: 'fullscreen' }).displayMode).toBe('fullscreen');

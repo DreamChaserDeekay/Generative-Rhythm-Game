@@ -1,0 +1,504 @@
+import * as THREE from 'three';
+import { backdropBrightness, backdropRoll } from '../stage/backdrop';
+import { housePicture } from '../stage/housePictures';
+import { filterSat } from '../stage/layers';
+import { cssColor, paletteOf, seededPalette, turnHue, type Palette } from '../stage/palette';
+import type { StageState } from '../stage/sample';
+import { BACKDROPS } from '../stage/show';
+import { context2d, paintCanvas, type PaintCanvas } from './paintCanvas';
+
+/**
+ * Integrated HDR Stage Backdrop Pass (Phase 1).
+ *
+ * Renders the song's moving stage backdrop (drift / kaleido / tunnel / prism) AND behind-lane drop flash
+ * directly inside TrackRenderer's single WebGL2 HDR render target — eliminating the second WebGL2 canvas
+ * and context while allowing backdrop light rays, tunnel rings, FEVER side curtains, and drop flashes to
+ * emit true linear HDR (>1.0) values into the unified Selective Dual-Kawase Bloom pass.
+ *
+ * Reuses the exact rotation convention (clockwise mat2(cr, sr, -sr, cr)), GPU HSV hue turn (uPicTurn),
+ * house picture fallback on jacket failure, and vanishing-point tracking (uCenter) established in Phase 0.
+ */
+
+export interface BackdropPassOptions {
+  /** Song jacket URL (null: picks a deterministic house picture by `seed`). */
+  coverUrl: string | null;
+  /** Deterministic song seed (fallback colors, house picture choice, starting phase). */
+  seed: number;
+  /** User background brightness setting (0..1). */
+  brightness: number;
+  /** Whether 번쩍임 줄이기 is active (scales HDR burst/flash emissive boosts down). */
+  reducedFlash: boolean;
+  /** Notified immediately with seeded palette and again once jacket/house picture loads. */
+  onPalette?: (palette: Palette) => void;
+  /** Notified whenever the displayed source name changes ('colors' -> 'jacket' | house name). */
+  onPicture?: (name: string) => void;
+}
+
+const PICTURE_PX = 512;
+const SWATCH_PX = 24;
+const CENTER_REACH = 1.5;
+
+const BACKDROP_VERTEX = `in vec3 position;
+out vec2 vUv;
+void main() {
+  vUv = position.xy * 0.5 + 0.5;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}`;
+
+/**
+ * Linear-HDR integrated backdrop fragment shader (GLSL 300 es via RawShaderMaterial glslVersion: THREE.GLSL3).
+ * Base art stays softly balanced (0.04..0.72 linear) so falling notes keep razor-sharp contrast;
+ * active light accents (tunnel rings, vanishing portal, FEVER curtains, drop god-rays, behind-lane flash)
+ * emit linear HDR >1.0 so they bloom organically with the 3D track.
+ */
+export const INTEGRATED_BACKDROP_FRAGMENT = `precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+
+uniform sampler2D uTex;
+uniform vec3 uColA;
+uniform vec3 uColB;
+uniform vec3 uColC;
+uniform float uAspect;
+uniform float uFlow;
+uniform float uPulse;
+uniform float uGlow;
+uniform float uSat;
+uniform float uHue;
+uniform float uDim;
+uniform float uBright;
+uniform int uSceneA;
+uniform int uSceneB;
+uniform float uMix;
+uniform float uVariant;
+uniform float uVariantA;
+uniform vec2 uCenter;
+uniform float uRoll;
+uniform float uZoom;
+uniform float uSeed;
+uniform float uFever;
+uniform float uBurst;
+uniform float uBurstLight;
+uniform float uPicTurn;
+uniform float uFlash;
+uniform float uFlashTone;
+uniform float uHdrScale;
+
+const float PI = 3.14159265;
+
+float hash(float n) { return fract(sin(n * 127.1 + uSeed) * 43758.5453); }
+
+vec3 srgbToLinear(vec3 c) {
+  c = max(c, vec3(0.0));
+  vec3 lo = c / 12.92;
+  vec3 hi = pow((c + 0.055) / 1.055, vec3(2.4));
+  return mix(lo, hi, step(vec3(0.04045), c));
+}
+
+// Hue rotation in HSV (matches palette.ts turnHue & Phase 0 backdrop.ts turned())
+vec3 turned(vec3 c) {
+  if (uPicTurn == 0.0) return c;
+  vec4 k = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+  vec4 p = mix(vec4(c.bg, k.wz), vec4(c.gb, k.xy), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  float d = q.x - min(q.w, q.y);
+  float h = abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10));
+  float s = d / (q.x + 1e-10);
+  vec3 rgb = clamp(abs(fract(h + uPicTurn + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+  return q.x * mix(vec3(1.0), rgb, s);
+}
+
+vec3 pic(vec2 uv, float lod) {
+  return turned(textureLod(uTex, uv, lod).rgb);
+}
+
+vec3 drift(vec2 p, float t) {
+  vec2 q = p * 0.28;
+  q += 0.16 * vec2(sin(q.y * 2.3 + t * 0.21), cos(q.x * 2.1 - t * 0.17));
+  q += 0.07 * vec2(sin(q.y * 5.1 - t * 0.13 + 1.7), cos(q.x * 4.7 + t * 0.19 + 0.4));
+  vec3 c = pic(q + 0.5 + vec2(t * 0.008, 0.0), 4.4);
+  vec2 a = vec2(0.9 * sin(t * 0.11 + 1.0), 0.45 * cos(t * 0.13));
+  vec2 b = vec2(0.9 * sin(t * 0.09 + 3.0), 0.45 * cos(t * 0.07 + 2.0));
+  c += uColA * 0.26 * exp(-2.2 * dot(p - a, p - a));
+  c += uColB * 0.22 * exp(-2.6 * dot(p - b, p - b));
+  return c;
+}
+
+vec3 kaleido(vec2 p, float t, float v, out vec3 emissive) {
+  float n = 5.0 + 2.0 * mod(v, 3.0);
+  float r = length(p);
+  float a = atan(p.y, p.x) + t * 0.045 * (mod(v, 2.0) < 0.5 ? 1.0 : -1.0);
+  float seg = PI / n;
+  a = abs(mod(a, 2.0 * seg) - seg);
+  vec2 q = r * vec2(cos(a), sin(a));
+  q = q * (0.42 + 0.03 * sin(t * 0.23)) + vec2(0.37 + t * 0.012, 0.21 + t * 0.008);
+  vec3 c = pic(q, 1.4 + 1.6 * smoothstep(0.2, 1.4, r));
+  float fold = (smoothstep(0.032, 0.0, a) + smoothstep(seg - 0.032, seg, a)) * smoothstep(1.6, 0.2, r);
+  c *= 0.5 + 0.5 * smoothstep(0.0, 0.25, r);
+  emissive = uColC * fold * (0.45 + 0.65 * uPulse);
+  return c;
+}
+
+vec3 tunnel(vec2 p, float t, float v, out vec3 emissive) {
+  float kind = mod(v, 3.0);
+  float sides = kind < 0.5 ? 0.0 : (kind < 1.5 ? 6.0 : 4.0);
+  float a = atan(p.y, p.x);
+  float r = length(p);
+  if (sides > 0.5) {
+    float seg = 2.0 * PI / sides;
+    float k = mod(a + t * 0.03, seg) - seg * 0.5;
+    r *= cos(k) / cos(seg * 0.5);
+  }
+  r = max(r, 1e-3);
+  float depth = 0.3 / r;
+  vec2 uv = vec2(a / PI, depth * 0.35 + t * 0.22);
+  vec3 c = pic(uv, 1.0 + 1.3 * log2(1.0 + depth));
+  float fog = smoothstep(0.03, 0.6, r);
+  c *= fog;
+  float ring = pow(0.5 + 0.5 * sin(depth * 7.0 - t * 4.2), 10.0);
+  float portal = exp(-r * 7.5);
+  // Emissive HDR tunnel rings & horizon portal glow
+  emissive = uColC * ring * 0.95 * fog * (0.55 + 0.9 * uPulse) + mix(uColA, vec3(1.0), 0.5) * portal * (0.65 + 1.0 * uPulse);
+  return c;
+}
+
+vec3 prism(vec2 p, float t, float v, out vec3 emissive) {
+  float slant = mod(v, 2.0) < 0.5 ? 0.42 : -0.42;
+  float x = p.x + p.y * slant;
+  float w = 0.26;
+  float id = floor(x / w);
+  float f = fract(x / w);
+  float h = hash(id);
+  float dir = mod(id, 2.0) < 0.5 ? 1.0 : -1.0;
+  vec2 uv = vec2(p.x * 0.42 + h * 3.7, p.y * 0.42 + dir * t * (0.035 + 0.05 * h)) * (0.8 + 0.5 * h);
+  float split = 0.002 + 0.006 * uPulse;
+  vec3 c = vec3(pic(uv + vec2(split, 0.0), 2.2).r, pic(uv, 2.2).g, pic(uv - vec2(split, 0.0), 2.2).b);
+  float edge = smoothstep(0.0, 0.045, f) * smoothstep(1.0, 0.955, f);
+  c *= 0.5 + 0.5 * edge;
+  c *= 0.65 + 0.55 * h;
+  emissive = uColC * (1.0 - edge) * (0.55 + 0.55 * uPulse);
+  return c;
+}
+
+vec3 sceneSample(int s, vec2 p, float t, float v, out vec3 emissive) {
+  emissive = vec3(0.0);
+  if (s == 1) return kaleido(p, t, v, emissive);
+  if (s == 2) return tunnel(p, t, v, emissive);
+  if (s == 3) return prism(p, t, v, emissive);
+  return drift(p, t);
+}
+
+vec3 hueTurn(vec3 c, float a) {
+  const vec3 k = vec3(0.57735027);
+  float ca = cos(a);
+  float sa = sin(a);
+  return c * ca + cross(k, c) * sa + k * dot(k, c) * (1.0 - ca);
+}
+
+void main() {
+  vec2 p = (vUv - uCenter) * vec2(uAspect, 1.0);
+  // Column-major mat2: rotates reading point CCW by uRoll -> shows backdrop rotated CW with the lane.
+  float cr = cos(uRoll);
+  float sr = sin(uRoll);
+  p = mat2(cr, sr, -sr, cr) * p;
+  p /= 1.0 + 0.5 * uZoom + 0.035 * uPulse;
+
+  vec3 emB = vec3(0.0);
+  vec3 c = sceneSample(uSceneB, p, uFlow, uVariant, emB);
+  vec3 em = emB;
+  if (uMix < 0.999) {
+    vec3 emA = vec3(0.0);
+    vec3 cA = sceneSample(uSceneA, p, uFlow, uVariantA, emA);
+    c = mix(cA, c, uMix);
+    em = mix(emA, emB, uMix);
+  }
+
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = mix(vec3(l), c, uSat);
+  c = hueTurn(c, uHue);
+  em = max(hueTurn(em, uHue), vec3(0.0));
+
+  float energy = (0.42 + 0.95 * uGlow) * (1.0 + 0.2 * uPulse) * (1.0 - uDim);
+  c *= energy;
+  em *= (0.45 + 0.75 * uGlow) * (1.0 - uDim);
+
+  // Soft shoulder on the base picture so bright jackets never glare under falling notes
+  c /= 1.0 + 0.7 * max(c.r, max(c.g, c.b));
+
+  // Edge shade and lane-flank contrast channel (keeps center track readable, pushes energy to wings)
+  vec2 e = vUv - 0.5;
+  float edgeShade = 1.0 - 0.85 * dot(e, e);
+  float sideLift = 0.55 + 0.45 * smoothstep(0.16, 0.46, abs(vUv.x - uCenter.x));
+  c *= edgeShade * sideLift;
+  em *= (0.65 + 0.35 * sideLift);
+
+  // Convert base art & emissive accents into linear HDR light
+  vec3 linear = srgbToLinear(max(c, vec3(0.0))) * uBright;
+  vec3 hdrEmissive = srgbToLinear(max(em, vec3(0.0))) * (0.45 + 0.55 * uBright) * uHdrScale;
+
+  // FEVER: luminous HDR neon light curtains rising along screen wings
+  if (uFever > 0.001) {
+    float col = floor(vUv.x * 48.0);
+    float h = hash(col + 11.0);
+    float y = fract(vUv.y * (0.5 + 0.7 * h) - uFlow * (0.14 + 0.34 * h) + h * 7.0);
+    float streak = smoothstep(0.8, 1.0, 1.0 - abs(fract(vUv.x * 48.0) - 0.5) * 2.0) * smoothstep(0.0, 0.22, y) * smoothstep(1.0, 0.52, y) * step(0.52, h);
+    float wing = smoothstep(0.14, 0.44, abs(vUv.x - uCenter.x));
+    vec3 feverCol = srgbToLinear(mix(uColC, vec3(1.0), 0.35));
+    hdrEmissive += feverCol * streak * (1.45 * uFever * wing * uHdrScale);
+  }
+
+  // Drop burst: volumetric HDR rays thrown out of the lane's far vanishing point
+  if (uBurstLight > 0.001) {
+    float r = length(p);
+    float slot = atan(p.y, p.x) * 32.0 / PI;
+    float h = hash(floor(slot) + 31.0);
+    float ray = smoothstep(0.48, 0.08, abs(fract(slot) - 0.5)) * step(0.34, h) * (0.4 + 0.6 * h);
+    float front = 0.1 + 2.1 * uBurst;
+    float lit = smoothstep(front, front - 0.72, r) * smoothstep(0.0, 0.1, r);
+    vec3 burstCol = srgbToLinear(mix(uColC, vec3(1.0), 0.48));
+    hdrEmissive += burstCol * uBurstLight * (1.45 * ray * lit + 1.85 * exp(-4.8 * r)) * uHdrScale;
+  }
+
+  // Behind-lane drop flash: lights up the entire stage behind the track and blooms softly around rails
+  if (uFlash > 0.001) {
+    vec3 flashCol = uFlashTone > 0.5 ? srgbToLinear(mix(vec3(1.0), uColC, 0.55)) : vec3(1.0);
+    hdrEmissive += flashCol * (uFlash * 1.65 * uHdrScale);
+  }
+
+  outColor = vec4(max(linear + hdrEmissive, vec3(0.0)), 1.0);
+}`;
+
+function paintFallbackColors(picture: PaintCanvas, palette: Palette, seed: number): void {
+  const g = context2d(picture);
+  const n = picture.width;
+  g.fillStyle = '#0b0c12';
+  g.fillRect(0, 0, n, n);
+  let s = seed >>> 0 || 1;
+  const random = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const colors = [palette.main, palette.second, palette.accent];
+  for (let i = 0; i < 14; i++) {
+    const x = random() * n;
+    const y = random() * n;
+    const r = n * (0.12 + 0.25 * random());
+    const light = g.createRadialGradient(x, y, 0, x, y, r);
+    light.addColorStop(0, cssColor(colors[i % 3]));
+    light.addColorStop(1, 'rgba(0,0,0,0)');
+    g.globalAlpha = 0.35 + 0.4 * random();
+    g.fillStyle = light;
+    g.fillRect(x - r, y - r, 2 * r, 2 * r);
+  }
+  g.globalAlpha = 1;
+}
+
+/**
+ * Fullscreen Three.js background scene pass rendered inside TrackRenderer's HDR pipeline.
+ */
+export class StageBackdropPass {
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private readonly geometry = new THREE.BufferGeometry();
+  private readonly material: THREE.RawShaderMaterial;
+  private readonly texture: THREE.CanvasTexture;
+  private readonly picture: PaintCanvas;
+  private readonly options: BackdropPassOptions;
+  private palette: Palette;
+  private flow: number;
+  private lastPerf = NaN;
+  private centerX = 0.5;
+  private centerY = 0.9;
+  private pictureTurn = 0;
+  private pictureName = 'colors';
+  private disposed = false;
+
+  constructor(options: BackdropPassOptions) {
+    this.options = options;
+    this.picture = paintCanvas();
+    this.picture.width = PICTURE_PX;
+    this.picture.height = PICTURE_PX;
+    this.palette = seededPalette(options.seed);
+    paintFallbackColors(this.picture, this.palette, options.seed);
+    options.onPalette?.(this.palette);
+    options.onPicture?.('colors');
+    this.flow = (options.seed % 1000) / 10;
+
+    this.texture = new THREE.CanvasTexture(this.picture as HTMLCanvasElement);
+    this.texture.wrapS = THREE.MirroredRepeatWrapping;
+    this.texture.wrapT = THREE.MirroredRepeatWrapping;
+    this.texture.minFilter = THREE.LinearMipmapLinearFilter;
+    this.texture.magFilter = THREE.LinearFilter;
+    this.texture.generateMipmaps = true;
+    // Shader handles exact sRGB->Linear after HSV turn so texture stays raw sRGB bytes
+    this.texture.colorSpace = THREE.NoColorSpace;
+    this.texture.needsUpdate = true;
+
+    this.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+    const { main, second, accent } = this.palette;
+    this.material = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: BACKDROP_VERTEX,
+      fragmentShader: INTEGRATED_BACKDROP_FRAGMENT,
+      uniforms: {
+        uTex: { value: this.texture },
+        uColA: { value: new THREE.Vector3(main[0], main[1], main[2]) },
+        uColB: { value: new THREE.Vector3(second[0], second[1], second[2]) },
+        uColC: { value: new THREE.Vector3(accent[0], accent[1], accent[2]) },
+        uAspect: { value: 16 / 9 },
+        uFlow: { value: this.flow },
+        uPulse: { value: 0 },
+        uGlow: { value: 0.3 },
+        uSat: { value: 1 },
+        uHue: { value: 0 },
+        uDim: { value: 0 },
+        uBright: { value: backdropBrightness(options.brightness) },
+        uSceneA: { value: 0 },
+        uSceneB: { value: 0 },
+        uMix: { value: 1 },
+        uVariant: { value: 0 },
+        uVariantA: { value: 0 },
+        uCenter: { value: new THREE.Vector2(this.centerX, this.centerY) },
+        uRoll: { value: 0 },
+        uZoom: { value: 0 },
+        uSeed: { value: (options.seed % 997) / 997 },
+        uFever: { value: 0 },
+        uBurst: { value: 0 },
+        uBurstLight: { value: 0 },
+        uPicTurn: { value: 0 },
+        uFlash: { value: 0 },
+        uFlashTone: { value: 0 },
+        uHdrScale: { value: options.reducedFlash ? 0.55 : 1.0 },
+      },
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const mesh = new THREE.Mesh(this.geometry, this.material);
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
+
+    if (options.coverUrl) this.loadPicture(options.coverUrl, 0, 'jacket');
+    else {
+      const house = housePicture(options.seed);
+      this.loadPicture(house.url, house.turn, house.name);
+    }
+  }
+
+  get colors(): Palette {
+    return this.palette;
+  }
+
+  get pictureKind(): string {
+    return this.pictureName;
+  }
+
+  /** Marks texture for re-upload after a WebGL context loss/adoption recovery. */
+  onContextRestored(): void {
+    this.texture.needsUpdate = true;
+  }
+
+  /** Sets the lane's far vanishing point in CSS screen shares (0 left / top). */
+  setCenter(x: number, y: number): void {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    this.centerX = Math.min(1 + CENTER_REACH, Math.max(-CENTER_REACH, x));
+    this.centerY = 1 - Math.min(1 + CENTER_REACH, Math.max(-CENTER_REACH, y));
+  }
+
+  /** Updates uniforms for this frame and renders directly into the active HDR target. */
+  render(
+    renderer: THREE.WebGLRenderer,
+    s: StageState,
+    aspect: number,
+    perfNow: number,
+    moving: boolean,
+    emissiveScale: number,
+  ): void {
+    if (this.disposed) return;
+    const since = Number.isNaN(this.lastPerf) ? 0 : Math.max(0, perfNow - this.lastPerf);
+    const dt = Math.min(100, since);
+    this.lastPerf = perfNow;
+    if (moving) this.flow += (dt / 1000) * s.speed;
+
+    const u = this.material.uniforms;
+    const { main, second, accent } = this.palette;
+    u.uColA.value.set(main[0], main[1], main[2]);
+    u.uColB.value.set(second[0], second[1], second[2]);
+    u.uColC.value.set(accent[0], accent[1], accent[2]);
+    u.uAspect.value = Math.max(0.1, aspect);
+    u.uFlow.value = this.flow;
+    u.uPulse.value = s.pulse;
+    u.uGlow.value = s.glow;
+    // Composite pass applies filterSat(s.sat); backdrop handles the inner quiet-scene share so both compose to s.sat
+    u.uSat.value = Math.min(2, s.sat / Math.max(0.05, filterSat(s.sat)));
+    u.uHue.value = (s.hue * Math.PI) / 180;
+    u.uDim.value = Math.min(1, Math.max(0, s.dim));
+    u.uBright.value = backdropBrightness(this.options.brightness);
+    u.uSceneA.value = BACKDROPS.indexOf(s.backdropFrom);
+    u.uSceneB.value = BACKDROPS.indexOf(s.backdrop);
+    u.uMix.value = s.backdropMix;
+    u.uVariant.value = s.backdropVariant;
+    u.uVariantA.value = s.backdropFromVariant;
+    u.uCenter.value.set(this.centerX, this.centerY);
+    u.uRoll.value = backdropRoll(s.roll, s.spin);
+    u.uZoom.value = s.zoom;
+    u.uFever.value = s.fever;
+    u.uBurst.value = s.burst;
+    u.uBurstLight.value = s.burstLight;
+    u.uPicTurn.value = this.pictureTurn;
+    u.uFlash.value = Math.min(1, Math.max(0, s.flash));
+    u.uFlashTone.value = s.flashTone;
+    u.uHdrScale.value = Math.max(0.4, emissiveScale) * (this.options.reducedFlash ? 0.5 : 1.0);
+
+    const prevClip = renderer.localClippingEnabled;
+    renderer.localClippingEnabled = false;
+    renderer.render(this.scene, this.camera);
+    renderer.localClippingEnabled = prevClip;
+  }
+
+  private loadPicture(url: string, turn: number, name: string): void {
+    if (typeof Image === 'undefined') return;
+    const image = new Image();
+    image.decoding = 'async';
+    image.crossOrigin = 'anonymous';
+    const fallbackToHouse = () => {
+      if (this.disposed || name !== 'jacket') return;
+      const house = housePicture(this.options.seed);
+      this.loadPicture(house.url, house.turn, house.name);
+    };
+    image.onerror = fallbackToHouse;
+    image.onload = () => {
+      if (this.disposed) return;
+      if (image.naturalWidth === 0 || image.naturalHeight === 0) return fallbackToHouse();
+      const side = Math.min(image.naturalWidth, image.naturalHeight);
+      const sx = (image.naturalWidth - side) / 2;
+      const sy = (image.naturalHeight - side) / 2;
+      const swatch = paintCanvas();
+      swatch.width = SWATCH_PX;
+      swatch.height = SWATCH_PX;
+      const small = context2d(swatch);
+      small.drawImage(image, sx, sy, side, side, 0, 0, SWATCH_PX, SWATCH_PX);
+      let colors: Uint8ClampedArray;
+      try {
+        colors = small.getImageData(0, 0, SWATCH_PX, SWATCH_PX).data;
+      } catch {
+        return fallbackToHouse();
+      }
+      const g = context2d(this.picture);
+      g.globalAlpha = 1;
+      g.drawImage(image, sx, sy, side, side, 0, 0, PICTURE_PX, PICTURE_PX);
+      this.pictureTurn = (((turn % 360) + 360) % 360) / 360;
+      turnHue(colors, turn);
+      this.palette = paletteOf(colors, this.options.seed);
+      this.pictureName = name;
+      this.texture.needsUpdate = true;
+      this.options.onPalette?.(this.palette);
+      this.options.onPicture?.(name);
+    };
+    image.src = url;
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.texture.dispose();
+    this.material.dispose();
+    this.geometry.dispose();
+  }
+}

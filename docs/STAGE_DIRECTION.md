@@ -101,11 +101,9 @@
 | 층 | 무엇 | 코드 |
 |---|---|---|
 | 카메라 | 줌 · 기울기 · 다이브 · 흔들림(`CameraPoseFx`에 `shiftX` · `shiftY` 추가) | `PlayController.cameraAt` → `TrackRenderer` |
-| 배경 | 곡 그림으로 만든 움직이는 그림 넷: drift(흐린 색면), kaleido(만화경), tunnel(터널), prism(유리판). 레인 끝을 중심으로 그려 레인의 원근과 맞고(카메라가 움직이면 프레임마다 다시 읽음: `TrackRenderer.trackEndNow`), 레인이 기우는 쪽으로 같이 기욺(기울기의 60%). 드롭의 빛줄기와 FEVER의 빛줄기도 여기 | `stage/backdrop.ts` (WebGL2, 최대 960px 캔버스 하나, 삼각형 하나) |
-| 레인 뒤 | 섬광 | `stage/layers.ts` `.stage-back` |
-| HUD 아래 | 곡 색 워시, 비네트, 집중선, 위아래 바 | `.stage-under` |
-| HUD 위 | 섬광의 40% | `.stage-over` |
-| 필터 | 채도(빌드업의 탈색, 드롭의 버스트), 반전, 색 번짐. 룩이 평소와 다를 때만 걸림(`FILTER_REST` 0.78–1.3 사이에서는 필터 없음: 인트로 · 잔잔한 구간의 옅은 탈색은 배경이 맡고 화면 전체 필터는 걸지 않음). 값은 `stageLook()`이 정하고 거는 쪽은 바꿀 수 있음(`StageLayers`의 `look` · 배경의 `stageFilter`): GPU 후처리가 넘겨받을 자리 | `.play-stage`의 CSS filter |
+| 통합 HDR 배경 | 곡 그림으로 만든 움직이는 그림 넷(drift · kaleido · tunnel · prism)과 레인 뒤 HDR 섬광을 메인 `TrackRenderer` 단일 WebGL2 컨텍스트의 `HalfFloatType` HDR 버퍼에 직접 그림(별도 배경 `<canvas>` 폐기). 레인 끝(`TrackRenderer.trackEndNow`) 추적, 시계 방향 기울기(`mat2(cr, sr, -sr, cr)`), GPU HSV 색 돌림(`uPicTurn`), 터널 링·포털·드롭 빛줄기·FEVER 커튼을 선형 HDR(`> 1.0`)로 방출 | `render/stageBackdropPass.ts` (단독 미리보기/테스트용 `stage/backdrop.ts` 유지) |
+| GPU 후처리 (Phase 1) | `HalfFloatType` HDR + WebGL2 MSAA → 13-tap Karis 가중 선택적 밝기 프리필터(임계 0.96, 노트·기어 SDR 유지) → 3~5단 Dual-Kawase Bloom → 단일 풀스크린 합성 패스(방사형 충격파 굴절 · 가장자리 안전 방사형 색수차 · 하이라이트 전용 Neutral/ACES 하이브리드 톤매핑 · 채도 · 반전 · 워시 · 비네트 · 디더링). 기존 `.play-stage` DOM/SVG 필터 완전 폐기. 소프트웨어 렌더러·`낮음` 프리셋은 자동 바이패스 | `render/postFx.ts` (`PostPipeline`) |
+| HUD 아래 / 위 | 레터박스 바 · 집중선 · HUD 위 옅은 섬광(합성 전용 transform/opacity만 사용). GPU 후처리 바이패스 또는 BGA 영상/배경 끔일 때만 레인 뒤 섬광·워시·비네트 DOM 폴백 | `stage/layers.ts` (`.stage-back`, `.stage-under`, `.stage-over`) |
 
 곡의 색(`stage/palette.ts`)은 곡 그림의 주색 · 그와 50° 이상 떨어진 둘째 색 · 강조색입니다. 색이 거의 없는 그림은 곡 번호에서 색을 정합니다.
 
@@ -117,6 +115,7 @@
 
 | 항목 | 값 | 하는 일 |
 |---|---|---|
+| 이펙트 품질 | 최상 · 높음(기본) · 보통 · 낮음 | HDR `HalfFloat` + WebGL2 MSAA + Dual-Kawase Selective Bloom 단수(5/4/3/0)와 DPR 상한 제어. `낮음` 및 소프트웨어 렌더러(SwiftShader 등)는 오프스크린 패스 자동 바이패스(`PaceWatch`가 프레임 저하 시 단계적으로 하향) |
 | 스테이지 연출 | 끔 · 약하게 · 보통(기본) · 강하게 | 카메라 0.55배 · 1배 · 1.5배. 강하게만 스핀과 반전(스핀은 카메라 연출이 45% 이상일 때만: 한 바퀴는 줄여서 돌 수 없어, 그보다 낮으면 스핀 자리에 보통의 움직임이 들어감). 끄면 채보의 카메라 신호만 예전처럼 |
 | 스테이지 배경 | 켬(기본) · 끔 | 끄면 곡 그림의 흐린 장면. 배경 영상이 있는 곡은 영상 |
 | 카메라 연출 | 0–100% (기본 60%) | 연출의 카메라를 60% 기준으로 늘이고 줄임. 0이면 카메라는 서 있고 빛과 배경만 |
@@ -152,7 +151,9 @@
 |---|---|
 | 구간 읽기(마지막 노트 뒤는 outro), 연출 규칙(섬광 간격, 스핀은 틈에서만, 빠른 템포, 번쩍임 줄이기, 노트가 끝난 뒤에는 히트 없음), 샘플러, 디렉터, 팔레트, 필터, 무대 그림(목록과 파일, 곡마다 같은 그림, 색 돌리기), 겹친 구간, 롱노트로 끝나는 곡의 맺음, 배경이 기우는 방향과 셰이더의 색 돌리기, 화면 필터 값(`layers.test.ts`) | `client/src/stage/*.test.ts` (100개) |
 | FX 랙이 오디오에 요청하는 것(격자, 노트 끝의 복귀, 일찍 · 늦게 잡았을 때, 키음이 있을 때, 필터 우회, 가운데를 지나 잡은 필터, 한 효과를 떼어도 다른 효과의 예약이 남음, 리트리거 노드 정리) | `client/src/audio/fxRack.test.ts` (20개) |
-| 플레이에서: 인트로의 바, 드롭의 섬광, 배경(그래픽 카드가 있으면 재킷 · 무대 그림으로, 없으면 정지 그림), 배경을 따로 그려 본 그림(재킷 · 무대 그림 넷, 레인과 같은 쪽으로 기욺, 읽지 못한 재킷은 무대 그림으로, 무대 그림의 색 돌리기), 끔/배경 끔/번쩍임 줄이기, 설정 행, FX 사운드가 사이드 롱노트 동안 걸렸다 풀림, 일시정지에서 풀리고 재개 뒤 다시 걸림 | `client/e2e/stage.spec.ts` |
+| Phase 1 GPU HDR 후처리 프로파일 · 소프트웨어 바이패스 · 충격파 파라미터 · Neutral/ACES 톤매핑 1:1 SDR 보존/C1 연속성 · GLSL 300 es 셰이더 불변식 | `client/src/render/postFx.test.ts` |
+| 플레이에서: 인트로의 바, 드롭의 섬광, 통합 HDR 배경(그래픽 카드가 있으면 재킷 · 무대 그림으로, 없으면 정지 그림), 배경을 따로 그려 본 그림(재킷 · 무대 그림 넷, 레인과 같은 쪽으로 기욺, 읽지 못한 재킷은 무대 그림으로, 무대 그림의 색 돌리기), 끔/배경 끔/번쩍임 줄이기, 설정 행(`opt-fx-quality` 포함), FX 사운드가 사이드 롱노트 동안 걸렸다 풀림, 일시정지에서 풀리고 재개 뒤 다시 걸림 | `client/e2e/stage.spec.ts` |
+| Phase 1 HDR + Selective Dual-Kawase Bloom + 통합 배경 실플레이(`?forcePostFx=1`), `낮음` SDR 비교, `번쩍임 줄이기` 억제, 픽셀 검증(선택적 블룸 vs SDR 노트 선명도 · 가장자리 안전 방사형 색수차 · 충격파 굴절 · 투명 BGA 블룸) | `client/e2e/postFx.spec.ts` |
 | 실제로 나는 소리: 브라우저의 Web Audio로 오프라인 렌더링해 출력 파형을 잼(필터 가운데에서 고음이 사라짐, 게이트의 단계, 리트리거의 반복, 걸리고 풀릴 때 딸깍임 없음, 게이트만 걸린 곡의 맨 위 대역이 그대로, 가운데를 지나 잡은 필터) | `client/e2e/fxRack.spec.ts` |
 
 테스트용 곡과 채보: `client/e2e/stageSong.ts`(서버의 구간이 있는 합성곡을 올리고, 그 분석에서 채보를 만듭니다. 이 환경에는 채보 생성기를 돌릴 GPU가 없습니다).

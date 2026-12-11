@@ -250,8 +250,8 @@ export async function serveStageCharts(page: Page, song: StageSong, options: Sta
 }
 
 /** The song under the cursor of the song select, a key mode and a tier of it chosen. */
-export async function pickStageSong(page: Page, keyMode: string, difficulty: string): Promise<void> {
-  await page.goto('/');
+export async function pickStageSong(page: Page, keyMode: string, difficulty: string, url = '/'): Promise<void> {
+  await page.goto(url);
   const picked = page.locator('.song-item.active .song-title');
   await expect(picked).toBeVisible();
   if ((await picked.textContent()) !== STAGE_SONG) await page.getByTestId('song-item').filter({ hasText: STAGE_SONG }).click();

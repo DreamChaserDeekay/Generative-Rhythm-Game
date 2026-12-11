@@ -952,12 +952,6 @@ p.hint {
   transform: translateY(100%);
 }
 
-.stage-defs {
-  position: absolute;
-  width: 0;
-  height: 0;
-}
-
 /* background under the transparent track canvas */
 .play-bg {
   position: absolute;

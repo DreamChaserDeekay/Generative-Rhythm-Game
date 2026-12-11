@@ -37,6 +37,7 @@ import {
   withCovers,
   withPlayKey,
   type BgaQuality,
+  type FxQuality,
   type StageFx,
   type DisplayMode,
   type HitEffectSize,
@@ -733,6 +734,23 @@ export function SettingsScreen({
             defaultValue={d.stageBackdrop}
             onChange={(v) => set('stageBackdrop', v)}
             help="곡 그림으로 만든 움직이는 배경입니다(스테이지 연출이 켜져 있을 때). 박자에 맞춰 뛰고 구간마다 모습이 바뀝니다. 배경 영상이 있는 곡은 영상이 나옵니다. 끄면 곡 그림이 흐리게 깔립니다."
+          />
+          <Choice
+            {...row}
+            label="이펙트 품질"
+            testId="opt-fx-quality"
+            value={settings.fxQuality}
+            defaultValue={d.fxQuality}
+            options={
+              [
+                ['ultra', '최상'],
+                ['high', '높음'],
+                ['medium', '보통'],
+                ['low', '낮음'],
+              ] as [FxQuality, string][]
+            }
+            onChange={(v) => set('fxQuality', v)}
+            help="HDR 발광(블룸), GPU 색수차·충격파 후처리, 통합 스테이지 배경의 해상도와 품질입니다. 낮음이나 소프트웨어 렌더러에서는 후처리를 우회해 프레임을 지킵니다."
           />
           <NumberOption
             {...row}

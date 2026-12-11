@@ -44,12 +44,11 @@ import {
   type StagePose,
 } from '../render/stageFx';
 import { hudTypeFor } from '../render/gearHud';
-import { StageBackdrop } from '../stage/backdrop';
 import { StageDirector } from '../stage/director';
 import { StageLayers, type StageRoots } from '../stage/layers';
 import { cssColor, jacketPalette, type Palette } from '../stage/palette';
 import { seedOf } from '../stage/show';
-import { HUD_UNIT, TrackRenderer, type TrackFrame } from '../render/TrackRenderer';
+import { HUD_UNIT, TrackRenderer, type PostStageFrame, type TrackFrame } from '../render/TrackRenderer';
 import { LONG_OF } from '../render/tintArt';
 import {
   activeCovers,
@@ -107,6 +106,8 @@ export interface PlaySetup {
   art?: SkinArt | null;
   /** The replay of the best play (BEST pacemaker), when it was kept and loaded. */
   bestReplay?: ReplayData | null;
+  /** Force HDR post-processing even on software renderers (tests / captures). */
+  forcePostFx?: boolean;
 }
 
 export interface PlayOutcome {
@@ -265,8 +266,10 @@ export class PlayController {
    */
   private readonly director: StageDirector | null;
   private readonly layers: StageLayers | null;
-  /** The show's backdrop behind the lane (null: off, a background video in its place, or no WebGL 2 for it). */
-  private backdrop: StageBackdrop | null = null;
+  /** Song main palette RGB (0..1) passed to the GPU post-processing wash pass. */
+  private readonly washColor: [number, number, number] = [0.22, 0.89, 1];
+  /** Preallocated frame payload for TrackRenderer's unified HDR post-processing pass. */
+  private readonly postFrame: PostStageFrame = { state: null, washColor: [0.22, 0.89, 1], moving: false };
   /**
    * FX 사운드: the effects the chart's side long notes put on the song while they are held (audio/fxRack.ts;
    * null: off, or a chart with no side long note), and each such note's effect by the note's index.
@@ -405,12 +408,24 @@ export class PlayController {
     const camera = cameraConfig.presets[settings.cameraPreset] ?? cameraConfig.presets[cameraConfig.default];
     const skin = skinOf(settings);
     const laneColors = laneColorsOf(settings, this.chart.meta.keyMode);
+    this.still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const forcePostFx = setup.forcePostFx ?? (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('forcePostFx') === '1');
     this.renderer = new TrackRenderer(setup.canvas, {
       mode,
       camera,
       trackWidth: cameraConfig.trackWidth * settings.laneWidthScale,
       trackLength: cameraConfig.trackLength,
       reducedFlash: settings.reducedFlash,
+      still: this.still,
+      fxQuality: settings.fxQuality,
+      forcePostFx,
+      onPostQualityChange: (_quality, hdrActive) => {
+        if (!hdrActive) {
+          setup.bgRoot.dataset.stage = 'off';
+          setup.canvas.dataset.stageBackdrop = 'off';
+          this.layers?.setGpuPost(false);
+        }
+      },
       covers: activeCovers(settings),
       skin,
       art: setup.art,
@@ -478,7 +493,6 @@ export class PlayController {
     this.tempo = tempo;
     this.barTimes = tempo.barLines(this.durationMs);
     this.bpmChanges = tempo.bpmChanges();
-    this.still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     this.cameraStrength = this.still ? 0 : Math.min(1, Math.max(0, settings.cameraFx * (settings.reducedFlash ? 0.5 : 1)));
     // The stage's show: it directs the camera itself from the whole of the song, so the chart's own camera
     // cues are left out with it (the play's own part of the camera stays: a pulse every hundred combo, level
@@ -489,7 +503,7 @@ export class PlayController {
           new StageDirector(placed.chart, mode.lanes, this.durationMs, { level: settings.stageFx, camera: settings.cameraFx, reducedFlash: settings.reducedFlash, still: this.still })
         : null;
     this.cameraFx = new CameraFx(this.director ? [] : (this.chart.effects ?? []), this.chart.timing, settings.cameraFx * (settings.reducedFlash ? 0.5 : 1));
-    this.layers = this.director && setup.stageRoots ? new StageLayers(setup.stageRoots, { main: '#37e2ff', accent: '#37e2ff' }) : null;
+    this.layers = this.director && setup.stageRoots ? new StageLayers(setup.stageRoots, { main: '#37e2ff', accent: '#37e2ff' }, false) : null;
     setup.canvas.dataset.stageFx = this.director ? settings.stageFx : 'off';
     // the start's and the end's pictures: the light of a lane coming on, and the cracks of a play that fails
     // halfway where this one can
@@ -547,28 +561,29 @@ export class PlayController {
     );
     this.hud.setSpeed(settings.hiSpeed);
     if (request.syncTest) this.hud.setSyncOffsets(settings.visualOffsetMs, settings.inputOffsetMs);
-    // The show's backdrop, made of the song's jacket: where the song has no background video (that is its
-    // backdrop then). The show's light takes the song's colours from the jacket either way.
+    // The show's backdrop, integrated directly into TrackRenderer's HDR WebGL2 pipeline where the song has no
+    // background video and hardware HDR is active. Palette colors feed both StageLayers and GPU wash.
+    let integratedBackdrop = false;
     if (this.director) {
       const seed = seedOf(this.songId ?? this.chart.meta.chartId);
-      const colors = (p: Palette) => this.layers?.setColors({ main: cssColor(p.main), accent: cssColor(p.accent) });
+      const colors = (p: Palette) => {
+        this.washColor[0] = p.main[0];
+        this.washColor[1] = p.main[1];
+        this.washColor[2] = p.main[2];
+        this.layers?.setColors({ main: cssColor(p.main), accent: cssColor(p.accent) });
+      };
       const video = settings.bga && Boolean(request.background?.bgaUrl || request.background?.bgaYoutube);
-      if (settings.stageBackdrop && !video) {
-        // (where the frames stay slow with it at its smallest, it goes: the jacket's still field is the background again)
-        const gone = () => {
-          setup.bgRoot.dataset.stage = 'off';
-          setup.canvas.dataset.stageBackdrop = 'off';
-        };
-        const backdrop = new StageBackdrop({ coverUrl, seed, brightness: settings.bgBrightness, onPalette: colors, onOff: gone, stageFilter: this.layers?.look === 'css' });
-        if (backdrop.ok) {
-          setup.bgRoot.appendChild(backdrop.canvas);
-          setup.bgRoot.dataset.stage = 'on';
-          this.backdrop = backdrop;
-        } else backdrop.dispose();
+      if (settings.stageBackdrop && !video && this.renderer.hdrActive) {
+        this.renderer.setBackdrop({ coverUrl, seed, brightness: settings.bgBrightness, reducedFlash: settings.reducedFlash, onPalette: colors });
+        setup.bgRoot.dataset.stage = 'on';
+        integratedBackdrop = true;
+      } else {
+        this.renderer.setBackdrop(null);
       }
-      if (!this.backdrop) void jacketPalette(coverUrl, seed).then(colors);
+      this.layers?.setGpuPost(integratedBackdrop);
+      if (!integratedBackdrop) void jacketPalette(coverUrl, seed).then(colors);
     }
-    setup.canvas.dataset.stageBackdrop = this.backdrop ? 'on' : 'off';
+    setup.canvas.dataset.stageBackdrop = integratedBackdrop ? 'on' : 'off';
     // the practice's rate and stretch (and its loop, see beginEnding) show for a moment
     if (this.practice) this.hud.showToast(this.practiceLabel() ?? '', performance.now());
 
@@ -649,12 +664,17 @@ export class PlayController {
     delete this.setup.canvas.dataset.stage;
     delete this.setup.canvas.dataset.stageFx;
     delete this.setup.canvas.dataset.stageBackdrop;
+    delete this.setup.canvas.dataset.stagePicture;
     delete this.setup.canvas.dataset.stageScene;
+    delete this.setup.canvas.dataset.stageFlash;
+    delete this.setup.canvas.dataset.postFx;
+    delete this.setup.canvas.dataset.fxQuality;
+    delete this.setup.canvas.dataset.postChroma;
+    delete this.setup.canvas.dataset.postInvert;
     delete this.setup.canvas.dataset.fx;
     this.fx?.dispose();
     this.engine.setInsert(null);
     delete this.setup.bgRoot.dataset.stage;
-    this.backdrop?.dispose();
     this.layers?.dispose();
     this.renderer.dispose();
     this.hud.dispose();
@@ -1016,12 +1036,6 @@ export class PlayController {
     this.redrawPaused = true;
     // the plate keeps clear of the track at the chart's peak tilt and zoom, not only as it is now
     this.hud.fit(this.renderer.hudPlaneAt(this.director?.moves ? addPose(this.cameraFx.peak(), this.director.heldPose(), { roll: 0, fovScale: 1 }) : this.cameraFx.peak()));
-    if (this.backdrop) {
-      // (its middle is the lane's far end, told each frame as it is drawn: here where it rests, for a frame drawn before that)
-      const end = this.renderer.trackEndOnScreen();
-      this.backdrop.resize(rect.width, rect.height);
-      this.backdrop.setCenter(end.x, end.y);
-    }
     this.placeHud();
   }
 
@@ -1142,6 +1156,10 @@ export class PlayController {
         track.fever.remaining = session.fever.remaining(judgeNow);
         track.camera = camera;
         track.stage = stage;
+        this.postFrame.state = this.director ? this.director.state : null;
+        this.postFrame.washColor = this.washColor;
+        this.postFrame.moving = this.state === 'running' || (this.state === 'ending' && !failed);
+        track.post = this.postFrame;
         this.renderer.render(track, perfNow);
         // the HUD lying on the track follows the camera's tilt and zoom
         if (this.renderer.hudVersion !== this.hudVersion) {
@@ -1150,12 +1168,6 @@ export class PlayController {
         }
         guard('frame:layers', () => {
           if (this.director && this.layers) this.layers.update(this.director.state, perfNow, this.screenHeight);
-          if (this.director && this.backdrop) {
-            // (round the lane's far end where the camera has it this frame: its light leaves the lane's end as the lane leans, dives and shakes)
-            const end = this.renderer.trackEndNow();
-            this.backdrop.setCenter(end.x, end.y);
-            this.backdrop.draw(this.director.state, perfNow, this.state === 'running' || (this.state === 'ending' && !failed));
-          }
         });
       }
     });

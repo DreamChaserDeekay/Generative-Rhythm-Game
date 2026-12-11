@@ -18,6 +18,7 @@ import type { SideNotes } from '../render/layout';
 import { noteColorsFor, presetById, sanitizePresets, SKIN_COLORS, type ColorPreset } from '../render/noteColors';
 import { HUD_TYPE_SOURCES, type HudTypeSource } from '../render/gearHud';
 import { BASE_SKIN, DEFAULT_PARTS, sanitizeParts, withParts, type Skin, type SkinParts } from '../render/skins';
+import { FX_QUALITIES, type FxQuality } from '../render/postFx';
 import type { HitEffectSize } from '../render/TrackRenderer';
 import { DEFAULT_TURNTABLE, isPadCode, MENU_BUTTON_KEYS, MENU_BUTTONS, MENU_PAD_CODE, type MenuButton } from '../input/gamepad';
 import { DEFAULT_PAD_PLAY, PAD_PLAY_BUTTONS, type PadPlayButton } from '../input/padPlay';
@@ -25,6 +26,7 @@ import { cleanPlayKey, DEFAULT_PLAY_KEYS, parseKey, PLAY_ACTIONS, type PlayActio
 
 export type { ScrollMode } from '../engine/scroll';
 export type { HitEffectSize } from '../render/TrackRenderer';
+export { FX_QUALITIES, type FxQuality } from '../render/postFx';
 export const HIT_EFFECT_SIZES: readonly HitEffectSize[] = ['large', 'normal', 'small', 'off'];
 export type { SideNotes } from '../render/layout';
 export const SIDE_NOTES: readonly SideNotes[] = ['lanes', 'half'];
@@ -158,6 +160,8 @@ export interface Settings {
   stageFx: StageFx;
   /** 스테이지 배경: the show's moving backdrop made of the song's jacket (a song with a background video shows the video). */
   stageBackdrop: boolean;
+  /** 이펙트 품질: HDR Selective Bloom, GPU post-processing and integrated backdrop quality preset. */
+  fxQuality: FxQuality;
   /** Hit and hold effects larger than the usual size, at it, about a lane wide, or none. */
   hitEffectSize: HitEffectSize;
   /** 4K+FX and 6K+FX: side notes in lanes of their own at the edges, or as bars over half the key lanes (DJMAX's side tracks). */
@@ -264,6 +268,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cameraFx: 0.6,
   stageFx: 'standard',
   stageBackdrop: true,
+  fxQuality: 'high',
   hitEffectSize: 'normal',
   sideNotes: 'half',
   parts: DEFAULT_PARTS,
@@ -392,6 +397,7 @@ export function sanitizeSettings(raw: Partial<Settings>): Settings {
   s.cameraFx = num(s.cameraFx, 0, 1, d.cameraFx);
   s.stageFx = pick(s.stageFx, STAGE_FX, d.stageFx);
   s.stageBackdrop = typeof s.stageBackdrop === 'boolean' ? s.stageBackdrop : d.stageBackdrop;
+  s.fxQuality = pick(s.fxQuality, FX_QUALITIES, d.fxQuality);
   s.fxSound = typeof s.fxSound === 'boolean' ? s.fxSound : d.fxSound;
   s.uiSound = typeof s.uiSound === 'boolean' ? s.uiSound : d.uiSound;
   s.hitEffectSize = pick(s.hitEffectSize, HIT_EFFECT_SIZES, d.hitEffectSize);

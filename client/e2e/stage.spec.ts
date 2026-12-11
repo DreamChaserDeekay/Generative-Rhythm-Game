@@ -55,8 +55,11 @@ async function brightestFlash(page: Page, untilMs: number): Promise<number> {
     const w = window as unknown as { __flash?: number; __flashWatch?: number };
     w.__flash = 0;
     const flash = document.querySelector<HTMLElement>('.stage-back .stage-flash');
+    const canvas = document.querySelector<HTMLElement>('.play-canvas');
     const watch = () => {
-      w.__flash = Math.max(w.__flash ?? 0, Number(flash?.style.opacity || 0));
+      const domFlash = Number(flash?.style.opacity || 0);
+      const gpuFlash = Number(canvas?.dataset.stageFlash || 0);
+      w.__flash = Math.max(w.__flash ?? 0, domFlash, gpuFlash);
       w.__flashWatch = requestAnimationFrame(watch);
     };
     watch();
@@ -73,16 +76,20 @@ test('the stage puts on a show over the song: the bars of its intro, a flash on 
   await startPlay(page, {});
   const canvas = page.locator('.play-canvas');
   await expect(canvas).toHaveAttribute('data-stage-fx', 'standard');
+  // Phase 1: old DOM/SVG .play-stage filter and separate bg-stage canvas are completely gone
+  await expect(page.locator('svg.stage-defs')).toHaveCount(0);
+  await expect(page.locator('.play-stage')).toHaveCSS('filter', 'none');
+  await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveCount(0);
   if (await graphicsCard(page)) {
-    // the backdrop is drawn over the jacket's still field, and the jacket is not laid in the middle
+    // the backdrop is integrated directly inside the HDR WebGL2 canvas, and the still jacket is hidden
+    await expect(canvas).toHaveAttribute('data-post-fx', 'hdr');
     await expect(canvas).toHaveAttribute('data-stage-backdrop', 'on');
-    await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveCount(1);
     await expect(page.locator('.play-bg > .bg-cover-art')).toBeHidden();
-    await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveAttribute('data-picture', 'jacket');
+    await expect(canvas).toHaveAttribute('data-stage-picture', 'jacket');
   } else {
-    // no graphics card: no backdrop (it would halve the lane's frames), the jacket's still field as before
+    // no graphics card: GPU post-fx & backdrop bypass automatically, the jacket's still field stays
+    await expect(canvas).toHaveAttribute('data-post-fx', 'bypass');
     await expect(canvas).toHaveAttribute('data-stage-backdrop', 'off');
-    await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveCount(0);
     await expect(page.locator('.play-bg > .bg-cover-art')).toBeVisible();
   }
   // the intro: the bars at the top and bottom are closed
@@ -319,10 +326,9 @@ test('a song with no jacket has one of the stage’s house pictures for its back
     return;
   }
   await expect(page.locator('.play-canvas')).toHaveAttribute('data-stage-backdrop', 'on');
-  const backdrop = page.locator('.play-bg > canvas.bg-stage');
-  await expect(backdrop).toHaveAttribute('data-picture', /^(aurora|bokeh|crystal|ink|lasers|liquid|nebula|neon)$/, { timeout: 30_000 });
+  await expect(page.locator('.play-canvas')).toHaveAttribute('data-stage-picture', /^(aurora|bokeh|crystal|ink|lasers|liquid|nebula|neon)$/, { timeout: 30_000 });
   // the picture is in the game's own files
-  const name = await backdrop.getAttribute('data-picture');
+  const name = await page.locator('.play-canvas').getAttribute('data-stage-picture');
   expect((await page.request.get(`/backdrops/${name}.webp`)).ok()).toBe(true);
 });
 
@@ -339,11 +345,13 @@ test('the settings have the stage’s rows, kept for the next play', async ({ pa
   await page.goto('/');
   await page.getByTestId('open-settings').click();
   await settingsTab(page, 'fx');
+  await expect(page.getByTestId('opt-fx-quality')).toHaveAttribute('data-value', 'high');
   await expect(page.getByTestId('opt-stage-fx')).toHaveAttribute('data-value', 'standard');
+  await chooseSetting(page, 'opt-fx-quality', 'ultra');
   await chooseSetting(page, 'opt-stage-fx', 'high');
   await page.getByTestId('opt-stage-backdrop').focus();
   await page.keyboard.press('Enter');
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('grg.settings.v1') ?? '{}'))).toMatchObject({ stageFx: 'high', stageBackdrop: false });
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('grg.settings.v1') ?? '{}'))).toMatchObject({ fxQuality: 'ultra', stageFx: 'high', stageBackdrop: false });
 });
 
 test('FX 사운드: a side long note puts its effect on the song while it is held, and none is left on after it', async ({ page }) => {
