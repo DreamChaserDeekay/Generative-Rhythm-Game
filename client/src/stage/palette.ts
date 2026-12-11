@@ -39,6 +39,25 @@ export function rgbOfHsv(h: number, s: number, v: number): Rgb {
   return [f(5), f(3), f(1)];
 }
 
+/**
+ * Turns the colours of a picture (RGBA bytes, in place) `degrees` round the colour wheel: each colour as vivid and
+ * as bright as it was, greys untouched.
+ */
+export function turnHue(pixels: Uint8ClampedArray | number[], degrees: number): void {
+  if (!(((degrees % 360) + 360) % 360 > 1e-6)) return;
+  for (let i = 0; i + 3 < pixels.length; i += 4) {
+    const r = pixels[i];
+    const g = pixels[i + 1];
+    const b = pixels[i + 2];
+    if (r === g && g === b) continue;
+    const [h, s, v] = hsv(r / 255, g / 255, b / 255);
+    const [r2, g2, b2] = rgbOfHsv(h + degrees, s, v);
+    pixels[i] = Math.round(r2 * 255);
+    pixels[i + 1] = Math.round(g2 * 255);
+    pixels[i + 2] = Math.round(b2 * 255);
+  }
+}
+
 /** A colour for light: its hue kept, vivid and bright enough to show over a dark stage. */
 function lit(h: number, s: number, v: number): Rgb {
   return rgbOfHsv(h, Math.min(0.9, Math.max(0.5, s)), Math.min(1, Math.max(0.82, v)));

@@ -1,6 +1,7 @@
 import { context2d, paintCanvas, type PaintCanvas } from '../render/paintCanvas';
 import { filterSat } from './layers';
-import { cssColor, paletteOf, seededPalette, type Palette } from './palette';
+import { housePicture } from './housePictures';
+import { cssColor, paletteOf, seededPalette, turnHue, type Palette } from './palette';
 import type { StageState } from './sample';
 import { BACKDROPS } from './show';
 
@@ -10,6 +11,8 @@ import { BACKDROPS } from './show';
  * with the music: it flows at the pace the show sets, beats with the beat, dims for a breath before a drop,
  * leans a little with the lane. A drop throws light out of the lane's far end, along the lane's own lines
  * (the backdrop is drawn round that point, so the light sits with the lane however the camera has it).
+ * A song with no jacket has one of the stage's house pictures in its place (housePictures.ts), its colours turned
+ * by the song's number: "the jacket" below is that picture then.
  *
  *   drift    the jacket's colours as a soft field, flowing slowly, two slow lights in the song's colours
  *   kaleido  the jacket folded round the lane's far end, turning
@@ -27,7 +30,7 @@ import { BACKDROPS } from './show';
  * (QUALITIES), for the rest of the play.
  */
 export interface BackdropOptions {
-  /** The jacket (null: the song has none: a picture is made of its colours). */
+  /** The jacket (null: the song has none: one of the stage's house pictures stands in, by the song's number). */
   coverUrl: string | null;
   /** The song's number: its colours where the jacket gives none, and where its backdrop starts. */
   seed: number;
@@ -267,7 +270,7 @@ export class StageBackdrop {
   private buffer: WebGLBuffer | null = null;
   private vao: WebGLVertexArrayObject | null = null;
   private readonly at = {} as Record<Uniform, WebGLUniformLocation | null>;
-  /** The jacket as the backdrop reads it (kept: it is handed to the graphics card again after a loss). */
+  /** The jacket (or the house picture) as the backdrop reads it (kept: it is handed to the graphics card again after a loss). */
   private readonly picture: PaintCanvas;
   private palette: Palette;
   private readonly options: BackdropOptions;
@@ -301,7 +304,14 @@ export class StageBackdrop {
     this.canvas.addEventListener('webglcontextlost', this.onLost);
     this.canvas.addEventListener('webglcontextrestored', this.onRestored);
     this.setUp();
-    if (options.coverUrl) this.loadJacket(options.coverUrl);
+    // which picture it is made of (data-picture): the song's colours until one is read, then the jacket or the
+    // house picture's name
+    this.canvas.dataset.picture = 'colors';
+    if (options.coverUrl) this.loadPicture(options.coverUrl, 0, 'jacket');
+    else {
+      const house = housePicture(options.seed);
+      this.loadPicture(house.url, house.turn, house.name);
+    }
   }
 
   /** Whether there is a backdrop to draw (WebGL 2, and its program built). */
@@ -309,7 +319,7 @@ export class StageBackdrop {
     return this.gl !== null && this.program !== null;
   }
 
-  /** The song's colours (its jacket's once that is read). */
+  /** The song's colours (its picture's once that is read). */
   get colors(): Palette {
     return this.palette;
   }
@@ -387,12 +397,16 @@ export class StageBackdrop {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT);
   }
 
-  private loadJacket(url: string): void {
+  /**
+   * The picture the backdrop is made of, read from `url`: the jacket, or a house picture with its colours turned
+   * `turn` degrees round (housePictures.ts). `name`: what data-picture says once it is in.
+   */
+  private loadPicture(url: string, turn: number, name: string): void {
     const image = new Image();
     image.decoding = 'async';
     image.onload = () => {
       if (this.disposed || image.naturalWidth === 0) return;
-      // the jacket's middle square, and its colours off a small copy of it
+      // the picture's middle square, and its colours off a small copy of it
       const g = context2d(this.picture);
       const side = Math.min(image.naturalWidth, image.naturalHeight);
       const sx = (image.naturalWidth - side) / 2;
@@ -405,11 +419,19 @@ export class StageBackdrop {
       const small = context2d(swatch);
       small.drawImage(image, sx, sy, side, side, 0, 0, SWATCH_PX, SWATCH_PX);
       try {
-        this.palette = paletteOf(small.getImageData(0, 0, SWATCH_PX, SWATCH_PX).data, this.options.seed);
+        if (turn !== 0) {
+          const whole = g.getImageData(0, 0, PICTURE_PX, PICTURE_PX);
+          turnHue(whole.data, turn);
+          g.putImageData(whole, 0, 0);
+        }
+        const colors = small.getImageData(0, 0, SWATCH_PX, SWATCH_PX).data;
+        turnHue(colors, turn);
+        this.palette = paletteOf(colors, this.options.seed);
         this.options.onPalette?.(this.palette);
       } catch {
         // (a picture the page may not read: the colours from the song's number stay)
       }
+      this.canvas.dataset.picture = name;
       this.upload();
     };
     image.src = url;

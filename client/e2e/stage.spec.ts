@@ -64,6 +64,7 @@ test('the stage puts on a show over the song: the bars of its intro, a flash on 
   // the backdrop is drawn over the jacket's still field, and the jacket is not laid in the middle
   await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveCount(1);
   await expect(page.locator('.play-bg > .bg-cover-art')).toBeHidden();
+  await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveAttribute('data-picture', 'jacket');
   // the intro: the bars at the top and bottom are closed
   await songAt(page, 1500);
   await expect(canvas).toHaveAttribute('data-stage-scene', 'intro');
@@ -108,6 +109,28 @@ test('스테이지 연출 끔: no show, the play as it was', async ({ page }) =>
   await expect(page.locator('.play-bg > .bg-cover-art')).toBeVisible();
   await songAt(page, DROP_MS + 300);
   await expect(page.locator('.play-stage')).toHaveCSS('filter', 'none');
+});
+
+test('a song with no jacket has one of the stage’s house pictures for its backdrop', async ({ page }) => {
+  const song = await stageSong(page);
+  // (the jacket is put back by the next test's stageSong: it uploads one where the song has none)
+  expect((await page.request.delete(`/api/songs/${song.id}/cover`)).ok()).toBe(true);
+  await watchSources(page);
+  await serveStageCharts(page, song, earlyDrop);
+  await page.addInitScript((v) => localStorage.setItem('grg.settings.v1', JSON.stringify(v)), { lastKeyMode: '4K', lastDifficulty: 'HARD' });
+  await pickStageSong(page, '4K', 'HARD');
+  await autoplay(page);
+  await expect(page.getByTestId('play-screen')).toBeVisible();
+  await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
+  await expect(page.locator('.play-canvas')).toHaveAttribute('data-stage-backdrop', 'on');
+  const backdrop = page.locator('.play-bg > canvas.bg-stage');
+  await expect(backdrop).toHaveAttribute('data-picture', /^(aurora|bokeh|crystal|ink|lasers|liquid|nebula|neon)$/, { timeout: 30_000 });
+  // the picture is in the game's own files, and it shows: the screen's edge beside the lane is not one flat colour
+  const name = await backdrop.getAttribute('data-picture');
+  expect((await page.request.get(`/backdrops/${name}.webp`)).ok()).toBe(true);
+  await songAt(page, DROP_MS + 1800);
+  const edge = await page.screenshot({ clip: { x: 0, y: 240, width: 120, height: 300 } });
+  expect(edge.length).toBeGreaterThan(4000);
 });
 
 test('스테이지 배경 끔: the show without its backdrop', async ({ page }) => {
