@@ -39,6 +39,12 @@ export interface CameraPoseFx {
   fovScale: number;
   /** How far the camera comes down toward the track about the judge line, in radians (absent: not at all). */
   pitch?: number;
+  /**
+   * The whole picture moved across and down, in shares of the screen's height (absent: not at all): a shake
+   * (stage/director.ts). The only thing that moves the judge line, and only by a few pixels for a moment.
+   */
+  shiftX?: number;
+  shiftY?: number;
 }
 
 function smooth(p: number): number {

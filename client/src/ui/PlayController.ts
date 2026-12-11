@@ -43,6 +43,11 @@ import {
   type StagePose,
 } from '../render/stageFx';
 import { hudTypeFor } from '../render/gearHud';
+import { StageBackdrop } from '../stage/backdrop';
+import { StageDirector } from '../stage/director';
+import { StageLayers, type StageRoots } from '../stage/layers';
+import { cssColor, jacketPalette, type Palette } from '../stage/palette';
+import { seedOf } from '../stage/show';
 import { HUD_UNIT, TrackRenderer, type TrackFrame } from '../render/TrackRenderer';
 import { LONG_OF } from '../render/tintArt';
 import {
@@ -95,6 +100,8 @@ export interface PlaySetup {
   canvas: HTMLCanvasElement;
   hudRoot: HTMLElement;
   bgRoot: HTMLElement;
+  /** Where the stage's show is drawn over and under the play (stage/layers.ts); absent: the camera's part of it alone. */
+  stageRoots?: StageRoots;
   /** The parts' pictures and the hit's flipbooks, loaded beforehand (null = drawn in code); the renderer disposes them. */
   art?: SkinArt | null;
   /** The replay of the best play (BEST pacemaker), when it was kept and loaded. */
@@ -206,6 +213,19 @@ const HUD_POSITIONS = { low: [0.08, 0.36], mid: [0.16, 0.42], high: [0.32, 0.56]
 const NO_INTRO: IntroPlan = { laneAt: [], lineFrom: -Infinity, lineTo: -Infinity };
 
 /** Wires audio, input, judgement, rendering and HUD together for one play (or practice loop). */
+/** The camera as the preset has it. */
+const REST_POSE: CameraPoseFx = { roll: 0, fovScale: 1, pitch: 0 };
+
+/** Two poses as one (`out` filled in and given back): the leans and dives added, the zooms multiplied. */
+function addPose(a: CameraPoseFx, b: CameraPoseFx, out: CameraPoseFx): CameraPoseFx {
+  out.roll = a.roll + b.roll;
+  out.fovScale = a.fovScale * b.fovScale;
+  out.pitch = (a.pitch ?? 0) + (b.pitch ?? 0);
+  out.shiftX = (a.shiftX ?? 0) + (b.shiftX ?? 0);
+  out.shiftY = (a.shiftY ?? 0) + (b.shiftY ?? 0);
+  return out;
+}
+
 export class PlayController {
   private readonly setup: PlaySetup;
   private readonly callbacks: PlayCallbacks;
@@ -238,6 +258,20 @@ export class PlayController {
   private readonly bpmChanges: { ms: number; bpm: number }[];
   private bpmAt = 0;
   private readonly cameraFx: CameraFx;
+  /**
+   * The stage's show over the song (stage/director.ts; null: 스테이지 연출 off, or a sync test), what the page
+   * draws of it, and the camera's pose as the frame hands it on (one object, filled in again).
+   */
+  private readonly director: StageDirector | null;
+  private readonly layers: StageLayers | null;
+  /** The show's backdrop behind the lane (null: off, a background video in its place, or no WebGL 2 for it). */
+  private backdrop: StageBackdrop | null = null;
+  private readonly framePose: CameraPoseFx = { roll: 0, fovScale: 1, pitch: 0, shiftX: 0, shiftY: 0 };
+  private readonly showPose: CameraPoseFx = { roll: 0, fovScale: 1, pitch: 0, shiftX: 0, shiftY: 0 };
+  /** The screen's height (px), as of the last layout. */
+  private screenHeight = 720;
+  /** The scene of the song the show is in, as the canvas says it (data-stage-scene). */
+  private sceneName = '';
   private readonly background: PlayBackground;
   /** Note keysounds (imported BMS/bmson charts). */
   private readonly voices: KeysoundVoices | null;
@@ -388,7 +422,6 @@ export class PlayController {
     setup.canvas.dataset.custom = this.renderer.packedParts;
     // and in which colours, lane by lane (data-lane-colors; not shown)
     setup.canvas.dataset.laneColors = laneColors.map(hexString).join(' ');
-    this.cameraFx = new CameraFx(this.chart.effects ?? [], this.chart.timing, settings.cameraFx * (settings.reducedFlash ? 0.5 : 1));
     this.voices =
       setup.keysounds && this.chart.sounds
         ? new KeysoundVoices(this.engine.ctx, this.engine.keysoundBus, setup.keysounds, this.chart.sounds)
@@ -438,6 +471,16 @@ export class PlayController {
     this.bpmChanges = tempo.bpmChanges();
     this.still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     this.cameraStrength = this.still ? 0 : Math.min(1, Math.max(0, settings.cameraFx * (settings.reducedFlash ? 0.5 : 1)));
+    // The stage's show: it directs the camera itself from the whole of the song, so the chart's own camera
+    // cues are left out with it (the play's own part of the camera stays: a pulse every hundred combo, level
+    // after a miss); without it the chart's cues move the camera as before.
+    this.director =
+      settings.stageFx !== 'off' && !request.syncTest
+        ? new StageDirector(this.chart, mode.lanes, this.durationMs, { level: settings.stageFx, camera: settings.cameraFx, reducedFlash: settings.reducedFlash, still: this.still })
+        : null;
+    this.cameraFx = new CameraFx(this.director ? [] : (this.chart.effects ?? []), this.chart.timing, settings.cameraFx * (settings.reducedFlash ? 0.5 : 1));
+    this.layers = this.director && setup.stageRoots ? new StageLayers(setup.stageRoots, { main: '#37e2ff', accent: '#37e2ff' }) : null;
+    setup.canvas.dataset.stageFx = this.director ? settings.stageFx : 'off';
     // the start's and the end's pictures: the light of a lane coming on, and the cracks of a play that fails
     // halfway where this one can
     const failing = this.gaugeRule().failAtZero;
@@ -494,6 +537,23 @@ export class PlayController {
     );
     this.hud.setSpeed(settings.hiSpeed);
     if (request.syncTest) this.hud.setSyncOffsets(settings.visualOffsetMs, settings.inputOffsetMs);
+    // The show's backdrop, made of the song's jacket: where the song has no background video (that is its
+    // backdrop then). The show's light takes the song's colours from the jacket either way.
+    if (this.director) {
+      const seed = seedOf(this.songId ?? this.chart.meta.chartId);
+      const colors = (p: Palette) => this.layers?.setColors({ main: cssColor(p.main), accent: cssColor(p.accent) });
+      const video = settings.bga && Boolean(request.background?.bgaUrl || request.background?.bgaYoutube);
+      if (settings.stageBackdrop && !video) {
+        const backdrop = new StageBackdrop({ coverUrl, seed, brightness: settings.bgBrightness, onPalette: colors });
+        if (backdrop.ok) {
+          setup.bgRoot.appendChild(backdrop.canvas);
+          setup.bgRoot.dataset.stage = 'on';
+          this.backdrop = backdrop;
+        } else backdrop.dispose();
+      }
+      if (!this.backdrop) void jacketPalette(coverUrl, seed).then(colors);
+    }
+    setup.canvas.dataset.stageBackdrop = this.backdrop ? 'on' : 'off';
     // the practice's rate and stretch (and its loop, see beginEnding) show for a moment
     if (this.practice) this.hud.showToast(this.practiceLabel() ?? '', performance.now());
 
@@ -564,6 +624,12 @@ export class PlayController {
     this.resizeObserver.disconnect();
     this.failedLook(false);
     delete this.setup.canvas.dataset.stage;
+    delete this.setup.canvas.dataset.stageFx;
+    delete this.setup.canvas.dataset.stageBackdrop;
+    delete this.setup.canvas.dataset.stageScene;
+    delete this.setup.bgRoot.dataset.stage;
+    this.backdrop?.dispose();
+    this.layers?.dispose();
     this.renderer.dispose();
     this.hud.dispose();
     this.background.dispose();
@@ -618,6 +684,7 @@ export class PlayController {
       timeScale: this.rate,
     });
     this.renderer.reset();
+    this.director?.reset();
     this.unsubscribe = this.session.on(this.onSessionEvent);
     this.laneNotes.length = 0;
     for (const n of this.session.notes) (this.laneNotes[n.lane] ??= []).push(n.index);
@@ -735,8 +802,11 @@ export class PlayController {
    * way out of an end added (stageFx). It does not move at all with 카메라 연출 at 0.
    */
   private cameraAt(songNow: number, perfNow: number): CameraPoseFx | undefined {
-    if (!this.cameraFx.enabled) return undefined;
-    const pose = this.cameraFx.follow(songNow);
+    const show = this.director?.moves ? this.director.cameraPose() : null;
+    if (!this.cameraFx.enabled && !show) return undefined;
+    let pose: CameraPoseFx = this.cameraFx.enabled ? this.cameraFx.follow(songNow) : REST_POSE;
+    // the stage's show moves the camera on top of the play's own
+    if (show) pose = addPose(pose, show, this.showPose);
     this.chartPose = pose;
     let add: StagePose | null = null;
     if (this.ending) add = this.ending.failed ? null : exitPose(perfNow - this.ending.at, this.cameraStrength);
@@ -746,7 +816,14 @@ export class PlayController {
       else add = entryPose(ms, this.entry);
     }
     this.stagedPose = add;
-    return add ? { roll: pose.roll, fovScale: pose.fovScale * add.fovScale, pitch: (pose.pitch ?? 0) + add.pitch } : pose;
+    if (!add) return pose;
+    const out = this.framePose;
+    out.roll = pose.roll;
+    out.fovScale = pose.fovScale * add.fovScale;
+    out.pitch = (pose.pitch ?? 0) + add.pitch;
+    out.shiftX = pose.shiftX ?? 0;
+    out.shiftY = pose.shiftY ?? 0;
+    return out;
   }
 
   private teardownRun(): void {
@@ -900,9 +977,17 @@ export class PlayController {
   private layout(): void {
     const rect = this.setup.canvas.getBoundingClientRect();
     this.renderer.resize(rect.width, rect.height);
+    this.screenHeight = Math.max(1, rect.height);
     this.redrawPaused = true;
     // the plate keeps clear of the track at the chart's peak tilt and zoom, not only as it is now
-    this.hud.fit(this.renderer.hudPlaneAt(this.cameraFx.peak()));
+    this.hud.fit(this.renderer.hudPlaneAt(this.director?.moves ? addPose(this.cameraFx.peak(), this.director.heldPose(), { roll: 0, fovScale: 1 }) : this.cameraFx.peak()));
+    const line = this.renderer.judgeLineOnScreen();
+    this.layers?.setPivot(line.x, line.y);
+    if (this.backdrop) {
+      const end = this.renderer.trackEndOnScreen();
+      this.backdrop.resize(rect.width, rect.height);
+      this.backdrop.setCenter(end.x, end.y);
+    }
     this.placeHud();
   }
 
@@ -977,6 +1062,19 @@ export class PlayController {
         // (the camera's move and the start's or the end's staging each on its own: should one throw, the track is drawn without it)
         let camera: CameraPoseFx | undefined;
         let stage: StageFrame | undefined;
+        // the stage's show at the moment drawn (as the notes are: on the display's clock); a failed play's runs down with it
+        guard('frame:show', () => {
+          if (!this.director) return;
+          this.director.onFever(session.fever.active);
+          const showMs = drawMs + this.visualOffset();
+          this.director.frame(showMs, perfNow, !failed);
+          // which scene of the song the show is in (data-stage-scene on the canvas; not shown)
+          const scene = this.director.sceneAt(showMs);
+          if (scene !== this.sceneName) {
+            this.sceneName = scene;
+            this.setup.canvas.dataset.stageScene = scene;
+          }
+        });
         guard('frame:camera', () => {
           camera = this.cameraAt(songNow, perfNow);
         });
@@ -1008,6 +1106,10 @@ export class PlayController {
           this.hudVersion = this.renderer.hudVersion;
           this.hud.movePlane(this.renderer.hudPlane());
         }
+        guard('frame:layers', () => {
+          if (this.director && this.layers) this.layers.update(this.director.state, perfNow, this.screenHeight);
+          if (this.director && this.backdrop) this.backdrop.draw(this.director.state, perfNow, this.state === 'running' || (this.state === 'ending' && !failed));
+        });
       }
     });
     // (what is behind a play that failed halfway stands still with it)
@@ -1247,6 +1349,7 @@ export class PlayController {
       // the camera answers the play: level for a moment after a miss, a pulse every hundred combo
       if (e.isBreak) this.cameraFx.miss();
       else this.cameraFx.combo(e.combo);
+      this.director?.onCombo(e.combo, e.isBreak, now);
       if (!e.isBreak) this.renderer.hitEffect(e.lane, GRADE_COLORS[e.cls] ?? 0xffffff, now);
       if (this.stemVoices && !this.setup.request.autoPlay && e.kind !== 'tail' && e.errorMs !== null) {
         // a hit plays its slice of the stem right away; a missed note leaves it silent, and a press
@@ -1258,6 +1361,7 @@ export class PlayController {
     } else if (e.type === 'tick') {
       this.hud.setCombo(e.combo);
       this.cameraFx.combo(e.combo);
+      this.director?.onCombo(e.combo, false, now);
       this.renderer.holdTick(e.lane, now);
     } else if (e.type === 'key' && e.down && this.settings.hitSound && !this.voices && !this.stemVoices) {
       this.engine.playHitSound();

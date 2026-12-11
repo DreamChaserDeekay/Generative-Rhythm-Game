@@ -875,6 +875,110 @@ p.hint {
   display: block;
 }
 
+/* The stage's show (stage/layers.ts). The backdrop and the lane stand in .play-stage, which the show's look
+   is put on (a filter, only while the look is away from plain); the HUD is outside it and keeps its colours
+   (a judgement's colour and the end's lamp say something). The show's layers lie behind the lane
+   (.stage-back), under the HUD (.stage-under) and over it (.stage-over), under what stands over the play (the
+   start card, the pause menu).
+   Each layer is made once and then only faded and moved: opacity and transform. */
+.play-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.stage-back,
+.stage-under,
+.stage-over {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.stage-under {
+  z-index: 5;
+}
+
+.stage-over {
+  z-index: 12;
+}
+
+.stage-layer {
+  position: absolute;
+  pointer-events: none;
+}
+
+.stage-wash,
+.stage-vignette,
+.stage-flash {
+  inset: 0;
+  opacity: 0;
+}
+
+.stage-vignette {
+  background: radial-gradient(ellipse 78% 74% at 50% 56%, transparent 38%, rgba(0, 0, 0, 0.5) 76%, rgba(0, 0, 0, 0.94) 100%);
+}
+
+.stage-flash {
+  background: #fff;
+}
+
+/* the speed lines: streaks round the far end of the lane, out to the screen's edges */
+.stage-lines {
+  left: 50%;
+  top: 38%;
+  width: 170vmax;
+  height: 170vmax;
+  opacity: 0;
+  transform: translate(-50%, -50%);
+}
+
+/* the ring of light running out from under the judge line, behind the lane (StageLayers.setPivot puts it
+   there): a thin bright line in the song's colour with a soft light inside it, as light running over a floor */
+.stage-ring {
+  --ring: #37e2ff;
+  left: 50%;
+  top: 72%;
+  width: 100vmax;
+  height: 100vmax;
+  border-radius: 50%;
+  opacity: 0;
+  background: radial-gradient(
+    closest-side,
+    transparent 70%,
+    color-mix(in srgb, var(--ring) 22%, transparent) 90%,
+    color-mix(in srgb, var(--ring) 70%, #fff) 95.5%,
+    color-mix(in srgb, var(--ring) 30%, transparent) 97%,
+    transparent 99%
+  );
+  transform: translate(-50%, -50%) scale(0);
+}
+
+.stage-bar {
+  left: 0;
+  right: 0;
+  height: 7.5%;
+  background: #000;
+}
+
+.stage-bar-top {
+  top: 0;
+  transform: translateY(-100%);
+}
+
+.stage-bar-bottom {
+  bottom: 0;
+  transform: translateY(100%);
+}
+
+.stage-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
 /* background under the transparent track canvas */
 .play-bg {
   position: absolute;
@@ -913,6 +1017,16 @@ p.hint {
   transform: translate(-50%, -50%);
   border-radius: 3.5%;
   box-shadow: 0 1.5vh 5vh rgba(0, 0, 0, 0.8);
+}
+
+/* the stage's backdrop (stage/backdrop.ts): drawn small and stretched over the screen, over the jacket's still
+   field (which shows only where it cannot be drawn); the jacket itself is not laid in the middle then */
+.bg-stage {
+  display: block;
+}
+
+.play-bg[data-stage='on'] > .bg-cover-art {
+  display: none;
 }
 
 /* YouTube's player, covering the screen like the video file does: laid out no higher than the

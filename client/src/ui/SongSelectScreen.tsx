@@ -409,6 +409,18 @@ export function SongSelectScreen(props: Props) {
       window.clearTimeout(timer);
     };
   }, [prefetchKey, health]);
+  // A chart Mapperatorinator has made already comes whole once its brief says it is made (the server
+  // keeps it: nothing is made for the asking). Without it the summary, the panels and the preview had
+  // nothing to show of a chart that was there, and the line under the song said it was being worked out.
+  const entryMadeBrief = selected && ready && tierEntry ? chartStore.brief(tierEntry.key) : null;
+  const entryMade = chartStore.aiCharts && !entryLoading && !chart && entryMadeBrief !== null && !entryMadeBrief.predicted;
+  useEffect(() => {
+    if (!entryMade || !selected) return;
+    const song = selected;
+    const at = difficulty;
+    const timer = window.setTimeout(() => void loadTier(song, at, true).catch(() => undefined), PREFETCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [entryMade, entryChartKey]);
   // (after the effect above, which reads it when the song turns ready)
   useEffect(() => {
     analyzedUnderCursor.current = selected && !ready ? selected.id : null;

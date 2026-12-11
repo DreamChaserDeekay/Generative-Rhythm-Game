@@ -1,0 +1,154 @@
+import type { Chart } from '../engine/types';
+import type { CameraPoseFx } from '../render/cameraFx';
+import { restState, sampleShow, type StageState } from './sample';
+import { planShow, seedOf, type Show, type StageLevel } from './show';
+import { lastAtOrBefore, structureOf, type SceneKind, type Structure } from './structure';
+
+/**
+ * The stage's director for one play: the chart's show (show.ts) read on the song's clock each frame, with what
+ * the play itself adds to it, and bounded by the player's settings.
+ *
+ * The show is the song's and the same every time. The play answers it:
+ * - a run of hits warms the stage (its heat: the backdrop's light and the colour rise with the combo), and a
+ *   miss takes the heat away at once, drains the colour for a moment and stills the camera;
+ * - FEVER lifts the light and the colour while it lasts.
+ * Nothing here is judged or scored: the heat only shows what the combo already says.
+ *
+ * Settings: 스테이지 연출 (off, or one of the show's three levels), 카메라 연출 (how far the camera moves: the
+ * show's moves are made for its default, CAMERA_DEFAULT, and scaled from there; at 0 the camera does not move
+ * and the light alone plays), 번쩍임 줄이기 (the show is planned with fainter light, and the camera moves half
+ * as far, as the chart's own cues do) and the system's 동작 줄이기 (no camera at all).
+ */
+export interface StageSettings {
+  level: StageLevel;
+  /** 카메라 연출 (0..1). */
+  camera: number;
+  reducedFlash: boolean;
+  /** 동작 줄이기 (prefers-reduced-motion). */
+  still: boolean;
+}
+
+/** 카메라 연출 as it comes: the show's camera moves are made for this, and scaled by the setting over it. */
+export const CAMERA_DEFAULT = 0.6;
+/** The most the settings scale the camera by, and the bounds its pose is kept in whatever the show and the settings say. */
+const CAMERA_SCALE_MAX = 1.7;
+const ZOOM_MIN = -0.5;
+const ZOOM_MAX = 0.62;
+const PITCH_MIN = -9;
+const PITCH_MAX = 14;
+/** A combo this long has the stage at its full heat, and the heat comes and goes with these half-lives (ms). */
+const HEAT_COMBO = 80;
+const HEAT_RISE_MS = 500;
+const HEAT_FALL_MS = 180;
+/** After a miss: the camera is stilled and the colour drained for this long (ms), and what is left of each at the miss. */
+const MISS_MS = 420;
+const MISS_CAMERA = 0.35;
+const MISS_SAT = 0.5;
+/** FEVER comes in and goes out over this (ms). */
+const FEVER_MS = 300;
+
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const DEG = Math.PI / 180;
+
+/** What a chart's lanes are: the keys and the side notes' (config/keymodes.json's kinds). */
+export type LaneKinds = readonly { kind: 'key' | 'side' }[];
+
+export class StageDirector {
+  readonly structure: Structure;
+  readonly show: Show;
+  /** The stage as of the last frame() (one object, filled in again each frame). */
+  readonly state: StageState = restState();
+  /** How warm the play has the stage (0..1), and how much of FEVER is on (0..1). */
+  heat = 0;
+  fever = 0;
+  private readonly cameraScale: number;
+  private combo = 0;
+  private feverOn = false;
+  private missAt = -Infinity;
+  private lastPerf = NaN;
+  private readonly pose: CameraPoseFx = { roll: 0, fovScale: 1, pitch: 0, shiftX: 0, shiftY: 0 };
+  private readonly sceneStarts: number[];
+
+  constructor(chart: Pick<Chart, 'notes' | 'timing' | 'sections' | 'meta'>, lanes: LaneKinds, durationMs: number, settings: StageSettings) {
+    this.structure = structureOf({ notes: chart.notes, lanes, timing: chart.timing, sections: chart.sections, durationMs });
+    this.show = planShow(this.structure, { level: settings.level, seed: seedOf(chart.meta.chartId), reducedFlash: settings.reducedFlash });
+    this.cameraScale = settings.still ? 0 : clamp(settings.camera / CAMERA_DEFAULT, 0, CAMERA_SCALE_MAX) * (settings.reducedFlash ? 0.5 : 1);
+    this.sceneStarts = this.structure.scenes.map((x) => x.t0);
+  }
+
+  /** The kind of scene the song is in at `songMs` (its first before it starts; '' with none). */
+  sceneAt(songMs: number): SceneKind | '' {
+    const { scenes } = this.structure;
+    return scenes[Math.max(0, lastAtOrBefore(this.sceneStarts, songMs))]?.kind ?? '';
+  }
+
+  /** The play's combo as it stands (a hit, a long note's tick), or 0 with `missed` at a miss. */
+  onCombo(combo: number, missed: boolean, perfNow: number): void {
+    this.combo = missed ? 0 : combo;
+    if (missed) this.missAt = perfNow;
+  }
+
+  onFever(active: boolean): void {
+    this.feverOn = active;
+  }
+
+  /** A new run of the same chart (a retry, a practice loop's next round): the play's own part starts over. */
+  reset(): void {
+    this.combo = 0;
+    this.heat = 0;
+    this.fever = 0;
+    this.feverOn = false;
+    this.missAt = -Infinity;
+    this.lastPerf = NaN;
+  }
+
+  /**
+   * The stage at song time `songMs` (`perfNow`: the frame's own clock, for what the play adds). `live` false:
+   * the show alone, as a play that has ended or failed leaves it.
+   */
+  frame(songMs: number, perfNow: number, live = true): StageState {
+    const s = sampleShow(this.show, songMs, this.state);
+    const dt = Number.isNaN(this.lastPerf) ? 0 : clamp(perfNow - this.lastPerf, 0, 100);
+    this.lastPerf = perfNow;
+    const target = live ? clamp(this.combo / HEAT_COMBO, 0, 1) : 0;
+    this.heat += (target - this.heat) * (1 - 2 ** (-dt / (target > this.heat ? HEAT_RISE_MS : HEAT_FALL_MS)));
+    this.fever = clamp(this.fever + ((live && this.feverOn ? 1 : -1) * dt) / FEVER_MS, 0, 1);
+    // a miss: how much of it is still felt (1 at the miss .. 0)
+    const miss = live ? clamp(1 - (perfNow - this.missAt) / MISS_MS, 0, 1) : 0;
+    const warm = Math.max(this.heat, this.fever);
+    s.glow = clamp(s.glow + 0.16 * this.heat + 0.2 * this.fever, 0, 1);
+    s.sat = Math.max(0, (s.sat + 0.1 * warm) * (1 - (1 - MISS_SAT) * miss));
+    s.pulse *= 0.75 + 0.25 * warm + 0.2 * this.fever;
+    s.fever = this.fever;
+    // the camera, scaled for the settings, stilled after a miss, and kept in its bounds
+    const k = this.cameraScale * (1 - (1 - MISS_CAMERA) * miss);
+    s.zoom = clamp(s.zoom * k, ZOOM_MIN, ZOOM_MAX);
+    s.roll *= k;
+    s.pitch = clamp(s.pitch * k, PITCH_MIN, PITCH_MAX);
+    s.shiftX *= k;
+    s.shiftY *= k;
+    return s;
+  }
+
+  /** The camera's pose for the stage as of the last frame(), to be added to the play's own (a start's, an end's). */
+  cameraPose(): CameraPoseFx {
+    const s = this.state;
+    this.pose.roll = s.roll * DEG;
+    this.pose.fovScale = Math.exp(-s.zoom);
+    this.pose.pitch = s.pitch * DEG;
+    this.pose.shiftX = s.shiftX;
+    this.pose.shiftY = s.shiftY;
+    return this.pose;
+  }
+
+  /** The most the show holds the camera at for a stretch (not a moment's hit): what the HUD keeps clear of. */
+  heldPose(): CameraPoseFx {
+    const k = this.cameraScale;
+    const { held } = this.show;
+    return { roll: held.roll * k * DEG, fovScale: Math.exp(-clamp(held.zoom * k, 0, ZOOM_MAX)), pitch: clamp(held.pitch * k, 0, PITCH_MAX) * DEG };
+  }
+
+  get moves(): boolean {
+    return this.cameraScale > 0;
+  }
+}

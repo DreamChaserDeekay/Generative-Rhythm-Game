@@ -39,6 +39,11 @@ export function PlayScreen({ request, settings, onSettingsChange, onFinish, onQu
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const hudRef = useRef<HTMLDivElement>(null);
   const bgRef = useRef<HTMLDivElement>(null);
+  // the stage's show: what its look is put on (the backdrop and the lane; the HUD keeps its own colours), and its layers behind the lane, under the HUD and over it
+  const stageRef = useRef<HTMLDivElement>(null);
+  const backRef = useRef<HTMLDivElement>(null);
+  const underRef = useRef<HTMLDivElement>(null);
+  const overRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<PlayController | null>(null);
   const [paused, setPaused] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,7 +97,23 @@ export function PlayScreen({ request, settings, onSettingsChange, onFinish, onQu
           return;
         }
         controller = new PlayController(
-          { request, buffer, stems, keysounds, bufferPlacement, settings, canvas: canvasRef.current, hudRoot: hudRef.current, bgRoot: bgRef.current, art, bestReplay },
+          {
+            request,
+            buffer,
+            stems,
+            keysounds,
+            bufferPlacement,
+            settings,
+            canvas: canvasRef.current,
+            hudRoot: hudRef.current,
+            bgRoot: bgRef.current,
+            stageRoots:
+              stageRef.current && backRef.current && underRef.current && overRef.current
+                ? { stage: stageRef.current, back: backRef.current, under: underRef.current, over: overRef.current }
+                : undefined,
+            art,
+            bestReplay,
+          },
           {
             // the HUD's lamp is read where it stands before the result takes the screen: its stamp comes over from there
             onFinish: (outcome) => {
@@ -191,9 +212,14 @@ export function PlayScreen({ request, settings, onSettingsChange, onFinish, onQu
 
   return (
     <div className="play-screen" data-testid="play-screen">
-      <div ref={bgRef} className="play-bg" data-testid="play-bg" />
-      <canvas ref={canvasRef} className="play-canvas" />
+      <div ref={stageRef} className="play-stage" data-testid="play-stage">
+        <div ref={bgRef} className="play-bg" data-testid="play-bg" />
+        <div ref={backRef} className="stage-back" />
+        <canvas ref={canvasRef} className="play-canvas" />
+        <div ref={underRef} className="stage-under" />
+      </div>
       <div ref={hudRef} className="hud" />
+      <div ref={overRef} className="stage-over" />
       {/* (one element from loading to gone: the card is not drawn anew as it gives way) */}
       {((loading && !error) || (!loading && cardLeaving)) && (
         <LoadingCard

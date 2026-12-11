@@ -147,6 +147,13 @@ export interface Settings {
   keysound: boolean;
   /** SDVX-style camera tilt / zoom from the chart (0 = off .. 1). */
   cameraFx: number;
+  /**
+   * 스테이지 연출: the show the stage puts on over a song, worked out from the song itself (stage/show.ts): the
+   * camera's moves, the light over the whole screen and the backdrop. Off, or how much of it.
+   */
+  stageFx: StageFx;
+  /** 스테이지 배경: the show's moving backdrop made of the song's jacket (a song with a background video shows the video). */
+  stageBackdrop: boolean;
   /** Hit and hold effects larger than the usual size, at it, about a lane wide, or none. */
   hitEffectSize: HitEffectSize;
   /** 4K+FX and 6K+FX: side notes in lanes of their own at the edges, or as bars over half the key lanes (DJMAX's side tracks). */
@@ -170,6 +177,10 @@ export interface Settings {
   songFolder: SongFolder;
   songSort: SongSort | null;
 }
+
+/** 스테이지 연출: off, or one of the show's levels (stage/show.ts StageLevel). */
+export const STAGE_FX = ['off', 'low', 'standard', 'high'] as const;
+export type StageFx = (typeof STAGE_FX)[number];
 
 export const BASE_VISIBLE_MS = 5000;
 export const HI_SPEED_MIN = 0.5;
@@ -245,6 +256,8 @@ export const DEFAULT_SETTINGS: Settings = {
   pacemaker: 'OFF',
   keysound: true,
   cameraFx: 0.6,
+  stageFx: 'standard',
+  stageBackdrop: true,
   hitEffectSize: 'normal',
   sideNotes: 'half',
   parts: DEFAULT_PARTS,
@@ -371,6 +384,8 @@ export function sanitizeSettings(raw: Partial<Settings>): Settings {
   s.muted = s.muted === true;
   s.barLines = s.barLines !== false;
   s.cameraFx = num(s.cameraFx, 0, 1, d.cameraFx);
+  s.stageFx = pick(s.stageFx, STAGE_FX, d.stageFx);
+  s.stageBackdrop = typeof s.stageBackdrop === 'boolean' ? s.stageBackdrop : d.stageBackdrop;
   s.hitEffectSize = pick(s.hitEffectSize, HIT_EFFECT_SIZES, d.hitEffectSize);
   // side notes are always laid over half the keys (DJMAX's side tracks); lanes of their own are no longer offered
   s.sideNotes = 'half';

@@ -37,6 +37,7 @@ import {
   withCovers,
   withPlayKey,
   type BgaQuality,
+  type StageFx,
   type DisplayMode,
   type HitEffectSize,
   type JudgePosition,
@@ -85,7 +86,7 @@ const TABS: [SettingsTab, string, string][] = [
   ['speed', '속도·커버', '움직이는 미리보기에 바로 보입니다'],
   ['gear', '기어', '움직이는 미리보기에 바로 보입니다'],
   ['notes', '노트', '모양과 레인마다의 색 · 미리보기에 바로 보입니다'],
-  ['fx', '연출·배경', '화면 모드, 카메라 연출, 타격 효과와 플레이 배경'],
+  ['fx', '연출·배경', '화면 모드, 스테이지·카메라 연출, 타격 효과와 플레이 배경'],
   ['sound', '소리', '음악과 효과음'],
   ['keys', '키 설정', '레인의 키와 플레이 중 키'],
   ['pad', '게임패드', '레인, 플레이 중 버튼, 전용 컨트롤러의 메뉴 버튼'],
@@ -707,6 +708,32 @@ export function SettingsScreen({
         <>
           <DisplayModeRow {...row} settings={settings} onSettingsChange={onSettingsChange} />
           <GraphicsModeRows {...row} />
+          <Choice
+            {...row}
+            label="스테이지 연출"
+            testId="opt-stage-fx"
+            value={settings.stageFx}
+            defaultValue={d.stageFx}
+            options={
+              [
+                ['off', '끔'],
+                ['low', '약하게'],
+                ['standard', '보통'],
+                ['high', '강하게'],
+              ] as [StageFx, string][]
+            }
+            onChange={(v) => set('stageFx', v)}
+            help="곡의 구간(후렴·빌드업·브레이크)과 노트를 읽어 카메라와 화면 전체 효과, 배경을 곡마다 자동으로 연출합니다. 판정선은 늘 제자리에 있고, 트랙이 한 바퀴 도는 큰 연출(강하게)은 노트가 없는 틈에만 나옵니다. 끄면 채보에 든 카메라 신호만 씁니다."
+          />
+          <Toggle
+            {...row}
+            label="스테이지 배경"
+            testId="opt-stage-backdrop"
+            value={settings.stageBackdrop}
+            defaultValue={d.stageBackdrop}
+            onChange={(v) => set('stageBackdrop', v)}
+            help="곡 그림으로 만든 움직이는 배경입니다(스테이지 연출이 켜져 있을 때). 박자에 맞춰 뛰고 구간마다 모습이 바뀝니다. 배경 영상이 있는 곡은 영상이 나옵니다. 끄면 곡 그림이 흐리게 깔립니다."
+          />
           <NumberOption
             {...row}
             label="카메라 연출"
@@ -719,7 +746,7 @@ export function SettingsScreen({
             bigStep={0.5}
             format={(v) => (v === 0 ? '끔' : pct(v))}
             onChange={(v) => set('cameraFx', v)}
-            help="드롭·후렴에서 트랙이 기울고 줌합니다 (SDVX식). 판정선은 제자리에 있습니다."
+            help="트랙이 기울고 줌하는 세기입니다(스테이지 연출의 카메라, 끄면 채보의 카메라 신호). 0이면 카메라는 움직이지 않고 빛과 배경만 연출합니다. 판정선은 제자리에 있습니다."
           />
           <Choice
             {...row}
@@ -745,7 +772,7 @@ export function SettingsScreen({
             value={settings.reducedFlash}
             defaultValue={d.reducedFlash}
             onChange={(v) => set('reducedFlash', v)}
-            help="타격 효과·FEVER·카메라 연출을 약하게 하고, 기어의 불빛과 판정선의 일렁임은 깜빡이지 않고 천천히 오르내리게 합니다."
+            help="타격 효과·FEVER·카메라 연출을 약하게 하고, 스테이지 연출의 번쩍임을 아주 옅게 줄이고 색 번짐·반전은 없앱니다. 기어의 불빛과 판정선의 일렁임은 깜빡이지 않고 천천히 오르내리게 합니다."
           />
           <NumberOption
             {...row}

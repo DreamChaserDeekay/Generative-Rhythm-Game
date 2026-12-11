@@ -620,7 +620,8 @@ export function baseFrame(camera: TrackCamera, fov: number, lineZ = 0, lineY = J
  * screen: the view moves up or down, the perspective unchanged, until the (unlifted) judge line
  * sits at JUDGE_LINE_Y of the height at `fov` (`base`). A chart's zoom (`fovScale`) and roll then
  * turn the track about the middle of the judge line at `lineZ`, which stays where it is; its dive
- * (`pitch`) brings the camera down toward the track about the line.
+ * (`pitch`) brings the camera down toward the track about the line. `shiftX`, `shiftY` (px) then move the
+ * whole picture across and down, the line with it: a shake.
  */
 export function frameCamera(
   camera: TrackCamera,
@@ -632,6 +633,8 @@ export function frameCamera(
   lineZ = 0,
   base: CameraFrame = baseFrame(camera, fov, lineZ),
   pitch = 0,
+  shiftX = 0,
+  shiftY = 0,
 ): void {
   if (pitch !== 0) {
     // a dive: the camera circles the judge line itself (the track's cross axis through it) toward
@@ -646,7 +649,8 @@ export function frameCamera(
   const grow = Math.tan(THREE.MathUtils.degToRad(fov) / 2) / Math.tan(THREE.MathUtils.degToRad(fov * fovScale) / 2);
   const zoomed = (1 - grow * (1 - 2 * (base.lineY + base.shift))) / 2;
   camera.fov = fov * fovScale;
-  camera.setViewOffset(width, height, 0, (zoomed - base.lineY) * height, width, height);
+  // (the view is a window on the picture: moved left and up, it shows the picture moved right and down)
+  camera.setViewOffset(width, height, -shiftX, (zoomed - base.lineY) * height - shiftY, width, height);
   camera.updateProjectionMatrix();
   if (roll === 0) return;
   if (camera instanceof PlaneCamera) {
@@ -838,7 +842,7 @@ export class TrackRenderer {
   private readonly basePosition = new THREE.Vector3();
   private readonly baseQuaternion = new THREE.Quaternion();
   private baseFov = 40;
-  private readonly appliedFx = { roll: 0, fovScale: 1, pitch: 0 };
+  private readonly appliedFx = { roll: 0, fovScale: 1, pitch: 0, shiftX: 0, shiftY: 0 };
   /** The view's framing before the chart's zoom and roll (see baseFrame): made again when the camera, the screen or LIFT changes. */
   private frame: CameraFrame | null = null;
   private readonly flatGeometry = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
@@ -1236,6 +1240,8 @@ export class TrackRenderer {
     this.appliedFx.roll = 0;
     this.appliedFx.fovScale = 1;
     this.appliedFx.pitch = 0;
+    this.appliedFx.shiftX = 0;
+    this.appliedFx.shiftY = 0;
     this.frame = null;
     const far = new THREE.Vector3(0, 0, -this.geometry.length).distanceTo(camera.position);
     const mid = new THREE.Vector3(0, 0, fogStartZ(preset, this.geometry.length)).distanceTo(camera.position);
@@ -1296,7 +1302,7 @@ export class TrackRenderer {
     this.span(this.hiddenEdge, hiddenZ - 0.06, hiddenZ + 0.06, c.hidden > 0);
     // a chart's zoom and roll turn about the (lifted) judge line
     this.frame = null;
-    if (this.appliedFx.roll !== 0 || this.appliedFx.fovScale !== 1 || this.appliedFx.pitch !== 0) this.frameView();
+    if (this.appliedFx.roll !== 0 || this.appliedFx.fovScale !== 1 || this.appliedFx.pitch !== 0 || this.appliedFx.shiftX !== 0 || this.appliedFx.shiftY !== 0) this.frameView();
     this.layoutDeck();
   }
 
@@ -1327,8 +1333,8 @@ export class TrackRenderer {
     this.camera.quaternion.copy(this.baseQuaternion);
     this.camera.updateMatrixWorld();
     if (!this.frame) this.frame = this.unzoomedFrame();
-    const { fovScale, roll, pitch } = this.appliedFx;
-    frameCamera(this.camera, this.baseFov, fovScale, roll, this.cssWidth, this.cssHeight, this.judgeZ, this.frame, pitch);
+    const { fovScale, roll, pitch, shiftX, shiftY } = this.appliedFx;
+    frameCamera(this.camera, this.baseFov, fovScale, roll, this.cssWidth, this.cssHeight, this.judgeZ, this.frame, pitch, shiftX * this.cssHeight, shiftY * this.cssHeight);
   }
 
   /**
@@ -1354,6 +1360,22 @@ export class TrackRenderer {
     frameCamera(camera, this.baseFov, 1, 0, this.cssWidth, this.cssHeight, this.judgeZ, frame);
     const end = new THREE.Vector3(0, 0, -this.geometry.length).project(camera);
     return { x: (end.x + 1) / 2, y: (1 - end.y) / 2 };
+  }
+
+  /**
+   * Where the middle of the judge line stands on the screen in the preset's own framing (shares of the width
+   * and height, 0 left / top): the camera turns and zooms about it, so it is there all through a play. Read
+   * only: the stage's ring runs out from there (stage/layers.ts).
+   */
+  judgeLineOnScreen(): { x: number; y: number } {
+    const camera = poseCamera(this.pose, this.aspect);
+    camera.position.copy(this.basePosition);
+    camera.quaternion.copy(this.baseQuaternion);
+    camera.updateMatrixWorld();
+    const frame = baseFrame(camera, this.baseFov, this.judgeZ, this.pose.lineY);
+    frameCamera(camera, this.baseFov, 1, 0, this.cssWidth, this.cssHeight, this.judgeZ, frame);
+    const line = new THREE.Vector3(0, 0, this.judgeZ).project(camera);
+    return { x: (line.x + 1) / 2, y: (1 - line.y) / 2 };
   }
 
   /** Changes whenever the HUD lying on the track has to move (see hudPlane). */
@@ -1382,7 +1404,7 @@ export class TrackRenderer {
   hudPlaneAt(fx: CameraPoseFx): HudPlane {
     if (!this.frame) this.frameView();
     const camera = poseCamera(this.pose, this.aspect);
-    frameCamera(camera, this.baseFov, fx.fovScale, fx.roll, this.cssWidth, this.cssHeight, this.judgeZ, this.frame!, fx.pitch ?? 0);
+    frameCamera(camera, this.baseFov, fx.fovScale, fx.roll, this.cssWidth, this.cssHeight, this.judgeZ, this.frame!, fx.pitch ?? 0, (fx.shiftX ?? 0) * this.cssHeight, (fx.shiftY ?? 0) * this.cssHeight);
     return this.planeAs(camera);
   }
 
@@ -1972,10 +1994,15 @@ export class TrackRenderer {
     const roll = fx?.roll ?? 0;
     const fovScale = fx?.fovScale ?? 1;
     const pitch = fx?.pitch ?? 0;
-    if (roll === this.appliedFx.roll && fovScale === this.appliedFx.fovScale && pitch === this.appliedFx.pitch) return;
-    this.appliedFx.roll = roll;
-    this.appliedFx.fovScale = fovScale;
-    this.appliedFx.pitch = pitch;
+    const shiftX = fx?.shiftX ?? 0;
+    const shiftY = fx?.shiftY ?? 0;
+    const applied = this.appliedFx;
+    if (roll === applied.roll && fovScale === applied.fovScale && pitch === applied.pitch && shiftX === applied.shiftX && shiftY === applied.shiftY) return;
+    applied.roll = roll;
+    applied.fovScale = fovScale;
+    applied.pitch = pitch;
+    applied.shiftX = shiftX;
+    applied.shiftY = shiftY;
     this.planeVersion++;
     // the view is framed again (from the kept framing): the zoomed or rolled track keeps the judge line where it is
     this.frameView();

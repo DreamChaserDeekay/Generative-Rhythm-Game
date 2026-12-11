@@ -1,0 +1,139 @@
+import { describe, expect, it } from 'vitest';
+import type { ChartSection, ChartTiming } from '../engine/types';
+import { lastAtOrBefore, notesBetween, quiet, structureOf, type StageNote } from './structure';
+
+/** 120 BPM in 4/4 from 0: a beat is 500 ms, a bar 2 s. */
+const timing: ChartTiming = { offsetMs: 0, tempoMap: [{ beat: 0, bpm: 120 }], meter: [{ measure: 0, beatsPerMeasure: 4 }] };
+const BAR = 2000;
+const keys4 = Array.from({ length: 4 }, () => ({ kind: 'key' as const }));
+const fx6 = [{ kind: 'side' as const }, ...Array.from({ length: 4 }, () => ({ kind: 'key' as const })), { kind: 'side' as const }];
+
+/** `perBeat` notes on every beat of the bars from `bar0` up to `bar1`, walking the lanes. */
+function fill(bar0: number, bar1: number, perBeat: number, lanes = 4): StageNote[] {
+  const notes: StageNote[] = [];
+  for (let beat = bar0 * 4; beat < bar1 * 4; beat++) {
+    for (let k = 0; k < perBeat; k++) notes.push({ t: (beat + k / perBeat) * 500, lane: (beat + k) % lanes });
+  }
+  return notes;
+}
+
+const section = (label: string, bar0: number, bar1: number, energy: number): ChartSection => ({ label, startBeat: bar0 * 4, endBeat: bar1 * 4, energy });
+
+describe('a chart with the analysis’s sections', () => {
+  const sections = [section('intro', 0, 4, 0), section('verse', 4, 12, 0.6), section('pre-chorus', 12, 16, 0.9), section('chorus', 16, 24, 1), section('bridge', 24, 30, 0.3), section('chorus', 30, 38, 1), section('outro', 38, 42, 0.1)];
+  const notes = [...fill(2, 4, 1), ...fill(4, 12, 2), ...fill(12, 16, 3), ...fill(16, 24, 4), ...fill(24, 30, 1), ...fill(30, 38, 4), ...fill(38, 40, 1)];
+  const s = structureOf({ notes, lanes: keys4, timing, sections, durationMs: 42 * BAR });
+
+  it('has a scene for each section, named after what it is in the song', () => {
+    expect(s.fromSections).toBe(true);
+    expect(s.scenes.map((x) => x.kind)).toEqual(['intro', 'groove', 'build', 'peak', 'break', 'build', 'peak', 'outro']);
+    // the bars of the song, each in one scene and no other
+    expect(s.scenes[0].bar0).toBe(0);
+    expect(s.scenes[s.scenes.length - 1].bar1).toBe(s.bars.length);
+    for (let i = 1; i < s.scenes.length; i++) expect(s.scenes[i].bar0).toBe(s.scenes[i - 1].bar1);
+  });
+
+  it('counts the peaks, and knows the last', () => {
+    const peaks = s.scenes.filter((x) => x.kind === 'peak');
+    expect(peaks.map((x) => x.peak)).toEqual([0, 1]);
+    expect(peaks.map((x) => x.lastPeak)).toEqual([false, true]);
+  });
+
+  it('makes the last bars before a peak a build where no section leads up to it', () => {
+    // the bridge (6 bars) gives its last bar to the second chorus's build
+    const [bridge, build] = [s.scenes[4], s.scenes[5]];
+    expect([bridge.bar0, bridge.bar1]).toEqual([24, 29]);
+    expect([build.bar0, build.bar1]).toEqual([29, 30]);
+    // the pre-chorus is a build as it is: nothing is taken from the verse
+    expect([s.scenes[1].bar0, s.scenes[1].bar1, s.scenes[2].bar0, s.scenes[2].bar1]).toEqual([4, 12, 12, 16]);
+  });
+
+  it('gives each scene its times and its share of the song’s most', () => {
+    const peak = s.scenes[3];
+    expect([peak.t0, peak.t1]).toEqual([16 * BAR, 24 * BAR]);
+    expect(peak.energy).toBeGreaterThan(s.scenes[1].energy);
+    expect(s.scenes[0].energy).toBeLessThan(0.3);
+  });
+
+  it('has its peaks where it has the most when no section is named a chorus', () => {
+    const plain = sections.map((x) => ({ ...x, label: x.label === 'chorus' || x.label === 'pre-chorus' || x.label === 'bridge' ? 'verse' : x.label }));
+    const kinds = structureOf({ notes, lanes: keys4, timing, sections: plain, durationMs: 42 * BAR }).scenes.map((x) => x.kind);
+    expect(kinds.filter((k) => k === 'peak')).toHaveLength(2);
+  });
+});
+
+describe('a chart without sections (an imported one)', () => {
+  it('reads its scenes off its notes: busy stretches are peaks, sparse ones quiet', () => {
+    const notes = [...fill(2, 6, 1), ...fill(6, 14, 2), ...fill(14, 22, 5), ...fill(22, 26, 0.5), ...fill(26, 34, 5), ...fill(34, 36, 1)];
+    const s = structureOf({ notes, lanes: keys4, timing, sections: [], durationMs: 38 * BAR });
+    expect(s.fromSections).toBe(false);
+    const kinds = s.scenes.map((x) => x.kind);
+    expect(kinds[0]).toBe('intro');
+    expect(kinds.filter((k) => k === 'peak')).toHaveLength(2);
+    expect(kinds).toContain('build');
+    expect(kinds).toContain('break');
+    expect(kinds[kinds.length - 1]).toBe('outro');
+    // a peak is where the notes are busiest
+    const peak = s.scenes.find((x) => x.kind === 'peak')!;
+    expect(peak.bar0).toBe(14);
+  });
+
+  it('has no peak in a chart as busy all through: one stretch of the song going along', () => {
+    const s = structureOf({ notes: fill(0, 32, 2), lanes: keys4, timing, durationMs: 32 * BAR });
+    expect(s.scenes.map((x) => x.kind)).toEqual(['groove']);
+  });
+
+  it('is an intro alone with no notes at all, and nothing with no bar', () => {
+    expect(structureOf({ notes: [], lanes: keys4, timing, durationMs: 8 * BAR }).scenes.map((x) => x.kind)).toEqual(['intro']);
+    expect(structureOf({ notes: [], lanes: keys4, timing, durationMs: -1 }).scenes).toEqual([]);
+  });
+});
+
+describe('the notes as the stage reads them', () => {
+  it('counts notes begun together as one moment, the side notes by their side', () => {
+    const notes: StageNote[] = [
+      { t: 1000, lane: 1 },
+      { t: 1004, lane: 2 },
+      { t: 1008, lane: 0 },
+      { t: 2000, lane: 5 },
+      { t: 3000, lane: 3 },
+    ];
+    const s = structureOf({ notes, lanes: fx6, timing, durationMs: 8000 });
+    expect(s.instants).toEqual([
+      { t: 1000, keys: 2, left: 1, right: 0 },
+      { t: 2000, keys: 0, left: 0, right: 1 },
+      { t: 3000, keys: 1, left: 0, right: 0 },
+    ]);
+  });
+
+  it('keeps the long notes held a beat or more, with where they lie', () => {
+    const notes: StageNote[] = [
+      { t: 0, endT: 2000, lane: 1 },
+      { t: 0, endT: 300, lane: 2 },
+      { t: 4000, endT: 6000, lane: 5 },
+      { t: 8000, endT: 9000, lane: 4 },
+    ];
+    const s = structureOf({ notes, lanes: fx6, timing, durationMs: 10_000 });
+    expect(s.holds).toEqual([
+      { t0: 0, t1: 2000, side: 0, x: -1 },
+      { t0: 4000, t1: 6000, side: 1, x: 1 },
+      { t0: 8000, t1: 9000, side: 0, x: 1 },
+    ]);
+    expect([s.firstMs, s.lastMs]).toEqual([0, 9000]);
+  });
+
+  it('tells a stretch with no note on its way', () => {
+    const { instants } = structureOf({ notes: fill(0, 2, 1), lanes: keys4, timing, durationMs: 8 * BAR });
+    expect(quiet(instants, 100, 500)).toBe(true);
+    expect(quiet(instants, 100, 501)).toBe(false);
+    expect(quiet(instants, 4000, 9000)).toBe(true);
+    expect(notesBetween(instants, 0, 2000)).toBe(4);
+  });
+
+  it('finds the last start at or before a time', () => {
+    expect(lastAtOrBefore([0, 10, 20], -1)).toBe(-1);
+    expect(lastAtOrBefore([0, 10, 20], 10)).toBe(1);
+    expect(lastAtOrBefore([0, 10, 20], 99)).toBe(2);
+    expect(lastAtOrBefore([], 5)).toBe(-1);
+  });
+});
