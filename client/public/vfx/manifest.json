@@ -1,0 +1,34 @@
+{
+  "vfx_noise": {
+    "file": "vfx_noise.webp",
+    "source": "procedural",
+    "width": 1024,
+    "height": 1024,
+    "bytes": 268396,
+    "sha256": "f0bc1b5581aca5fab5df29fb7fd821c43cbd059b353b997e455d5d96270f5165"
+  },
+  "vfx_flow": {
+    "file": "vfx_flow.webp",
+    "source": "procedural",
+    "width": 1024,
+    "height": 1024,
+    "bytes": 632426,
+    "sha256": "3918cd802520ffa669e3c8802701623f28ea761efaf6e749e4c813c5655f3d3e"
+  },
+  "vfx_ring": {
+    "file": "vfx_ring.webp",
+    "source": "procedural",
+    "width": 1024,
+    "height": 1024,
+    "bytes": 47088,
+    "sha256": "21f884b236717334bbe4ba16cb9017e22e0a4bcb94e359ca652730d39e3cdd4f"
+  },
+  "vfx_flare": {
+    "file": "vfx_flare.webp",
+    "source": "procedural",
+    "width": 1024,
+    "height": 512,
+    "bytes": 6360,
+    "sha256": "35d37837403ccdf5000728dce0151fb63f810d9ba1718ac938085e295580edb1"
+  }
+}

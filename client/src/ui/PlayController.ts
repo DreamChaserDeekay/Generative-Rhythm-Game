@@ -21,6 +21,7 @@ import { PadPlayControls, type PadPlayAction } from '../input/padPlay';
 import { laneTakes, playActionsOf, type PlayAction } from '../input/playKeys';
 import { CameraFx, type CameraPoseFx } from '../render/cameraFx';
 import { guard } from '../render/frameWatch';
+import { classifyHitGrade } from '../render/hitVfx';
 import { hexString } from '../render/noteColors';
 import { GRADE_COLORS } from '../render/palette';
 import type { SkinArt } from '../render/skinArt';
@@ -1417,7 +1418,8 @@ export class PlayController {
       if (e.isBreak) this.cameraFx.miss();
       else this.cameraFx.combo(e.combo);
       this.director?.onCombo(e.combo, e.isBreak, now);
-      if (!e.isBreak) this.renderer.hitEffect(e.lane, GRADE_COLORS[e.cls] ?? 0xffffff, now);
+      if (e.isBreak) this.renderer.missEffect(e.lane, now);
+      else this.renderer.hitEffect(e.lane, GRADE_COLORS[e.cls] ?? 0xffffff, now, classifyHitGrade(e.percent, false));
       if (this.stemVoices && !this.setup.request.autoPlay && e.kind !== 'tail' && e.errorMs !== null) {
         // a hit plays its slice of the stem right away; a missed note leaves it silent, and a press
         // judged BREAK sounds like an empty press (the start of its slice over the song)
