@@ -378,13 +378,15 @@ test('FX 사운드: a side long note puts its effect on the song while it is hel
   await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
   const canvas = page.locator('.play-canvas');
   await expect(canvas).toHaveAttribute('data-fx', '');
-  // the chart's first side long note is on the left (8 s in, three beats): a filter; the next on the right (15.5 s in): a gate
+  // the chart's side long notes come every 16 beats, three beats each, left and right in turn, and their effects
+  // change with the 32-beat phrase they are in: the first on the left (beat 16, 8 s in): a filter; the next on the
+  // right (beat 32, 15.5 s in, in the second phrase, key notes under it): a sidechain
   await expect(canvas).toHaveAttribute('data-fx', 'filter', { timeout: 30_000 });
   await expect(canvas).toHaveAttribute('data-fx', '', { timeout: 10_000 });
-  await expect(canvas).toHaveAttribute('data-fx', 'gate', { timeout: 30_000 });
+  await expect(canvas).toHaveAttribute('data-fx', 'sidechain', { timeout: 30_000 });
   await expect(canvas).toHaveAttribute('data-fx', '', { timeout: 10_000 });
-  // a pause takes whatever is on off (here: the moment the next effect comes on), and once the play is back
-  // where it stopped the note still held has its effect again, until it ends
+  // a pause takes whatever is on off (here: the moment the next effect comes on, the left one at beat 48: a
+  // high-pass), and once the play is back where it stopped the note still held has its effect again, until it ends
   await page.evaluate(() => {
     const w = window as unknown as { __fxSeen: string[] };
     w.__fxSeen = [];
@@ -403,10 +405,10 @@ test('FX 사운드: a side long note puts its effect on the song while it is hel
   await expect(canvas).toHaveAttribute('data-fx', '');
   const seen = () => page.evaluate(() => (window as unknown as { __fxSeen: string[] }).__fxSeen);
   const before = (await seen()).length;
-  expect((await seen()).filter((fx) => fx !== '')).toEqual(['filter']);
+  expect((await seen()).filter((fx) => fx !== '')).toEqual(['hpf']);
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('pause-menu')).toHaveCount(0);
-  await expect.poll(async () => (await seen()).slice(before).includes('filter'), { timeout: 30_000 }).toBe(true);
+  await expect.poll(async () => (await seen()).slice(before).includes('hpf'), { timeout: 30_000 }).toBe(true);
   await expect(canvas).toHaveAttribute('data-fx', '', { timeout: 10_000 });
 });
 

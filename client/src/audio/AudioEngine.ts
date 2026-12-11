@@ -1,5 +1,6 @@
 import instrumentsJson from '@config/instruments.json';
 import { AudioClock, type SongClock } from './clock';
+import { loadFxCore } from './fxCore';
 import { scheduleStemCut } from './stemKeysounds';
 
 /** Scheduling margin so `start()` never asks Web Audio to begin in the past. */
@@ -105,9 +106,12 @@ export class AudioEngine implements SongClock {
   private sourceFilter: BiquadFilterNode | null = null;
   private anchorSec = 0;
   private pausedSongMs: number | null = 0;
+  /** Context time from which the music carries the song as it plays from its last start (see playingSince). */
+  private startedSec = 0;
   /**
-   * What the song passes through on its way to the music's level (null: nothing): a play's FX rack
-   * (audio/fxRack.ts). The note keysounds and the effects' sounds are not under it.
+   * What the music passes through after its level, on its way to the visualizer (null: nothing): a play's FX
+   * rack (audio/fxRack.ts). The song and the note keysounds are under it together; the effects' sounds and the
+   * menus' are not.
    */
   private insert: { input: AudioNode; output: AudioNode } | null = null;
 
@@ -128,6 +132,8 @@ export class AudioEngine implements SongClock {
     this.sfxGain.connect(output);
     this.uiBus = this.ctx.createGain();
     this.uiBus.connect(output);
+    // FX 사운드's worklet (audio/fxCore.ts), ready by the time a play starts; a play without it uses Web Audio's own nodes
+    void loadFxCore(this.ctx);
   }
 
   /** Must be called from a user gesture before playback (autoplay policy). */
@@ -163,13 +169,26 @@ export class AudioEngine implements SongClock {
   }
 
   /**
-   * Puts `insert` between the song and the music's level (null: takes it out): from the next start() the song
-   * goes in at its `input` and comes out of its `output`. Set before a play starts, taken out as it is left.
+   * Context time from which the music carries the song as it plays from its last start: the song is laid anew on
+   * the context's time at each start (a pause's restart), and before this the music held something else.
+   */
+  get playingSince(): number {
+    return this.startedSec;
+  }
+
+  /**
+   * Puts `insert` between the music's level and the visualizer (null: takes it out): the song and the note
+   * keysounds go in at its `input` and come out of its `output` from now on. Set as a play starts, taken out as it
+   * is left.
    */
   setInsert(insert: { input: AudioNode; output: AudioNode } | null): void {
+    this.musicGain.disconnect();
     this.insert?.output.disconnect();
     this.insert = insert;
-    insert?.output.connect(this.musicGain);
+    if (insert) {
+      this.musicGain.connect(insert.input);
+      insert.output.connect(this.analyser);
+    } else this.musicGain.connect(this.analyser);
   }
 
   /** Song time at which the buffer ends. */
@@ -187,6 +206,7 @@ export class AudioEngine implements SongClock {
     const { originMs, rate } = this.placement;
     const when = this.ctx.currentTime + START_MARGIN_SEC + leadInMs / 1000;
     this.anchorSec = when - fromMs / 1000 / rate;
+    this.startedSec = when;
     this.pausedSongMs = null;
     this.clock.sample();
     if (!this.buffer) return;
@@ -198,7 +218,7 @@ export class AudioEngine implements SongClock {
     src.buffer = this.buffer;
     const gain = this.ctx.createGain();
     src.connect(gain);
-    gain.connect(this.insert ? this.insert.input : this.musicGain);
+    gain.connect(this.musicGain);
     const at = when + Math.max(0, -bufferSec);
     src.start(at, offsetSec);
     this.source = src;

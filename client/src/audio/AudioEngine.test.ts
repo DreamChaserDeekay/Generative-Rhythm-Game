@@ -298,6 +298,27 @@ describe('AudioEngine: how a song goes out', () => {
     expect(sources[1].stopAt).toBeCloseTo(11.35, 6);
   });
 
+  it('puts a play’s FX rack after the music’s level: the song and the note keysounds through it together, on to the visualizer', () => {
+    const { e, sourceGain, music } = playing();
+    const rack = { input: new WiredGain(), output: new WiredGain() };
+    e.setInsert(rack as unknown as { input: AudioNode; output: AudioNode });
+    expect(sourceGain.out).toEqual([music]);
+    expect((e.keysoundBus as unknown as FakeNode).out).toEqual([music]);
+    expect(music.out).toEqual([rack.input]);
+    expect(rack.output.out).toEqual([e.analyser as unknown as FakeNode]);
+    // taken out: the music straight to the visualizer again
+    e.setInsert(null);
+    expect(music.out).toEqual([e.analyser as unknown as FakeNode]);
+    expect(rack.output.out).toEqual([]);
+  });
+
+  it('knows from when the music carries the song as it plays from its last start (the FX worklet keeps no older music of it)', () => {
+    const { e } = playing();
+    expect(e.playingSince).toBeCloseTo(10.1, 9);
+    e.start(5000, 500);
+    expect(e.playingSince).toBeCloseTo(10.6, 9);
+  });
+
   it('does nothing of either with no song playing', () => {
     vi.stubGlobal('AudioContext', PlayingContext);
     const e = new AudioEngine();

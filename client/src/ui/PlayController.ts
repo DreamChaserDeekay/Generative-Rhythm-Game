@@ -4,6 +4,7 @@ import type { BufferPlacement } from '../audio/AudioEngine';
 import { AudioReactor } from '../audio/audioReactor';
 import { KeysoundVoices, type KeysoundBank } from '../audio/keysounds';
 import { MUFFLED_CUTOFF_HZ } from '../audio/songPreview';
+import { createFxCore } from '../audio/fxCore';
 import { FxRack, planFx, type FxCue } from '../audio/fxRack';
 import { emptyPressNote, planStemKeysounds, StemKeysoundVoices, type StemKeysoundPlan } from '../audio/stemKeysounds';
 import { AutoPlayer } from '../engine/autoplay';
@@ -810,12 +811,23 @@ export class PlayController {
     this.stemVoices = plan ? new StemKeysoundVoices(this.engine.ctx, this.engine.keysoundBus, plan, stems, bufferPlacement) : null;
     const cuts = plan ? plan.stems.map((stem) => ({ buffer: stems.get(stem) as AudioBuffer, ranges: plan.ranges[stem] ?? [] })) : [];
     this.engine.setBuffer(buffer, bufferPlacement, cuts);
-    // FX 사운드: the song goes through the rack from this start on (a chart with a side long note, and audio to put an effect on)
+    // FX 사운드: the music (the song and its keysounds) goes through the rack from this start on (a chart with a
+    // side long note, and music to put an effect on)
     this.fx?.dispose();
     this.fx = null;
-    // (no retrigger where the notes' own sounds are cut out of the song for keysounds: the buffer it would repeat is not what is heard)
-    this.fxCues = settings.fxSound && buffer ? planFx(this.session.notes, keyModes[keyMode].lanes, (t) => this.tempo.beatToMs(this.tempo.msToBeat(t) + 1) - t, { retrigger: cuts.length === 0 }) : new Map();
-    if (this.fxCues.size > 0) this.fx = new FxRack(this.engine.ctx, this.engine);
+    const core = settings.fxSound && (buffer || this.voices) ? createFxCore(this.engine.ctx) : null;
+    // (a retrigger repeats the music itself through the worklet; without it, the song's buffer, which is not what
+    // is heard where the notes' own sounds are cut out of the song for keysounds)
+    this.fxCues =
+      settings.fxSound && (buffer || this.voices)
+        ? planFx(this.session.notes, keyModes[keyMode].lanes, (t) => this.tempo.beatToMs(this.tempo.msToBeat(t) + 1) - t, {
+            retrigger: core !== null || (!!buffer && cuts.length === 0),
+            core: core !== null,
+            beatAt: (t) => this.tempo.msToBeat(t),
+          })
+        : new Map();
+    if (this.fxCues.size > 0) this.fx = new FxRack(this.engine.ctx, this.engine, core);
+    else core?.dispose();
     this.engine.setInsert(this.fx);
     this.fxHeld.clear();
     this.setup.canvas.dataset.fx = '';
