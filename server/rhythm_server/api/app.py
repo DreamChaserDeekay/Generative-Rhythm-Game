@@ -38,6 +38,7 @@ from ..chart.keysounds import keysound_meta
 from ..chart.sections import edited_analysis
 from ..difficulty.tiers import resolve_tier
 from .sketch import sketch_of
+from ..stage_director import get_or_create_stage_script
 from ..synth import make_song
 from .imports import import_package
 from .jobs import AnalysisQueue
@@ -632,6 +633,13 @@ def create_app(
             "edited": bool(song.get("sections")),
             "beatsPerBar": int(analysis["timing"]["meter"][0]["beatsPerMeasure"]),
         }
+
+    @app.get("/api/songs/{song_id}/stage-script")
+    async def song_stage_script(song_id: str, refresh: bool = Query(False)) -> dict[str, Any]:
+        """Per-song AI stage lighting script (cached in stage_script.json; Gemini API or deterministic fallback)."""
+        song_or_404(song_id)
+        script, cached = await run_in_threadpool(get_or_create_stage_script, library, song_id, refresh=refresh)
+        return {"script": script, "cached": cached}
 
     def chart_analysis(song: dict[str, Any]) -> dict[str, Any] | None:
         """The analysis charts of the song are made from (with the user's sections)."""

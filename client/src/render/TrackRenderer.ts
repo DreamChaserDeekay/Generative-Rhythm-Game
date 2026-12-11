@@ -7,8 +7,11 @@ import { PostPipeline, type FxQuality, type PostFrameParams } from './postFx';
 import { StageBackdropPass, type BackdropPassOptions } from './stageBackdropPass';
 import { HitVfxSystem, MISS_COLOR, type HitGrade } from './hitVfx';
 import { JudgeRippleFx } from './judgeRippleFx';
+import { CyberStage3D, type CyberStageStats } from './cyberStage';
 import { createKeyBeamMaterial } from './keyBeamFx';
 import { createVfxTextures, type VfxTextureSet } from './vfxTextures';
+import type { AudioReactorFrame } from '../audio/audioReactor';
+import type { StageDirective } from '../stage/aiDirector';
 import type { StageState } from '../stage/sample';
 import type { StageFrame } from './stageFx';
 import { footDrop, readNotePicture, readStandees, STAGES, standeeBoxes, standeeCanvas, stickerCanvas, stickerShape, type StageView, type StickerShape } from './standees';
@@ -360,6 +363,10 @@ export interface PostStageFrame {
   washColor: readonly [number, number, number];
   /** Whether gameplay is actively running (drives backdrop flow and adaptive quality watch). */
   moving: boolean;
+  /** Phase 3 real-time 4-band FFT + onset flux reactor snapshot (optional; absent when paused/offline). */
+  audio?: AudioReactorFrame | null;
+  /** Phase 3 per-song AI Stage Director section directive (optional). */
+  directive?: StageDirective | null;
 }
 
 export interface TrackFrame {
@@ -862,6 +869,8 @@ export class TrackRenderer {
   private readonly vfxTextures: VfxTextureSet;
   private readonly hitVfx: HitVfxSystem;
   private readonly judgeRipple: JudgeRippleFx;
+  /** Phase 3 outer-track 3D cyber arena stage (spotlights/lasers, neon gates, 3D EQ pillars, 3D warp beams, rail underglow). */
+  private readonly cyberStage: CyberStage3D;
   private readonly beamMats: THREE.RawShaderMaterial[] = [];
   private clipFarWorldZ = -1e4;
   private clipNearWorldZ = 1e4;
@@ -879,7 +888,7 @@ export class TrackRenderer {
     moving: false,
   };
   /** Cached dataset telemetry values so DOM attributes are written only when they change. */
-  private readonly lastPostData = { chroma: '', invert: '', flash: '', backdropPx: '' };
+  private readonly lastPostData = { chroma: '', invert: '', flash: '', backdropPx: '', cyberStage: '', stageArch: '', stageWarp: '' };
   private readonly barLines: boolean;
   private readonly fitWidth: number | null;
   private readonly noteGeometry: THREE.BufferGeometry;
@@ -1215,6 +1224,13 @@ export class TrackRenderer {
     this.judgeRipple = new JudgeRippleFx(this.flatGeometry, this.hit !== 'none', this.reducedFlash);
     this.judgeGroup.add(this.judgeRipple.sceneMesh);
     this.bloomScene.add(this.judgeRipple.bloomMesh);
+    this.cyberStage = new CyberStage3D(this.scene, this.bloomScene, this.vfxTextures, {
+      trackWidth: this.geometry.width,
+      trackLength: this.geometry.length,
+      railOuter: this.railPx * PX,
+      reducedFlash: this.reducedFlash,
+      still: this.stillMotion,
+    });
     // (for the desktop app's log of a lost graphics process, with what tell keeps here)
     canvas.dataset.skin = `${this.style.deck}/${this.style.note}/${this.style.hit}`;
     setActiveTrail(this.trail);
@@ -1818,6 +1834,12 @@ export class TrackRenderer {
     for (const f of this.lineFlashes) if (f) f.mesh.visible = false;
     this.hitVfx.reset();
     this.judgeRipple.reset();
+    this.cyberStage.reset();
+  }
+
+  /** Telemetry snapshot of Phase 3 outer-track 3D cyber arena & 3D warp beams (for verification/tests). */
+  get cyberStageStats(): CyberStageStats {
+    return this.cyberStage.stats;
   }
 
   /** Telemetry snapshot of Phase 2 volumetric VFX & GPU Instanced spark pools (for verification/tests). */
@@ -1989,6 +2011,31 @@ export class TrackRenderer {
 
         const postState = frame.post?.state ?? null;
         const hasBackdrop = this.backdropPass !== null && this.post.active && postState !== null;
+
+        this.cyberStage.update(
+          postState,
+          frame.post?.audio ?? null,
+          frame.post?.directive ?? null,
+          perfNow,
+          frame.post?.moving ?? false,
+          this.post.active,
+          this.post.profile.emissiveScale,
+        );
+        const cs = this.cyberStage.stats;
+        const csState = cs.active ? 'on' : 'off';
+        const csWarp = cs.warpIntensity.toFixed(2);
+        if (csState !== this.lastPostData.cyberStage) {
+          this.lastPostData.cyberStage = csState;
+          this.pageCanvas.dataset.cyberStage = csState;
+        }
+        if (cs.active && cs.architecture !== this.lastPostData.stageArch) {
+          this.lastPostData.stageArch = cs.architecture;
+          this.pageCanvas.dataset.stageArch = cs.architecture;
+        }
+        if (csWarp !== this.lastPostData.stageWarp) {
+          this.lastPostData.stageWarp = csWarp;
+          this.pageCanvas.dataset.stageWarp = csWarp;
+        }
 
         if (this.post.active) {
           const end = this.trackEndNow();
@@ -2685,6 +2732,7 @@ export class TrackRenderer {
     this.layPressKeys([], [], 0);
     this.hitVfx.dispose();
     this.judgeRipple.dispose();
+    this.cyberStage.dispose();
     this.scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Sprite) {
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];

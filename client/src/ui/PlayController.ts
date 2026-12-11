@@ -1,6 +1,7 @@
 import { api } from '../api/client';
 import { getAudioEngine } from '../audio/AudioEngine';
 import type { BufferPlacement } from '../audio/AudioEngine';
+import { AudioReactor } from '../audio/audioReactor';
 import { KeysoundVoices, type KeysoundBank } from '../audio/keysounds';
 import { MUFFLED_CUTOFF_HZ } from '../audio/songPreview';
 import { FxRack, planFx, type FxCue } from '../audio/fxRack';
@@ -46,6 +47,14 @@ import {
 } from '../render/stageFx';
 import { hudTypeFor } from '../render/gearHud';
 import { StageDirector } from '../stage/director';
+import {
+  fallbackStageScript,
+  restStageDirective,
+  sampleStageScript,
+  sanitizeStageScript,
+  type StageDirective,
+  type StageScript,
+} from '../stage/aiDirector';
 import { StageLayers, type StageRoots } from '../stage/layers';
 import { cssColor, jacketPalette, type Palette } from '../stage/palette';
 import { seedOf } from '../stage/show';
@@ -267,6 +276,13 @@ export class PlayController {
    */
   private readonly director: StageDirector | null;
   private readonly layers: StageLayers | null;
+  /** Phase 3 real-time 4-band FFT + onset flux reactor feeding the 3D cyber arena stage. */
+  private readonly audioReactor: AudioReactor;
+  /** Phase 3 per-song AI Stage Director script (instant deterministic fallback, upgraded asynchronously via Gemini API). */
+  private stageScript: StageScript | null = null;
+  private readonly stageDirective: StageDirective = restStageDirective();
+  private lastAudioPerfMs = 0;
+  private disposed = false;
   /** Song main palette RGB (0..1) passed to the GPU post-processing wash pass. */
   private readonly washColor: [number, number, number] = [0.22, 0.89, 1];
   /** Preallocated frame payload for TrackRenderer's unified HDR post-processing pass. */
@@ -510,6 +526,24 @@ export class PlayController {
       this.director && setup.stageRoots
         ? new StageLayers(setup.stageRoots, { main: '#37e2ff', accent: '#37e2ff' }, false, settings.reducedFlash)
         : null;
+    this.audioReactor = new AudioReactor(setup.buffer ? this.engine.analyser : null);
+    if (this.director) {
+      const initialScript = fallbackStageScript(this.songId ?? this.chart.meta.chartId, this.chart);
+      this.stageScript = initialScript;
+      setup.canvas.dataset.stageDirector = initialScript.source;
+      if (this.songId) {
+        void api
+          .stageScript(this.songId)
+          .then(({ script }) => {
+            if (this.disposed || !this.stageScript) return;
+            this.stageScript = sanitizeStageScript(script, this.stageScript);
+            this.setup.canvas.dataset.stageDirector = this.stageScript.source;
+          })
+          .catch(() => {
+            // Offline or server without stage-script support: deterministic fallback remains active
+          });
+      }
+    }
     setup.canvas.dataset.stageFx = this.director ? settings.stageFx : 'off';
     // the start's and the end's pictures: the light of a lane coming on, and the cracks of a play that fails
     // halfway where this one can
@@ -659,6 +693,7 @@ export class PlayController {
   }
 
   dispose(): void {
+    this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.teardownRun();
     this.engine.stop();
@@ -673,6 +708,10 @@ export class PlayController {
     delete this.setup.canvas.dataset.stagePicture;
     delete this.setup.canvas.dataset.stageScene;
     delete this.setup.canvas.dataset.stageFlash;
+    delete this.setup.canvas.dataset.stageDirector;
+    delete this.setup.canvas.dataset.cyberStage;
+    delete this.setup.canvas.dataset.stageArch;
+    delete this.setup.canvas.dataset.stageWarp;
     delete this.setup.canvas.dataset.postFx;
     delete this.setup.canvas.dataset.fxQuality;
     delete this.setup.canvas.dataset.postChroma;
@@ -738,6 +777,8 @@ export class PlayController {
     });
     this.renderer.reset();
     this.director?.reset();
+    this.audioReactor.reset();
+    this.lastAudioPerfMs = 0;
     this.unsubscribe = this.session.on(this.onSessionEvent);
     this.laneNotes.length = 0;
     for (const n of this.session.notes) (this.laneNotes[n.lane] ??= []).push(n.index);
@@ -1165,7 +1206,18 @@ export class PlayController {
         track.stage = stage;
         this.postFrame.state = this.director ? this.director.state : null;
         this.postFrame.washColor = this.washColor;
-        this.postFrame.moving = this.state === 'running' || (this.state === 'ending' && !failed);
+        const stageMoving = this.state === 'running' || (this.state === 'ending' && !failed);
+        this.postFrame.moving = stageMoving;
+        const audioDt = this.lastAudioPerfMs > 0 ? Math.min(100, Math.max(1, perfNow - this.lastAudioPerfMs)) : 16;
+        this.lastAudioPerfMs = perfNow;
+        this.postFrame.audio = this.audioReactor.sample(stageMoving, audioDt);
+        if (this.director && this.stageScript) {
+          const showMs = drawMs + this.visualOffset();
+          const beatNow = this.tempo.msToBeat(showMs);
+          this.postFrame.directive = sampleStageScript(this.stageScript, beatNow, this.director.sceneAt(showMs), this.stageDirective);
+        } else {
+          this.postFrame.directive = null;
+        }
         track.post = this.postFrame;
         this.renderer.render(track, perfNow);
         // the HUD lying on the track follows the camera's tilt and zoom

@@ -1,0 +1,180 @@
+"""Unit and FastAPI integration tests for Phase 3 Gemini AI Stage Director & caching."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+from rhythm_server.api.app import create_app
+from rhythm_server.api.library import Library
+from rhythm_server.stage_director import (
+    ARCHITECTURES,
+    LASER_PATTERNS,
+    MOODS,
+    STAGE_SCRIPT_VERSION,
+    _resolve_gemini_endpoint,
+    build_fallback_stage_script,
+    generate_stage_script_with_gemini,
+    get_or_create_stage_script,
+    sanitize_stage_script,
+)
+
+SAMPLE_SONG = {"id": "0123456789abcdef", "title": "Cyber Horizon", "artist": "SynthLab", "bpm": 172.0, "durationMs": 120_000}
+SAMPLE_ANALYSIS = {
+    "bpm": 172.0,
+    "sections": [
+        {"startBeat": 0, "endBeat": 16, "label": "intro", "energy": 0.2},
+        {"startBeat": 16, "endBeat": 32, "label": "pre-chorus", "energy": 0.7},
+        {"startBeat": 32, "endBeat": 64, "label": "drop", "energy": 1.0},
+    ],
+}
+
+
+def test_fallback_stage_script_is_deterministic_and_structurally_valid() -> None:
+    a = build_fallback_stage_script(SAMPLE_SONG, SAMPLE_ANALYSIS)
+    b = build_fallback_stage_script(SAMPLE_SONG, SAMPLE_ANALYSIS)
+    assert a == b
+    assert a["version"] == STAGE_SCRIPT_VERSION
+    assert a["source"] == "fallback"
+    assert a["mood"] in MOODS
+    assert a["architecture"] in ARCHITECTURES
+    assert a["laserPattern"] in LASER_PATTERNS
+    assert len(a["sections"]) == 3
+    assert a["sections"][2]["laserIntensity"] > a["sections"][0]["laserIntensity"]
+
+
+def test_sanitize_stage_script_clamps_out_of_range_and_malformed_llm_values() -> None:
+    fb = build_fallback_stage_script(SAMPLE_SONG, SAMPLE_ANALYSIS)
+    malformed = {
+        "mood": "unknown",
+        "architecture": "invalid",
+        "laserPattern": "bogus",
+        "palette": {"primary": "not-hex", "secondary": "#AA22FF", "accent": "#fff"},
+        "gateDensity": 5.0,
+        "warpBias": -2.0,
+        "eqSensitivity": "NaN",
+        "sections": [
+            {"startBeat": 20, "endBeat": 10, "label": "bad"},
+            {
+                "startBeat": 0,
+                "endBeat": 32,
+                "label": "drop",
+                "laserIntensity": 9.0,
+                "gateSpeed": 99.0,
+                "warpIntensity": -1.0,
+                "spotlightMood": "strobe",
+                "hueShift": -999,
+            },
+        ],
+    }
+    clean = sanitize_stage_script(malformed, fb, source="gemini", model="gemini-2.5-flash")
+    assert clean["source"] == "gemini"
+    assert clean["mood"] == fb["mood"]
+    assert clean["palette"]["primary"] == fb["palette"]["primary"]
+    assert clean["palette"]["secondary"] == "#aa22ff"
+    assert clean["gateDensity"] == 1.0
+    assert clean["warpBias"] == 0.0
+    assert len(clean["sections"]) == 1
+    assert clean["sections"][0]["laserIntensity"] == 1.0
+    assert clean["sections"][0]["gateSpeed"] == 1.8
+    assert clean["sections"][0]["warpIntensity"] == 0.0
+    assert clean["sections"][0]["hueShift"] == -60.0
+
+
+def test_gemini_endpoint_resolution_has_no_hardcoded_project_and_supports_vertex_and_aistudio(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    monkeypatch.delenv("VERTEX_PROJECT", raising=False)
+    monkeypatch.delenv("GRG_STAGE_ENDPOINT", raising=False)
+    assert _resolve_gemini_endpoint("gemini-2.5-flash") is None
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    ep, key = _resolve_gemini_endpoint("gemini-2.5-flash") or ("", "")
+    assert "generativelanguage.googleapis.com" in ep
+    assert key == "test-key"
+
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "my-custom-proj")
+    ep2, _ = _resolve_gemini_endpoint("gemini-2.5-flash") or ("", "")
+    assert "aiplatform.googleapis.com" in ep2
+    assert "/projects/my-custom-proj/" in ep2
+
+
+def test_gemini_generation_parses_valid_json_and_falls_back_on_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    fb = build_fallback_stage_script(SAMPLE_SONG, SAMPLE_ANALYSIS)
+    monkeypatch.setenv("GOOGLE_API_KEY", "fake-key")
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+
+    fake_script = {
+        "mood": "neon-euphoria",
+        "architecture": "orbital-ring",
+        "palette": {"primary": "#00ffee", "secondary": "#ff00cc", "accent": "#ffee00"},
+        "laserPattern": "cross",
+        "gateDensity": 0.9,
+        "warpBias": 0.85,
+        "eqSensitivity": 1.1,
+        "sections": [
+            {"startBeat": 0, "endBeat": 32, "label": "intro", "laserIntensity": 0.3, "gateSpeed": 0.7, "warpIntensity": 0.1, "spotlightMood": "ambient", "hueShift": 5},
+            {"startBeat": 32, "endBeat": 64, "label": "drop", "laserIntensity": 0.95, "gateSpeed": 1.5, "warpIntensity": 0.9, "spotlightMood": "rave", "hueShift": -10},
+        ],
+    }
+
+    class FakeResp:
+        def __enter__(self) -> "FakeResp":
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps({"candidates": [{"content": {"parts": [{"text": json.dumps(fake_script)}]}}]}).encode("utf-8")
+
+    with patch("urllib.request.urlopen", return_value=FakeResp()):
+        got = generate_stage_script_with_gemini(SAMPLE_SONG, SAMPLE_ANALYSIS, fb)
+    assert got["source"] == "gemini"
+    assert got["architecture"] == "orbital-ring"
+    assert got["palette"]["primary"] == "#00ffee"
+
+    with patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")):
+        fell_back = generate_stage_script_with_gemini(SAMPLE_SONG, SAMPLE_ANALYSIS, fb)
+    assert fell_back["source"] == "fallback"
+
+
+def test_stage_script_disk_cache_and_fastapi_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    lib = Library(tmp_path)
+    song_id = SAMPLE_SONG["id"]
+    lib.song_dir(song_id).mkdir(parents=True, exist_ok=True)
+    with lib._lock:
+        lib._db.execute(
+            "INSERT INTO songs (id, title, artist, album, original_name, audio_hash, duration_ms, status, bpm, created_at) "
+            "VALUES (?, ?, ?, '', 'a.wav', 'h', 120000, 'ready', 172.0, 1.0)",
+            (song_id, SAMPLE_SONG["title"], SAMPLE_SONG["artist"]),
+        )
+        lib._db.commit()
+    lib.save_analysis(song_id, SAMPLE_ANALYSIS)
+
+    script1, cached1 = get_or_create_stage_script(lib, song_id)
+    assert cached1 is False
+    assert lib.stage_script_path(song_id).exists()
+
+    script2, cached2 = get_or_create_stage_script(lib, song_id)
+    assert cached2 is True
+    assert script2 == script1
+
+    app = create_app(root=tmp_path, synchronous_jobs=True)
+    with TestClient(app) as client:
+        res = client.get(f"/api/songs/{song_id}/stage-script")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["cached"] is True
+        assert body["script"]["version"] == STAGE_SCRIPT_VERSION
+        assert client.get("/api/songs/ffffffffffffffff/stage-script").status_code == 404

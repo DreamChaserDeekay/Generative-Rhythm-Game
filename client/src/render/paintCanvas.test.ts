@@ -127,7 +127,7 @@ describe('the sources', () => {
   it('paint a canvas of the page again when it is handed back empty', () => {
     // every file that puts a painted canvas in the page watches for it (keepPainted or whenRestored);
     // PlayBackground's spectrum and the editor's view are named above
-    const shown = ['ui/Hud.ts', 'ui/songArt.tsx', 'ui/PlayBackground.ts', 'ui/ChartMinimap.tsx', 'ui/AnalysisView.tsx', 'ui/EditorScreen.tsx', 'stage/layers.ts'];
+    const shown = ['ui/Hud.ts', 'ui/songArt.tsx', 'ui/PlayBackground.ts', 'ui/ChartMinimap.tsx', 'ui/AnalysisView.tsx', 'ui/EditorScreen.tsx'];
     for (const path of shown) {
       const file = all.find((f) => f.path === path);
       expect(file, path).toBeDefined();

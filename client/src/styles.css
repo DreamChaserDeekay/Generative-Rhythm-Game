@@ -925,16 +925,6 @@ p.hint {
   background: #fff;
 }
 
-/* the speed lines: streaks round the far end of the lane, out to the screen's edges */
-.stage-lines {
-  left: 50%;
-  top: 38%;
-  width: 170vmax;
-  height: 170vmax;
-  opacity: 0;
-  transform: translate(-50%, -50%);
-}
-
 .stage-bar {
   left: 0;
   right: 0;

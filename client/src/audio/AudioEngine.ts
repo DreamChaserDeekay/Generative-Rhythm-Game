@@ -4,7 +4,7 @@ import { scheduleStemCut } from './stemKeysounds';
 
 /** Scheduling margin so `start()` never asks Web Audio to begin in the past. */
 const START_MARGIN_SEC = 0.1;
-const ANALYSER_FFT = 512;
+const ANALYSER_FFT = 1024;
 /** Ramp where a stem leaves or rejoins the mix (config/instruments.json). */
 const CUT_FADE_SEC = instrumentsJson.keysound.fadeMs / 1000;
 /** Note keysounds play this much louder than their own level, so a hit stands out over the song. */
@@ -118,7 +118,7 @@ export class AudioEngine implements SongClock {
     this.sfxGain = this.ctx.createGain();
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = ANALYSER_FFT;
-    this.analyser.smoothingTimeConstant = 0.75;
+    this.analyser.smoothingTimeConstant = 0.62;
     this.keysoundBus = this.ctx.createGain();
     this.setKeysoundGain(1);
     const output = softLimiter(this.ctx, this.ctx.destination);
