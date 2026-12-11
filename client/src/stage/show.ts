@@ -122,6 +122,8 @@ export interface ShowOptions {
   seed: number;
   /** 번쩍임 줄이기: no flash but the faintest, no negative, no colours pulled apart. */
   reducedFlash?: boolean;
+  /** false: no spin even at a level that has them (the camera is turned too far down for a whole turn: director.ts). */
+  spins?: boolean;
 }
 
 /** No flash begins within this of another (ms): two a second at the very most (the limit is three). */
@@ -216,6 +218,9 @@ export function beatsOfBar(s: Structure, bar: Bar): number[] {
   return out;
 }
 
+/** A move the one before it has left no room for takes this long at least (ms), or its own time if that is shorter. */
+const SQUEEZED_MS = 160;
+
 /** The plan as it is put together: keys appended in time order per track, hits in any order. */
 class Plan {
   readonly tracks = Object.fromEntries(TRACKS.map((name) => [name, [] as Key[]])) as Record<TrackName, Key[]>;
@@ -233,9 +238,10 @@ class Plan {
     const keys = this.tracks[track];
     const from = this.last(track);
     if (from === v && keys.length > 0) return;
-    // (a move that starts before the last one has ended starts where that one ends, and ends when it was to)
+    // (a move that starts before the last one has ended starts where that one ends, and ends when it was to;
+    // one left no room by the move before it still takes a moment: only a move asked for in no time is a jump)
     const start = keys.length > 0 ? Math.max(t, keys[keys.length - 1].t) : t;
-    const end = Math.max(start, t + ms);
+    const end = ms > 0 ? Math.max(start + Math.min(ms, SQUEEZED_MS), t + ms) : start;
     if (end - start <= 0) keys.push({ t: start, v, ease: 'step' });
     else {
       keys.push({ t: start, v: from, ease: 'step' });
@@ -275,7 +281,7 @@ function leanDir(s: Structure, t0: number, t1: number, fallback: number): number
  * (LEVELS) are applied as the plan is put together.
  */
 export function planShow(s: Structure, options: ShowOptions): Show {
-  const level = LEVELS[options.level];
+  const level = options.spins === false ? { ...LEVELS[options.level], spins: false } : LEVELS[options.level];
   const theme = themeOf(options.seed);
   const plan = new Plan();
   const cam = level.camera;
@@ -320,8 +326,10 @@ export function planShow(s: Structure, options: ShowOptions): Show {
     if (scene.kind === 'intro' || scene.kind === 'calm' || scene.kind === 'break' || scene.kind === 'outro') {
       // one slow move through a quiet stretch, and the backdrop's breath on each bar line
       if (scene.t1 - scene.t0 >= DRIFT_MIN_MS) {
+        // (over to one side in its first bar, then slowly across to the other: where it has more than that bar)
+        const rest = scene.t1 - scene.t0 - barMs;
         plan.to('roll', scene.t0, -dir * DRIFT_DEG * cam, barMs, 'inOut');
-        plan.to('roll', scene.t0 + barMs, dir * DRIFT_DEG * cam, scene.t1 - scene.t0 - barMs, 'inOut');
+        if (rest >= beat) plan.to('roll', scene.t0 + barMs, dir * DRIFT_DEG * cam, rest, 'inOut');
         dir = -dir;
       } else plan.to('roll', scene.t0, 0, barMs, 'inOut');
       for (const b of sceneBars) plan.hit('pulse', b.t0, scene.kind === 'calm' ? 0.4 : 0.3, Math.min(900, (b.t1 - b.t0) * 0.6));
@@ -463,7 +471,9 @@ export function planShow(s: Structure, options: ShowOptions): Show {
   // ── the light kept within its bounds: no flash within FLASH_GAP_MS of a stronger one
   const flashes = plan.hits.filter((h) => h.kind === 'flash' || h.kind === 'invert').sort((a, b) => b.a - a.a || a.t - b.t);
   const kept: Hit[] = [];
-  for (const f of flashes) if (!kept.some((k) => Math.abs(k.t - f.t) < FLASH_GAP_MS)) kept.push(f);
+  // (a negative and the flash of the same moment are one light: the picture in negative, then the flash dying)
+  const together = (a: Hit, b: Hit) => a.kind !== b.kind && Math.abs(a.t - b.t) <= 1;
+  for (const f of flashes) if (!kept.some((k) => Math.abs(k.t - f.t) < FLASH_GAP_MS && !together(k, f))) kept.push(f);
   const dropped = new Set(flashes.filter((f) => !kept.includes(f)));
   // and of the hits of one kind at one moment (a beat that is also a phrase's head, a chord on a bar line), the strongest alone
   const strongest = new Map<string, Hit>();

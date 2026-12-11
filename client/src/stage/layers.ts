@@ -37,8 +37,13 @@ const FLASH_OVER = 0.4;
 /** The most the song's colour lies over the picture, and the corners' darkening at its most. */
 const WASH_MAX = 0.1;
 const VIGNETTE_MAX = 0.9;
-/** The colour is left as it is between these (no filter); beyond them it comes in from nothing, with no step. */
-export const FILTER_REST = [0.88, 1.3] as const;
+/**
+ * The colour is left as it is between these (no filter); beyond them it comes in from nothing, with no step. The
+ * quiet scenes' looks (an intro's 0.8, a calm stretch's 0.85) are inside: their colour is the backdrop's own to
+ * take down, and a filter over the whole stage all through them would cost its pass for a difference on the lane
+ * that does not show. A build, a break, an outro's end and a miss are outside.
+ */
+export const FILTER_REST = [0.78, 1.3] as const;
 /** The speed lines: how many, drawn once on a canvas this size, and how often they jump to another turn (ms). */
 const LINES = 110;
 const LINES_PX = 720;

@@ -115,6 +115,14 @@ describe('a chart without sections (an imported one)', () => {
     expect(peak.bar0).toBe(14);
   });
 
+  it('the bars before the first note and a sparse first phrase are one intro', () => {
+    // two empty bars, eight sparse ones, then the song proper
+    const s = structureOf({ notes: [...fill(2, 10, 0.5), ...fill(10, 26, 2), ...fill(26, 34, 4)], lanes: keys4, timing, durationMs: 34 * BAR });
+    expect(s.fromSections).toBe(false);
+    expect(s.scenes.filter((x) => x.kind === 'intro').map((x) => `${x.bar0}-${x.bar1}`)).toEqual(['0-10']);
+    for (let i = 1; i < s.scenes.length; i++) expect(s.scenes[i].bar0).toBe(s.scenes[i - 1].bar1);
+  });
+
   it('has no peak in a chart as busy all through: one stretch of the song going along', () => {
     const s = structureOf({ notes: fill(0, 32, 2), lanes: keys4, timing, durationMs: 32 * BAR });
     expect(s.scenes.map((x) => x.kind)).toEqual(['groove']);

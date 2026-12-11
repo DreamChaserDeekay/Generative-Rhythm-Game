@@ -101,10 +101,18 @@ describe('a hit', () => {
 
   it('a spin turns the lane right round: a whole turn when it is done, the same picture as before it', () => {
     const s = show([{ t: 0, kind: 'spin', a: 1, ms: 1000, dir: 1 }]);
-    expect(at(s, 400).roll).toBeGreaterThan(150);
-    expect(at(s, 1399).roll).toBeCloseTo(360, 0);
+    expect(at(s, 400).spin).toBeGreaterThan(150);
+    expect(at(s, 1399).spin).toBeCloseTo(360, 0);
     // past its time it adds nothing: the same picture as a whole turn
-    expect(at(s, 1401).roll).toBe(0);
+    expect(at(s, 1401).spin).toBe(0);
+    // it is told apart from the lane's lean (a lean is scaled by the settings, a turn is whole or not at all)
+    expect(at(s, 400).roll).toBe(0);
+    const both = show([
+      { t: 0, kind: 'spin', a: 1, ms: 1000, dir: -1 },
+      { t: 0, kind: 'lean', a: 4, ms: 2000, dir: 1 },
+    ]);
+    expect(at(both, 1000).roll).toBeCloseTo(4, 6);
+    expect(at(both, 1000).spin).toBeLessThan(-350);
     expect(spinTurn(0)).toBe(0);
     expect(spinTurn(0.8)).toBeCloseTo(1, 6);
     expect(spinTurn(2)).toBe(1);
@@ -168,6 +176,12 @@ describe('a show read at a time', () => {
     expect([fading.backdrop, fading.backdropFrom, fading.backdropVariant]).toEqual(['tunnel', 'drift', 1]);
     expect(fading.backdropMix).toBeCloseTo(0.25, 6);
     expect(at(s, 6000).backdropMix).toBe(1);
+    // the one it comes from is drawn as it was: its own variant (a peak's, kept by the scene after it)
+    expect(fading.backdropFromVariant).toBe(0);
+    const after: Show = { ...s, backdrops: [...s.backdrops, { t: 9000, scene: 'drift', fadeMs: 2000, variant: 1 }] };
+    const leaving = at(after, 9500);
+    expect([leaving.backdrop, leaving.backdropFrom, leaving.backdropVariant, leaving.backdropFromVariant]).toEqual(['drift', 'tunnel', 1, 1]);
+    expect([at(s, 100).backdropVariant, at(s, 100).backdropFromVariant]).toEqual([0, 0]);
   });
 
   it('a tension that stays shakes the picture a little', () => {

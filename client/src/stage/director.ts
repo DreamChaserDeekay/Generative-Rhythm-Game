@@ -40,14 +40,22 @@ const PITCH_MAX = 14;
 const HEAT_COMBO = 80;
 const HEAT_RISE_MS = 500;
 const HEAT_FALL_MS = 180;
-/** After a miss: the camera is stilled and the colour drained for this long (ms), and what is left of each at the miss. */
+/**
+ * After a miss the lane is levelled, the moment's moves are damped and the colour is drained: all of it in over
+ * MISS_IN_MS (never in one frame: the picture does not jump as the lane has to be read) and out over MISS_MS, and
+ * what is left of each at its most. The scene's own view (how close, how far down) is not touched.
+ */
+const MISS_IN_MS = 80;
 const MISS_MS = 420;
 const MISS_CAMERA = 0.35;
 const MISS_SAT = 0.5;
+/** The lane spins (스테이지 연출 강하게) only where the camera moves this much of what the show was made for. */
+const SPIN_FROM = 0.75;
 /** FEVER comes in and goes out over this (ms). */
 const FEVER_MS = 300;
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+const smooth = (x: number) => x * x * (3 - 2 * x);
 const DEG = Math.PI / 180;
 
 /** What a chart's lanes are: the keys and the side notes' (config/keymodes.json's kinds). */
@@ -71,8 +79,9 @@ export class StageDirector {
 
   constructor(chart: Pick<Chart, 'notes' | 'timing' | 'sections' | 'meta'>, lanes: LaneKinds, durationMs: number, settings: StageSettings) {
     this.structure = structureOf({ notes: chart.notes, lanes, timing: chart.timing, sections: chart.sections, durationMs });
-    this.show = planShow(this.structure, { level: settings.level, seed: seedOf(chart.meta.chartId), reducedFlash: settings.reducedFlash });
     this.cameraScale = settings.still ? 0 : clamp(settings.camera / CAMERA_DEFAULT, 0, CAMERA_SCALE_MAX) * (settings.reducedFlash ? 0.5 : 1);
+    // (a spin is a whole turn or none: a camera turned well down gets the moves the lower levels have in its place)
+    this.show = planShow(this.structure, { level: settings.level, seed: seedOf(chart.meta.chartId), reducedFlash: settings.reducedFlash, spins: this.cameraScale >= SPIN_FROM });
     this.sceneStarts = this.structure.scenes.map((x) => x.t0);
   }
 
@@ -113,20 +122,25 @@ export class StageDirector {
     const target = live ? clamp(this.combo / HEAT_COMBO, 0, 1) : 0;
     this.heat += (target - this.heat) * (1 - 2 ** (-dt / (target > this.heat ? HEAT_RISE_MS : HEAT_FALL_MS)));
     this.fever = clamp(this.fever + ((live && this.feverOn ? 1 : -1) * dt) / FEVER_MS, 0, 1);
-    // a miss: how much of it is still felt (1 at the miss .. 0)
-    const miss = live ? clamp(1 - (perfNow - this.missAt) / MISS_MS, 0, 1) : 0;
+    // a miss: how much of it is felt (0 .. 1 over MISS_IN_MS .. 0 over MISS_MS)
+    const since = perfNow - this.missAt;
+    const miss = since < MISS_IN_MS ? smooth(clamp(since / MISS_IN_MS, 0, 1)) : clamp(1 - (since - MISS_IN_MS) / MISS_MS, 0, 1);
     const warm = Math.max(this.heat, this.fever);
     s.glow = clamp(s.glow + 0.16 * this.heat + 0.2 * this.fever, 0, 1);
     s.sat = Math.max(0, (s.sat + 0.1 * warm) * (1 - (1 - MISS_SAT) * miss));
     s.pulse *= 0.75 + 0.25 * warm + 0.2 * this.fever;
     s.fever = this.fever;
-    // the camera, scaled for the settings, stilled after a miss, and kept in its bounds
-    const k = this.cameraScale * (1 - (1 - MISS_CAMERA) * miss);
-    s.zoom = clamp(s.zoom * k, ZOOM_MIN, ZOOM_MAX);
-    s.roll *= k;
+    // the camera, scaled for the settings and kept in its bounds; after a miss the lane is levelled and the
+    // moment's moves damped (the scene's own view stays: nothing of the picture's size jumps), and a spin is a
+    // whole turn whatever the scale
+    const k = this.cameraScale;
+    const calm = 1 - (1 - MISS_CAMERA) * miss;
+    s.zoom = clamp((s.zoomHeld + (s.zoom - s.zoomHeld) * calm) * k, ZOOM_MIN, ZOOM_MAX);
+    s.zoomHeld = clamp(s.zoomHeld * k, ZOOM_MIN, ZOOM_MAX);
+    s.roll = s.roll * k * calm + s.spin;
     s.pitch = clamp(s.pitch * k, PITCH_MIN, PITCH_MAX);
-    s.shiftX *= k;
-    s.shiftY *= k;
+    s.shiftX *= k * calm;
+    s.shiftY *= k * calm;
     return s;
   }
 
@@ -141,11 +155,15 @@ export class StageDirector {
     return this.pose;
   }
 
-  /** The most the show holds the camera at for a stretch (not a moment's hit): what the HUD keeps clear of. */
+  /**
+   * The most the show holds the camera at for a stretch (not a moment's hit): what the HUD keeps clear of. The
+   * lean is the one that brings the gear toward the song's plate at the top left (the negative one, as
+   * render/cameraFx.ts's own held pose has it): the show leans both ways as far.
+   */
   heldPose(): CameraPoseFx {
     const k = this.cameraScale;
     const { held } = this.show;
-    return { roll: held.roll * k * DEG, fovScale: Math.exp(-clamp(held.zoom * k, 0, ZOOM_MAX)), pitch: clamp(held.pitch * k, 0, PITCH_MAX) * DEG };
+    return { roll: -(held.roll * k * DEG) || 0, fovScale: Math.exp(-clamp(held.zoom * k, 0, ZOOM_MAX)), pitch: clamp(held.pitch * k, 0, PITCH_MAX) * DEG };
   }
 
   get moves(): boolean {

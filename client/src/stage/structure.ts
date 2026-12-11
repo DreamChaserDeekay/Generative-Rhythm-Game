@@ -294,7 +294,17 @@ function fromNotes(bars: readonly Bar[]): Stretch[] {
     else if (i === played.length - 1 && played.length > 1 && last + 1 >= bars.length) s.kind = 'outro';
     else if (i > 0 && i < played.length - 1) s.kind = 'break';
   });
-  return stretches;
+  // (the bars before the first note and a sparse first phrase are one intro, not two that each open the bars)
+  const joined: Stretch[] = [];
+  for (const s of stretches) {
+    const before = joined[joined.length - 1];
+    if (before && before.kind === s.kind && before.bar1 === s.bar0 && (s.kind === 'intro' || s.kind === 'outro')) {
+      const [bars0, bars1] = [before.bar1 - before.bar0, s.bar1 - s.bar0];
+      before.energy = (before.energy * bars0 + s.energy * bars1) / (bars0 + bars1);
+      before.bar1 = s.bar1;
+    } else joined.push(s);
+  }
+  return joined;
 }
 
 /**

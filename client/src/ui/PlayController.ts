@@ -485,7 +485,8 @@ export class PlayController {
     // after a miss); without it the chart's cues move the camera as before.
     this.director =
       settings.stageFx !== 'off' && !request.syncTest
-        ? new StageDirector(this.chart, mode.lanes, this.durationMs, { level: settings.stageFx, camera: settings.cameraFx, reducedFlash: settings.reducedFlash, still: this.still })
+        ? // (of the whole chart, a practice's too: its segment has the show the song has there, not one of its own)
+          new StageDirector(placed.chart, mode.lanes, this.durationMs, { level: settings.stageFx, camera: settings.cameraFx, reducedFlash: settings.reducedFlash, still: this.still })
         : null;
     this.cameraFx = new CameraFx(this.director ? [] : (this.chart.effects ?? []), this.chart.timing, settings.cameraFx * (settings.reducedFlash ? 0.5 : 1));
     this.layers = this.director && setup.stageRoots ? new StageLayers(setup.stageRoots, { main: '#37e2ff', accent: '#37e2ff' }) : null;
@@ -553,7 +554,12 @@ export class PlayController {
       const colors = (p: Palette) => this.layers?.setColors({ main: cssColor(p.main), accent: cssColor(p.accent) });
       const video = settings.bga && Boolean(request.background?.bgaUrl || request.background?.bgaYoutube);
       if (settings.stageBackdrop && !video) {
-        const backdrop = new StageBackdrop({ coverUrl, seed, brightness: settings.bgBrightness, onPalette: colors });
+        // (where the frames stay slow with it at its smallest, it goes: the jacket's still field is the background again)
+        const gone = () => {
+          setup.bgRoot.dataset.stage = 'off';
+          setup.canvas.dataset.stageBackdrop = 'off';
+        };
+        const backdrop = new StageBackdrop({ coverUrl, seed, brightness: settings.bgBrightness, onPalette: colors, onOff: gone });
         if (backdrop.ok) {
           setup.bgRoot.appendChild(backdrop.canvas);
           setup.bgRoot.dataset.stage = 'on';
@@ -739,7 +745,8 @@ export class PlayController {
     // FX 사운드: the song goes through the rack from this start on (a chart with a side long note, and audio to put an effect on)
     this.fx?.dispose();
     this.fx = null;
-    this.fxCues = settings.fxSound && buffer ? planFx(this.session.notes, keyModes[keyMode].lanes, (t) => this.tempo.beatToMs(this.tempo.msToBeat(t) + 1) - t) : new Map();
+    // (no retrigger where the notes' own sounds are cut out of the song for keysounds: the buffer it would repeat is not what is heard)
+    this.fxCues = settings.fxSound && buffer ? planFx(this.session.notes, keyModes[keyMode].lanes, (t) => this.tempo.beatToMs(this.tempo.msToBeat(t) + 1) - t, { retrigger: cuts.length === 0 }) : new Map();
     if (this.fxCues.size > 0) this.fx = new FxRack(this.engine.ctx, this.engine);
     this.engine.setInsert(this.fx);
     this.fxHeld.clear();
@@ -1057,7 +1064,7 @@ export class PlayController {
           if (this.fx && this.fxHeld.size > 0) {
             for (const note of this.fxHeld) {
               const cue = this.fxCues.get(note);
-              if (cue) this.fx.engage(cue, songNow);
+              if (cue) this.fx.engage(cue);
             }
             this.setup.canvas.dataset.fx = this.fx.names;
           }
@@ -1405,7 +1412,7 @@ export class PlayController {
       if (this.fx && cue) {
         if (e.type === 'holdStart') {
           this.fxHeld.add(e.noteIndex);
-          this.fx.engage(cue, this.engine.songTimeAtPerf(now));
+          this.fx.engage(cue);
         } else {
           this.fxHeld.delete(e.noteIndex);
           this.fx.release(e.noteIndex);

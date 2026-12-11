@@ -112,6 +112,21 @@ export function setUiSoundLevel(value: number): void {
   if (audio) audio.out.gain.value = level * MASTER;
 }
 
+/** A sound asked for while the audio was not running yet is played once it runs, if that is this soon (ms). */
+const LATE_MS = 150;
+let waiting: { sound: UiSound; at: number } | null = null;
+
+/** Lays `sound` on the running audio, and says so on the page (what was played last and how many so far: the tests read it). */
+function sounded(ctx: AudioContext, out: GainNode, sound: UiSound): void {
+  let bend = 1;
+  if (sound === 'move') {
+    tickSeed = (Math.imul(tickSeed, 1103515245) + 12345) & 0x7fffffff;
+    bend = 1 + TICK_BEND * (((tickSeed >>> 16) % 3) - 1);
+  }
+  scheduleUiSound(ctx, out, sound, ctx.currentTime + 0.001, bend);
+  document.documentElement.dataset.uiSound = `${++played}:${sound}`;
+}
+
 /** Plays `sound` now (nothing where the level is 0, or the page has no audio). */
 export function playUiSound(sound: UiSound): void {
   if (!(level > 0) || typeof window === 'undefined') return;
@@ -129,16 +144,23 @@ export function playUiSound(sound: UiSound): void {
       audio = { ctx, out };
     }
     const { ctx, out } = audio;
-    if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
     if (tick) lastTickAt = now;
-    let bend = 1;
-    if (sound === 'move') {
-      tickSeed = (Math.imul(tickSeed, 1103515245) + 12345) & 0x7fffffff;
-      bend = 1 + TICK_BEND * (((tickSeed >>> 16) % 3) - 1);
+    if (ctx.state === 'running') {
+      sounded(ctx, out, sound);
+      return;
     }
-    scheduleUiSound(ctx, out, sound, ctx.currentTime + 0.001, bend);
-    // (what was played last, and how many so far: the tests read it)
-    document.documentElement.dataset.uiSound = `${++played}:${sound}`;
+    // Not running (just made, or the page may not make sound before it is pressed or clicked: a wheel and a pad
+    // are neither): its clock stands still, so what is laid on it now would all sound at once when it starts.
+    // The last one asked for is played if it starts at once; the others are let go.
+    waiting = { sound, at: now };
+    void ctx
+      .resume()
+      .then(() => {
+        const w = waiting;
+        waiting = null;
+        if (w && ctx.state === 'running' && performance.now() - w.at <= LATE_MS && level > 0) sounded(ctx, out, w.sound);
+      })
+      .catch(() => undefined);
   } catch {
     // (no audio device, or the page may not make sound yet: the menus are silent)
   }

@@ -172,6 +172,38 @@ describe('what keeps the notes readable and the light safe', () => {
     }
   });
 
+  it('has no spin where the camera is turned too far down for a whole turn: the lower levels’ moves in its place', () => {
+    const beat = 500;
+    const bar = 4 * beat;
+    const sections = [section('intro', 0, 4, 0), section('verse', 4, 12, 0.6), section('pre-chorus', 12, 16, 0.9), section('chorus', 16, 24, 1), section('bridge', 24, 32, 0.3), section('chorus', 32, 40, 1), section('chorus', 40, 48, 1), section('outro', 48, 52, 0.2)];
+    const chorus = (bar0: number) => [...fill(bar0, bar0 + 7, 4, beat), { t: (bar0 + 7) * bar, lane: 0 }];
+    const notes = [...fill(2, 4, 1, beat), ...fill(4, 12, 2, beat), ...fill(12, 16, 3, beat), ...chorus(16), ...fill(24, 32, 1, beat), ...chorus(32), ...chorus(40), ...fill(48, 50, 1, beat), { t: 50 * bar, lane: 1 }];
+    const s = structureOf({ notes, lanes: keys4, timing: timingAt(120), sections, durationMs: 52 * bar });
+    const turning = planShow(s, { level: 'high', seed: 7 });
+    const level = planShow(s, { level: 'high', seed: 7, spins: false });
+    const spins = hitsOf(turning, 'spin');
+    expect(spins.length).toBeGreaterThan(0);
+    expect(hitsOf(level, 'spin')).toHaveLength(0);
+    // where a spin was, the camera still does something there: a push toward the next phrase, or a drop's kick
+    for (const spin of spins) expect(level.hits.some((h) => (h.kind === 'push' || h.kind === 'kick') && h.t >= spin.t && h.t < spin.t + bar)).toBe(true);
+  });
+
+  it('a drop’s negative keeps the flash of its own moment (they are one light), and the gap after them holds', () => {
+    // (a seed whose first drop is the slam: the view jumps in, the song's colour, the picture in negative)
+    let found = 0;
+    for (let seed = 1; seed < 60 && found < 3; seed++) {
+      const { show } = song(120, 'high', seed);
+      for (const negative of hitsOf(show, 'invert')) {
+        found++;
+        const flashes = hitsOf(show, 'flash');
+        expect(flashes.some((f) => Math.abs(f.t - negative.t) <= 1)).toBe(true);
+        // no other light begins within the gap of them
+        expect(flashes.filter((f) => Math.abs(f.t - negative.t) > 1 && Math.abs(f.t - negative.t) < FLASH_GAP_MS)).toEqual([]);
+      }
+    }
+    expect(found).toBeGreaterThan(0);
+  });
+
   it('has the negative and the colours pulled apart only without 번쩍임 줄이기, and its flashes far fainter with it', () => {
     const full = song(120, 'high').show;
     const reduced = song(120, 'high', 7, true).show;
@@ -230,6 +262,38 @@ describe('what the notes themselves do', () => {
     const plan = (notes: StageNote[]) => planShow(structureOf({ notes, lanes: keys4, timing: timingAt(120), sections, durationMs: 16_000 }), { level: 'standard', seed: 3 });
     expect(hitsOf(plan(chords), 'shake').some((h) => h.t === 4000)).toBe(true);
     expect(hitsOf(plan(single), 'shake').some((h) => h.t === 4000)).toBe(false);
+  });
+});
+
+describe('a move the one before it left no room for', () => {
+  /** Whether a track jumps to another value in no time between `t0` and `t1` (a step it was not asked for). */
+  const jumps = (show: Show, track: (typeof TRACKS)[number], t0: number, t1: number): number[] =>
+    show.tracks[track].flatMap((k, i, keys) => (i > 0 && k.ease === 'step' && k.t >= t0 && k.t <= t1 && Math.abs(k.v - keys[i - 1].v) > 1e-9 ? [k.t] : []));
+
+  it('a quiet scene of one long bar leans one way and does not flip at its end', () => {
+    // 40 BPM: a bar is 6 s. A bridge of one bar between two verses.
+    const beat = 1500;
+    const bar = 6000;
+    const sections = [section('verse', 0, 4, 0.6), section('bridge', 4, 5, 0.2), section('verse', 5, 9, 0.6)];
+    const notes = [...fill(0, 4, 2, beat), ...fill(4, 5, 1, beat), ...fill(5, 9, 2, beat)];
+    const s = structureOf({ notes, lanes: keys4, timing: timingAt(40), sections, durationMs: 9 * bar });
+    expect(s.scenes[1]).toMatchObject({ kind: 'break', t0: 4 * bar, t1: 5 * bar });
+    const show = planShow(s, { level: 'high', seed: 7 });
+    expect(jumps(show, 'roll', 4 * bar, 5 * bar + 1)).toEqual([]);
+  });
+
+  it('takes a moment all the same: the bars of an intro of one bar open, they do not snap', () => {
+    // a quiet first phrase read off the notes after a busy pickup makes no such scene; the sections can: a
+    // one-bar intro after a verse (a second "intro" in the song), its look still coming as it ends
+    const beat = 500;
+    const bar = 2000;
+    const sections = [section('verse', 0, 4, 0.8), section('intro', 4, 5, 0.1), section('verse', 5, 9, 0.8)];
+    const notes = [...fill(0, 4, 2, beat), ...fill(5, 9, 2, beat)];
+    const s = structureOf({ notes, lanes: keys4, timing: timingAt(120), sections, durationMs: 9 * bar });
+    const show = planShow(s, { level: 'standard', seed: 7 });
+    expect(jumps(show, 'letterbox', 4 * bar, 9 * bar)).toEqual([]);
+    // (up to the next scene's first beat, which may be a drop with its own burst of colour)
+    for (const track of ['zoom', 'sat', 'glow', 'vignette', 'speed'] as const) expect(jumps(show, track, 4 * bar + 1, 5 * bar - 1), track).toEqual([]);
   });
 });
 

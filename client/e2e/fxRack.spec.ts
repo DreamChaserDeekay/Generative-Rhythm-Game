@@ -39,7 +39,7 @@ async function render(page: import('@playwright/test').Page, kind: 'filter' | 'g
       source.start(0);
       const cue = { note: 1, kind, t0: 500, t1: 2500, stepMs: kind === 'gate' ? 250 : 125 };
       void ctx.suspend(0.5).then(() => {
-        rack.engage(cue, 500);
+        rack.engage(cue);
         void ctx.resume();
       });
       void ctx.suspend(releaseAt).then(() => {

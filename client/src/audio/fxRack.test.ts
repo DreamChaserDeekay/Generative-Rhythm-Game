@@ -33,6 +33,15 @@ describe('the effects of a chart', () => {
     expect(planFx(notes, Array.from({ length: 6 }, () => ({ kind: 'key' as const })), () => BEAT).size).toBe(0);
   });
 
+  it('has no retrigger where the song’s buffer is not what is heard (keysounds cut out of it): a short note’s gate, twice as fast', () => {
+    const cues = planFx(notes, fx6, () => BEAT, { retrigger: false });
+    expect([...cues.values()].map((c) => [c.note, c.kind, c.stepMs])).toEqual([
+      [0, 'filter', 125],
+      [1, 'gate', 125],
+      [2, 'gate', 250],
+    ]);
+  });
+
   it('takes twice as long a part of a fast beat: no chop too short to hear', () => {
     // a beat of 240 ms: a quarter of it (60 ms) is too short, so a half
     const cues = planFx([{ index: 0, lane: 5, t: 1000, endT: 1300 }, { index: 1, lane: 5, t: 2000, endT: 3000 }], fx6, () => 240);
@@ -137,7 +146,7 @@ describe('the rack', () => {
     const { ctx, r, dry, wet, filter } = rack();
     // the song is at its time 0 (context time 10): the note runs from 1 s to 3 s
     ctx.currentTime = 11;
-    r.engage(cue('filter', 1000, 3000), 1000);
+    r.engage(cue('filter', 1000, 3000));
     expect(r.names).toBe('filter');
     expect([dry.gain.heading, wet.gain.heading]).toEqual([0, 1]);
     const ramps = filter.frequency.calls.filter((c) => c[0] === 'ramp');
@@ -145,8 +154,16 @@ describe('the rack', () => {
       ['ramp', FILTER_LOW_HZ, 12],
       ['ramp', FILTER_OPEN_HZ, 13],
     ]);
+    // let go of on its way down (the audio has it at 2 kHz there): it opens from where it is, not from where it began
     ctx.currentTime = 12.4;
+    filter.frequency.value = 2000;
+    const before = filter.frequency.calls.length;
     r.release(1000);
+    expect(filter.frequency.calls.slice(before)).toEqual([
+      ['cancel', 12.4],
+      ['set', 2000, 12.4],
+      ['target', FILTER_OPEN_HZ, 12.4, 0.012],
+    ]);
     expect([dry.gain.heading, wet.gain.heading]).toEqual([1, 0]);
     expect(filter.frequency.heading).toBe(FILTER_OPEN_HZ);
     expect(r.names).toBe('');
@@ -156,9 +173,10 @@ describe('the rack', () => {
     const { ctx, r, gate, wet } = rack();
     // caught 60 ms into a note that starts at 2 s (steps of 250 ms: on for the first half of each)
     ctx.currentTime = 12.06;
-    r.engage(cue('gate', 2000, 3000), 2060);
+    r.engage(cue('gate', 2000, 3000));
     expect(wet.gain.heading).toBe(1);
-    // up now (the first step's first half), down at 2.125 s, up at 2.25 s, … to the note's end
+    // up now (the first step's first half), down at 2.125 s, up at 2.25 s, … and open again at the note's end,
+    // held on or not (its release is known only a moment after it: the beat after the note keeps its start)
     expect(gate.gain.calls.find((c) => c[0] === 'target')).toEqual(['target', 1, 12.06, 0.002]);
     const later = gate.gain.targetsFrom(12.1).map(([v, t]) => [v, Math.round((t - 10) * 1000)]);
     expect(later).toEqual([
@@ -169,6 +187,7 @@ describe('the rack', () => {
       [0, 2625],
       [1, 2750],
       [0, 2875],
+      [1, 3000],
     ]);
     ctx.currentTime = 12.5;
     r.release(2000);
@@ -179,26 +198,83 @@ describe('the rack', () => {
   it('a retrigger: the slice at the note’s start repeated from a second source, the song itself turned down', () => {
     const { ctx, r, main, dry } = rack();
     ctx.currentTime = 14.03;
-    r.engage(cue('retrigger', 4000, 4500, 125), 4030);
+    r.engage(cue('retrigger', 4000, 4500, 125));
     const [loop] = ctx.sources;
     expect([loop.loop, loop.loopStart, loop.loopEnd]).toEqual([true, 4, 4.125]);
     // joined 30 ms into the slice, where it would be by now
     expect(loop.started![0]).toBe(14.03);
     expect(loop.started![1]).toBeCloseTo(4.03, 9);
-    expect(main.gain.heading).toBe(0);
+    // the song itself down now, and back with the note's end, held on or not; the slice silent from there
+    expect(main.gain.targetsFrom(14).map(([v, t]) => [v, Math.round((t - 10) * 1000)])).toEqual([
+      [0, 4030],
+      [1, 4500],
+    ]);
+    const slice = loop.out[0] as Gain;
+    expect(slice.gain.targetsFrom(14.49).map(([v, t]) => [v, Math.round((t - 10) * 1000)])).toEqual([[0, 4500]]);
+    expect(loop.stopped).toEqual([14.55]);
     // (the song stays on its own path: a retrigger is no filter)
     expect(dry.gain.heading).toBe(1);
     ctx.currentTime = 14.3;
     r.release(4000);
-    expect(main.gain.heading).toBe(1);
+    // let go of sooner: back now (what was laid for the note's end is taken off)
+    expect(main.gain.calls.slice(-2)).toEqual([
+      ['cancel', 14.3],
+      ['target', 1, 14.3, 0.004],
+    ]);
     expect(loop.stopped[loop.stopped.length - 1]).toBeCloseTo(14.33, 9);
+  });
+
+  it('a retrigger caught a little early starts with its note: the song plays on until then, and no part of the slice comes before it', () => {
+    const { ctx, r, main } = rack();
+    // 40 ms before a note that starts at 4 s
+    ctx.currentTime = 13.96;
+    r.engage(cue('retrigger', 4000, 4500, 125));
+    const [loop] = ctx.sources;
+    expect(loop.started![0]).toBeCloseTo(14, 9);
+    expect(loop.started![1]).toBeCloseTo(4, 9);
+    expect(main.gain.targetsFrom(13).map(([v, t]) => [v, Math.round((t - 10) * 1000)])).toEqual([
+      [0, 4000],
+      [1, 4500],
+    ]);
+    // the slice is silent until the note, and comes up with it at the pace the song goes down under it
+    const slice = loop.out[0] as Gain;
+    expect(slice.gain.calls.filter((c) => c[0] === 'target').slice(0, 2)).toEqual([
+      ['target', 0, 13.96, 0.002],
+      ['target', 1, 14, 0.004],
+    ]);
+    expect(main.gain.calls.find((c) => c[0] === 'target' && c[1] === 0)).toEqual(['target', 0, 14, 0.004]);
+  });
+
+  it('a gate caught a little early lets the song through until its note', () => {
+    const { ctx, r, gate } = rack();
+    ctx.currentTime = 11.95;
+    r.engage(cue('gate', 2000, 3000));
+    expect(gate.gain.calls.filter((c) => c[0] === 'target').slice(0, 3).map((c) => [c[1], Math.round((c[2] - 10) * 1000)])).toEqual([
+      [1, 1950],
+      [1, 2000],
+      [0, 2125],
+    ]);
+  });
+
+  it('is laid where the audio is rendering the song, not where the song is heard: the slice and its chops stay on one grid', () => {
+    // the song's time 0 plays at context time 10; the context is at 14.03, so it is rendering 4.03 s of the song
+    // (what is heard now is earlier by the output's delay: that is no part of what is laid on the audio)
+    const { ctx, r } = rack();
+    ctx.currentTime = 14.03;
+    r.engage(cue('retrigger', 4000, 5000, 125));
+    const [loop] = ctx.sources;
+    const slice = loop.out[0] as Gain;
+    // the loop is 30 ms into its slice at 14.03, so it wraps at 14.125, 14.25, …: where its chops open
+    const wraps = [0, 1, 2].map((k) => loop.started![0] + (0.125 - (loop.started![1] - 4)) + k * 0.125);
+    const opens = slice.gain.targetsFrom(14.04).filter(([v]) => v === 1).map(([, t]) => t);
+    wraps.forEach((t, i) => expect(opens[i]).toBeCloseTo(t, 9));
   });
 
   it('keeps one effect on while another goes: a filter stays under a gate let go of', () => {
     const { ctx, r, wet, gate, filter } = rack();
     ctx.currentTime = 11;
-    r.engage(cue('filter', 1000, 5000), 1000);
-    r.engage(cue('gate', 1001, 5000), 1001);
+    r.engage(cue('filter', 1000, 5000));
+    r.engage(cue('gate', 1001, 5000));
     expect(r.names).toBe('filter gate');
     r.release(1001);
     expect(wet.gain.heading).toBe(1);
@@ -214,12 +290,12 @@ describe('the rack', () => {
   it('does nothing for a note already over, one caught twice, or a retrigger with no audio', () => {
     const { ctx, r } = rack(null);
     ctx.currentTime = 20;
-    r.engage(cue('gate', 1000, 2000), 2500);
+    r.engage(cue('gate', 1000, 2000));
     expect(r.names).toBe('');
-    r.engage(cue('retrigger', 9000, 9500, 125), 9000);
+    r.engage(cue('retrigger', 9000, 9500, 125));
     expect([r.names, ctx.sources.length]).toEqual(['', 0]);
-    r.engage(cue('gate', 9000, 12_000), 9000);
-    r.engage(cue('gate', 9000, 12_000), 9100);
+    r.engage(cue('gate', 9000, 12_000));
+    r.engage(cue('gate', 9000, 12_000));
     expect(r.names).toBe('gate');
     r.release(12345);
     expect(r.names).toBe('gate');

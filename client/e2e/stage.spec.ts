@@ -29,6 +29,19 @@ async function startPlay(page: Page, settings: Record<string, unknown>, options:
   await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
 }
 
+/**
+ * Whether the browser draws with a graphics card. Without one a play has no backdrop (the jacket's still field
+ * stays): what the play shows of it is asked for by this.
+ */
+const graphicsCard = (page: Page) =>
+  page.evaluate(() => {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    const info = gl?.getExtension('WEBGL_debug_renderer_info');
+    const renderer = gl && info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return gl !== null && !/swiftshader|llvmpipe|software|basic render/i.test(renderer);
+  });
+
 /** How far a bar is closed (0 open .. 1), from where the page has moved it. */
 const barClosed = (page: Page) =>
   page.locator('.stage-bar-top').evaluate((el) => {
@@ -60,11 +73,18 @@ test('the stage puts on a show over the song: the bars of its intro, a flash on 
   await startPlay(page, {});
   const canvas = page.locator('.play-canvas');
   await expect(canvas).toHaveAttribute('data-stage-fx', 'standard');
-  await expect(canvas).toHaveAttribute('data-stage-backdrop', 'on');
-  // the backdrop is drawn over the jacket's still field, and the jacket is not laid in the middle
-  await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveCount(1);
-  await expect(page.locator('.play-bg > .bg-cover-art')).toBeHidden();
-  await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveAttribute('data-picture', 'jacket');
+  if (await graphicsCard(page)) {
+    // the backdrop is drawn over the jacket's still field, and the jacket is not laid in the middle
+    await expect(canvas).toHaveAttribute('data-stage-backdrop', 'on');
+    await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveCount(1);
+    await expect(page.locator('.play-bg > .bg-cover-art')).toBeHidden();
+    await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveAttribute('data-picture', 'jacket');
+  } else {
+    // no graphics card: no backdrop (it would halve the lane's frames), the jacket's still field as before
+    await expect(canvas).toHaveAttribute('data-stage-backdrop', 'off');
+    await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveCount(0);
+    await expect(page.locator('.play-bg > .bg-cover-art')).toBeVisible();
+  }
   // the intro: the bars at the top and bottom are closed
   await songAt(page, 1500);
   await expect(canvas).toHaveAttribute('data-stage-scene', 'intro');
@@ -78,9 +98,65 @@ test('the stage puts on a show over the song: the bars of its intro, a flash on 
   // (no flash is left on: a second later the screen is clear)
   await songAt(page, DROP_MS + 1800);
   await expect(page.locator('.stage-over .stage-flash')).toHaveCSS('opacity', '0');
-  // the backdrop has a picture: the screen's edge beside the lane is not one flat colour
-  const edge = await page.screenshot({ clip: { x: 0, y: 240, width: 120, height: 300 } });
-  expect(edge.length).toBeGreaterThan(4000);
+});
+
+/**
+ * The backdrop drawn by itself (no play: a machine with no graphics card lets it go after a few seconds of one, and
+ * what it draws is what is looked at here): the spread of its picture's light over the canvas (0: one flat colour)
+ * and its mean (0..255), in the look of a chorus.
+ */
+async function drawnBackdrop(page: Page, coverUrl: string | null, seed: number): Promise<{ picture: string; spread: number; mean: number }> {
+  return page.evaluate(
+    async ({ coverUrl, seed }) => {
+      const { StageBackdrop } = (await import('/src/stage/backdrop.ts' as string)) as typeof import('../src/stage/backdrop');
+      const { restState } = (await import('/src/stage/sample.ts' as string)) as typeof import('../src/stage/sample');
+      const backdrop = new StageBackdrop({ coverUrl, seed, brightness: 1, always: true });
+      for (let i = 0; i < 100 && backdrop.canvas.dataset.picture === 'colors'; i++) await new Promise((r) => setTimeout(r, 50));
+      backdrop.resize(640, 360);
+      backdrop.setCenter(0.5, 0.06);
+      const state = { ...restState(), backdrop: 'tunnel' as const, backdropFrom: 'tunnel' as const, glow: 0.9, speed: 1.8, sat: 1.25 };
+      // (standing still: the frames' pace is not watched, and every few calls draw)
+      for (let i = 0; i < 6; i++) backdrop.draw(state, i * 16, false);
+      const copy = document.createElement('canvas');
+      copy.width = 160;
+      copy.height = 90;
+      const g = copy.getContext('2d')!;
+      g.drawImage(backdrop.canvas, 0, 0, 160, 90);
+      const px = g.getImageData(0, 0, 160, 90).data;
+      let sum = 0;
+      let squares = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        const light = 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+        sum += light;
+        squares += light * light;
+      }
+      const n = px.length / 4;
+      const picture = backdrop.canvas.dataset.picture ?? '';
+      backdrop.dispose();
+      return { picture, spread: Math.sqrt(Math.max(0, squares / n - (sum / n) ** 2)), mean: sum / n };
+    },
+    { coverUrl, seed },
+  );
+}
+
+test('the backdrop draws its picture: the jacket’s, and a house picture’s for a song with none', async ({ page }) => {
+  const song = await stageSong(page);
+  await page.goto('/');
+  const jacket = await drawnBackdrop(page, `/api/songs/${song.id}/cover`, 7);
+  expect(jacket.picture).toBe('jacket');
+  // not one flat colour, and not dark: a picture
+  expect(jacket.spread).toBeGreaterThan(8);
+  expect(jacket.mean).toBeGreaterThan(12);
+  // a song with no jacket: each number has its house picture, drawn as a picture too
+  const names = new Set<string>();
+  for (const seed of [0, 1, 2, 3]) {
+    const house = await drawnBackdrop(page, null, seed);
+    expect(house.picture).toMatch(/^(aurora|bokeh|crystal|ink|lasers|liquid|nebula|neon)$/);
+    expect(house.spread, house.picture).toBeGreaterThan(8);
+    expect(house.mean, house.picture).toBeGreaterThan(12);
+    names.add(house.picture);
+  }
+  expect(names.size).toBe(4);
 });
 
 test('번쩍임 줄이기: the drop’s flash is faint, and the picture is never in negative nor its colours pulled apart', async ({ page }) => {
@@ -122,15 +198,17 @@ test('a song with no jacket has one of the stage’s house pictures for its back
   await autoplay(page);
   await expect(page.getByTestId('play-screen')).toBeVisible();
   await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
+  if (!(await graphicsCard(page))) {
+    // (no graphics card: a play has no backdrop; the house pictures are drawn by themselves in the test above)
+    await expect(page.locator('.play-canvas')).toHaveAttribute('data-stage-backdrop', 'off');
+    return;
+  }
   await expect(page.locator('.play-canvas')).toHaveAttribute('data-stage-backdrop', 'on');
   const backdrop = page.locator('.play-bg > canvas.bg-stage');
   await expect(backdrop).toHaveAttribute('data-picture', /^(aurora|bokeh|crystal|ink|lasers|liquid|nebula|neon)$/, { timeout: 30_000 });
-  // the picture is in the game's own files, and it shows: the screen's edge beside the lane is not one flat colour
+  // the picture is in the game's own files
   const name = await backdrop.getAttribute('data-picture');
   expect((await page.request.get(`/backdrops/${name}.webp`)).ok()).toBe(true);
-  await songAt(page, DROP_MS + 1800);
-  const edge = await page.screenshot({ clip: { x: 0, y: 240, width: 120, height: 300 } });
-  expect(edge.length).toBeGreaterThan(4000);
 });
 
 test('스테이지 배경 끔: the show without its backdrop', async ({ page }) => {

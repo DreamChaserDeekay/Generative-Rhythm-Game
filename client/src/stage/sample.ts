@@ -10,8 +10,15 @@ export interface StageState {
   // ── the camera (about the judge line, which stays put)
   /** How much closer the view is (0 as set; + closer). */
   zoom: number;
-  /** The lane's lean (degrees). */
+  /** The lane's lean (degrees), without a spin's turn. */
   roll: number;
+  /**
+   * A spin's turn (degrees): whole turns, so whatever scales the lean leaves it alone (a turn scaled is not a
+   * whole one: the lane would end askew and jump level).
+   */
+  spin: number;
+  /** The part of `zoom` that is held (the scene's own, without the moment's hits). */
+  zoomHeld: number;
   /** The camera down toward the lane (degrees). */
   pitch: number;
   /** The picture moved by a shake: shares of the screen's height. */
@@ -49,13 +56,17 @@ export interface StageState {
   /** The one it is coming from, and how far it has come (1: there). */
   backdropFrom: BackdropScene;
   backdropMix: number;
+  /** Which of a scene's variants the backdrop is, and which the one it is coming from was. */
   backdropVariant: number;
+  backdropFromVariant: number;
 }
 
 export function restState(): StageState {
   return {
     zoom: 0,
     roll: 0,
+    spin: 0,
+    zoomHeld: 0,
     pitch: 0,
     shiftX: 0,
     shiftY: 0,
@@ -81,6 +92,7 @@ export function restState(): StageState {
     backdropFrom: 'drift',
     backdropMix: 1,
     backdropVariant: 0,
+    backdropFromVariant: 0,
   };
 }
 
@@ -172,8 +184,10 @@ export function sampleShow(show: Show, t: number, out: StageState): StageState {
     if (track !== 'tremor') (out as unknown as Record<TrackName, number>)[track] = v;
   }
   const tremor = trackAt(show.tracks.tremor, t, 0);
-  let zoom = out.zoom;
+  const zoomHeld = out.zoom;
+  let zoom = zoomHeld;
   let roll = out.roll;
+  let spin = 0;
   let trauma = 0;
   let flash = 0;
   let tone = 0;
@@ -212,7 +226,7 @@ export function sampleShow(show: Show, t: number, out: StageState): StageState {
       }
       case 'spin':
         // (a whole turn is where it began: once it has left the hits still showing, nothing is added and the picture is the same)
-        roll += (h.dir ?? 1) * 360 * h.a * spinTurn(x);
+        spin += (h.dir ?? 1) * 360 * h.a * spinTurn(x);
         break;
       case 'shake':
         trauma += h.a * (1 - x);
@@ -246,7 +260,9 @@ export function sampleShow(show: Show, t: number, out: StageState): StageState {
   }
   const shake = Math.min(1, Math.min(1, trauma) ** 2 + TREMOR * tremor);
   out.zoom = zoom;
+  out.zoomHeld = zoomHeld;
   out.roll = roll + SHAKE_ROLL * shake * shakeNoise(t, 3);
+  out.spin = spin;
   out.shiftX = SHAKE_X * shake * shakeNoise(t, 1);
   out.shiftY = SHAKE_Y * shake * shakeNoise(t, 2);
   out.shake = shake;
@@ -267,6 +283,7 @@ export function sampleShow(show: Show, t: number, out: StageState): StageState {
     out.backdrop = cue.scene;
     out.backdropVariant = cue.variant;
     out.backdropFrom = before ? before.scene : cue.scene;
+    out.backdropFromVariant = before ? before.variant : cue.variant;
     out.backdropMix = before && cue.fadeMs > 0 ? clamp01((t - cue.t) / cue.fadeMs) : 1;
   }
   return out;

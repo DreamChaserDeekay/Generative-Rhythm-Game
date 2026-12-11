@@ -25,9 +25,11 @@ import { BACKDROPS } from './show';
  * still field stays, as before. After a loss of the graphics the canvas sets itself up again when its context
  * is given back.
  *
- * It never costs the lane its frames: where the frames come slowly (SLOW_GAP_MS apart for SLOW_FOR_MS), and
- * from the start where the browser draws without a graphics card, it is drawn smaller and less often
- * (QUALITIES), for the rest of the play.
+ * It never costs the lane its frames. Where the frames come slowly (PaceWatch) it is drawn smaller and less often
+ * (QUALITIES), and where its smallest is still too much it goes: the jacket's still field is the background again
+ * for the rest of the play (`onOff`). The next play of this run of the app begins a step better than the last one
+ * ended, not at its best again. Where the browser draws without a graphics card there is none at all (a second
+ * picture drawn by the processor halves the lane's frames however small it is): `ok` is false from the start.
  */
 export interface BackdropOptions {
   /** The jacket (null: the song has none: one of the stage's house pictures stands in, by the song's number). */
@@ -38,6 +40,13 @@ export interface BackdropOptions {
   brightness: number;
   /** Told the song's colours once its jacket is read (and at once, from its number, before that). */
   onPalette?: (palette: Palette) => void;
+  /** Told when it has had to go (the frames stayed slow at its smallest, or there is no graphics card): it draws no more. */
+  onOff?: () => void;
+  /**
+   * Drawn whatever the frames' pace, and without a graphics card too (at its smallest there): for a look at it by
+   * itself (the tests, a capture). A play never asks for this.
+   */
+  always?: boolean;
 }
 
 /** The canvas is this many pixels across at most, and the jacket's picture this many a side. */
@@ -59,9 +68,54 @@ const SLOW_FOR_MS = 2000;
 /** A renderer by one of these names draws without a graphics card. */
 const SOFTWARE = /swiftshader|llvmpipe|software|basic render/i;
 
-/** Whether frames `gapMs` apart on average are too slow for the backdrop as it is drawn. */
-export function tooSlow(gapMs: number): boolean {
-  return gapMs > SLOW_GAP_MS;
+/**
+ * Whether frames `gapMs` apart on average are too slow for the backdrop as it is drawn. `paceMs`: the shortest
+ * gap between two frames the play has had, which is the screen's own pace (a screen of 30 pictures a second gives
+ * no frame sooner than 33 ms: frames at its pace are not slow ones, and a smaller backdrop would not bring more).
+ */
+export function tooSlow(gapMs: number, paceMs = 0): boolean {
+  return gapMs > Math.max(SLOW_GAP_MS, PACE_SHARE * paceMs);
+}
+/** Frames count as slow from this many times the screen's own pace. */
+const PACE_SHARE = 1.5;
+/** A gap shorter than this (ms) is two frames handed over together, not the screen's pace. */
+const PACE_MIN_MS = 4;
+
+/** The frames' pace as a play goes: their mean gap, the screen's own pace, and since when they have been slow. */
+export class PaceWatch {
+  private gap = 16;
+  private pace = Infinity;
+  private slowSince = NaN;
+
+  /**
+   * A frame `sinceMs` after the one before it, at `perfNow`. True once the frames have been too slow for
+   * SLOW_FOR_MS: the backdrop is to step down (and the watch starts over for the step it is at then).
+   */
+  frame(sinceMs: number, perfNow: number): boolean {
+    this.gap += (sinceMs - this.gap) * 0.05;
+    if (sinceMs >= PACE_MIN_MS && sinceMs < this.pace) this.pace = sinceMs;
+    if (!tooSlow(this.gap, Number.isFinite(this.pace) ? this.pace : 0)) this.slowSince = NaN;
+    else if (Number.isNaN(this.slowSince)) this.slowSince = perfNow;
+    else if (perfNow - this.slowSince >= SLOW_FOR_MS) {
+      this.slowSince = NaN;
+      return true;
+    }
+    return false;
+  }
+
+  /** The watch starts over (the backdrop is drawn another way from here). */
+  again(): void {
+    this.slowSince = NaN;
+  }
+}
+
+/** Not drawn at all: one past the last of QUALITIES. */
+const OFF = QUALITIES.length;
+/** How the last backdrop of this run of the app was drawn as it ended (an index of QUALITIES, or OFF). */
+let ended = 0;
+/** For the tests: as a run of the app that has drawn no backdrop yet. */
+export function forgetBackdropPace(): void {
+  ended = 0;
 }
 
 const VERTEX = `#version 300 es
@@ -92,6 +146,7 @@ uniform int uSceneA;
 uniform int uSceneB;
 uniform float uMix;
 uniform float uVariant;
+uniform float uVariantA;
 uniform vec2 uCenter;
 uniform float uRoll;
 uniform float uZoom;
@@ -196,7 +251,7 @@ void main() {
   p = mat2(cr, -sr, sr, cr) * p;
   p /= 1.0 + 0.5 * uZoom + 0.035 * uPulse;
   vec3 c = scene(uSceneB, p, uFlow, uVariant);
-  if (uMix < 0.999) c = mix(scene(uSceneA, p, uFlow, uVariant - 1.0), c, uMix);
+  if (uMix < 0.999) c = mix(scene(uSceneA, p, uFlow, uVariantA), c, uMix);
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(vec3(l), c, uSat);
   c = hueTurn(c, uHue);
@@ -230,7 +285,7 @@ void main() {
   outColor = vec4(max(c, 0.0), 1.0);
 }`;
 
-const UNIFORMS = ['uTex', 'uColA', 'uColB', 'uColC', 'uAspect', 'uFlow', 'uPulse', 'uGlow', 'uSat', 'uHue', 'uDim', 'uBright', 'uSceneA', 'uSceneB', 'uMix', 'uVariant', 'uCenter', 'uRoll', 'uZoom', 'uSeed', 'uFever', 'uBurst', 'uBurstLight'] as const;
+const UNIFORMS = ['uTex', 'uColA', 'uColB', 'uColC', 'uAspect', 'uFlow', 'uPulse', 'uGlow', 'uSat', 'uHue', 'uDim', 'uBright', 'uSceneA', 'uSceneB', 'uMix', 'uVariant', 'uVariantA', 'uCenter', 'uRoll', 'uZoom', 'uSeed', 'uFever', 'uBurst', 'uBurstLight'] as const;
 type Uniform = (typeof UNIFORMS)[number];
 
 /** How bright the backdrop is for 배경 밝기: nothing at 0, all of it at 1, and more than its share between (a backdrop at a third reads as a third of the jacket's still field did). */
@@ -279,11 +334,12 @@ export class StageBackdrop {
   private centerX = 0.5;
   private centerY = 0.9;
   private disposed = false;
-  /** How it is drawn (an index of QUALITIES), the frames since it was last drawn, and the frames' pace: their mean gap and since when it is slow. */
+  /** How it is drawn (an index of QUALITIES; OFF: no more), the frames since it was last drawn, and the frames' pace. */
   private quality = 0;
   private skipped = 0;
-  private gap = 16;
-  private slowSince = NaN;
+  private readonly watch = new PaceWatch();
+  /** Whether the browser draws without a graphics card. */
+  private software = false;
   private boxWidth = 0;
   private boxHeight = 0;
 
@@ -314,9 +370,9 @@ export class StageBackdrop {
     }
   }
 
-  /** Whether there is a backdrop to draw (WebGL 2, and its program built). */
+  /** Whether there is a backdrop to draw (WebGL 2, its program built, and not one that has had to go). */
   get ok(): boolean {
-    return this.gl !== null && this.program !== null;
+    return this.gl !== null && this.program !== null && this.quality < OFF;
   }
 
   /** The song's colours (its picture's once that is read). */
@@ -376,10 +432,12 @@ export class StageBackdrop {
     this.texture = gl.createTexture();
     this.gl = gl;
     this.program = program;
-    // drawn without a graphics card: at its smallest from the start
+    // a step better than the last play's ended; none where the browser draws without a graphics card
     const info = gl.getExtension('WEBGL_debug_renderer_info');
     const renderer = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
-    if (SOFTWARE.test(renderer)) this.setQuality(QUALITIES.length - 1);
+    this.software = SOFTWARE.test(renderer);
+    const { always } = this.options;
+    if (this.quality < OFF) this.setQuality(this.software ? (always ? QUALITIES.length - 1 : OFF) : always ? 0 : Math.max(0, Math.min(QUALITIES.length - 1, ended - 1)));
     this.upload();
   }
 
@@ -449,35 +507,41 @@ export class StageBackdrop {
     if (!(cssWidth > 0) || !(cssHeight > 0)) return;
     this.boxWidth = cssWidth;
     this.boxHeight = cssHeight;
+    if (this.quality >= OFF) return;
     const width = Math.round(Math.min(QUALITIES[this.quality].px, cssWidth));
     const height = Math.max(1, Math.round((width * cssHeight) / cssWidth));
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
       this.canvas.height = height;
+      // (a canvas given a new size is empty: it is drawn on the very next frame, whatever its turn)
+      this.skipped = Number.MAX_SAFE_INTEGER - 1;
     }
   }
 
   private setQuality(quality: number): void {
-    this.quality = Math.min(QUALITIES.length - 1, Math.max(0, quality));
-    this.canvas.dataset.quality = String(this.quality);
-    this.slowSince = NaN;
-    if (this.boxWidth > 0) this.resize(this.boxWidth, this.boxHeight);
+    const was = this.quality;
+    this.quality = Math.min(OFF, Math.max(0, quality));
+    this.canvas.dataset.quality = this.quality >= OFF ? 'off' : String(this.quality);
+    this.watch.again();
+    if (this.quality >= OFF) {
+      // it goes: nothing more is drawn, and the jacket's still field shows in its place
+      this.canvas.style.display = 'none';
+      if (was < OFF) this.options.onOff?.();
+    } else if (this.boxWidth > 0) this.resize(this.boxWidth, this.boxHeight);
   }
 
   /** Draws the backdrop as the stage has it; `moving`: whether the song goes on (it stands still with a pause). */
   draw(s: StageState, perfNow: number, moving: boolean): void {
     const gl = this.gl;
-    if (!gl || !this.program) return;
+    if (!gl || !this.program || this.quality >= OFF) return;
     const since = Number.isNaN(this.lastPerf) ? 0 : Math.max(0, perfNow - this.lastPerf);
     const dt = Math.min(100, since);
     this.lastPerf = perfNow;
     if (moving) this.flow += (dt / 1000) * s.speed;
-    // the frames' pace while the song goes on: slow for long enough, the backdrop steps down
-    if (moving && since > 0 && since < 1000) {
-      this.gap += (since - this.gap) * 0.05;
-      if (!tooSlow(this.gap)) this.slowSince = NaN;
-      else if (Number.isNaN(this.slowSince)) this.slowSince = perfNow;
-      else if (perfNow - this.slowSince >= SLOW_FOR_MS && this.quality < QUALITIES.length - 1) this.setQuality(this.quality + 1);
+    // the frames' pace while the song goes on: slow for long enough, the backdrop steps down (and from its smallest, goes)
+    if (!this.options.always && moving && since > 0 && since < 1000 && this.watch.frame(since, perfNow)) {
+      this.setQuality(this.quality + 1);
+      if (this.quality >= OFF) return;
     }
     // (drawn every so many frames: between them the picture last drawn stays)
     if (++this.skipped < QUALITIES[this.quality].every) return;
@@ -506,8 +570,10 @@ export class StageBackdrop {
     gl.uniform1i(at.uSceneB, BACKDROPS.indexOf(s.backdrop));
     gl.uniform1f(at.uMix, s.backdropMix);
     gl.uniform1f(at.uVariant, s.backdropVariant);
+    gl.uniform1f(at.uVariantA, s.backdropFromVariant);
     gl.uniform2f(at.uCenter, this.centerX, this.centerY);
-    gl.uniform1f(at.uRoll, ((s.roll * Math.PI) / 180) * LEAN_SHARE);
+    // (it leans a share of the lane's lean, and turns the whole of a spin with it: a turn is whole or it ends askew)
+    gl.uniform1f(at.uRoll, (((s.roll - s.spin) * LEAN_SHARE + s.spin) * Math.PI) / 180);
     gl.uniform1f(at.uZoom, s.zoom);
     gl.uniform1f(at.uSeed, (this.options.seed % 997) / 997);
     gl.uniform1f(at.uFever, s.fever);
@@ -517,6 +583,8 @@ export class StageBackdrop {
   }
 
   dispose(): void {
+    // (how it ended is where the next begins from: a graphics card's, in a play)
+    if (!this.disposed && this.gl && !this.software && !this.options.always) ended = this.quality;
     this.disposed = true;
     this.canvas.removeEventListener('webglcontextlost', this.onLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onRestored);
