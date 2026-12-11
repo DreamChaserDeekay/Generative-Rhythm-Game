@@ -471,7 +471,9 @@ export function planShow(s: Structure, options: ShowOptions): Show {
       strongest.set(key, h);
     } else dropped.add(h);
   }
-  const hits = plan.hits.filter((h) => !dropped.has(h)).sort((a, b) => a.t - b.t);
+  // and nothing is performed to an empty lane: after the last note only the backdrop still breathes with the song
+  const over = Number.isFinite(s.lastMs) ? s.lastMs + 1 : Infinity;
+  const hits = plan.hits.filter((h) => !dropped.has(h) && (h.t <= over || h.kind === 'pulse')).sort((a, b) => a.t - b.t);
   for (const track of TRACKS) plan.tracks[track].sort((a, b) => a.t - b.t);
 
   const most = (track: TrackName) => plan.tracks[track].reduce((m, k) => Math.max(m, Math.abs(k.v)), 0);
@@ -586,7 +588,10 @@ function noteHits(plan: Plan, s: Structure, c: { cam: number; light: number; lev
   }
 }
 
-/** The last note: the view jumps right in on it with a light and a burst, then the colour goes and the view backs away. */
+/**
+ * The last note: the view jumps right in on it with a light and a burst, then the colour goes and the view backs
+ * away (a song that ends there; one that goes on has its outro's look for that: structure.ts afterNotes).
+ */
 function ending(plan: Plan, s: Structure, c: { cam: number; light: number }): void {
   if (!Number.isFinite(s.lastMs) || s.instants.length === 0) return;
   const t = s.instants[s.instants.length - 1].t;
@@ -597,6 +602,8 @@ function ending(plan: Plan, s: Structure, c: { cam: number; light: number }): vo
     plan.hit('burst', t, 1, 800);
     plan.hit('pulse', t, 1.2, 900);
   }
+  // (where the song goes on after its last note, the bars after it are an outro: its look is the close)
+  if (s.scenes[s.scenes.length - 1]?.kind === 'outro') return;
   const after = Math.max(s.lastMs, t) + 200;
   plan.to('sat', after, 0.55, 1500, 'inOut');
   plan.to('zoom', after, -0.05 * c.cam, 1800, 'inOut');

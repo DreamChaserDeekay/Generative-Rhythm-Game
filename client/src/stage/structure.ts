@@ -318,6 +318,29 @@ function withBuilds(stretches: Stretch[]): Stretch[] {
   return out;
 }
 
+/**
+ * After the last note the stage has nothing left to perform: whatever the song still does (a chorus that goes on
+ * under no notes, a fade), the bars from the first that starts at the last note's end or after it are one outro,
+ * the show's quiet close (show.ts), joined to an outro already under way. A last note on a bar line (a final hit)
+ * is that outro's first moment.
+ */
+function afterNotes(stretches: Stretch[], bars: readonly Bar[], lastMs: number): Stretch[] {
+  if (!Number.isFinite(lastMs)) return stretches;
+  const cut = bars.findIndex((b) => b.t0 >= lastMs - 1);
+  if (cut < 0) return stretches;
+  const out: Stretch[] = [];
+  for (const s of stretches) {
+    if (s.bar0 >= cut) break;
+    out.push({ ...s, bar1: Math.min(s.bar1, cut) });
+  }
+  const before = out[out.length - 1];
+  if (before?.kind === 'outro') before.bar1 = bars.length;
+  else out.push({ kind: 'outro', bar0: cut, bar1: bars.length, energy: Math.min(before?.energy ?? OUTRO_ENERGY, OUTRO_ENERGY) });
+  return out;
+}
+/** How much of the song's most the bars after the last note are taken to have (no more than what came before them). */
+const OUTRO_ENERGY = 0.15;
+
 /** What the stage reads of a chart. */
 export function structureOf(input: StructureInput): Structure {
   const tempo = new TempoMap(input.timing);
@@ -334,7 +357,7 @@ export function structureOf(input: StructureInput): Structure {
   const sections = (input.sections ?? []).filter((s) => Number.isFinite(s.startBeat));
   const sectioned = sections.length >= 2 && bars.length > 0 ? fromSections(sections, bars) : [];
   const fromAnalysis = sectioned.length >= 2;
-  const stretches = bars.length === 0 ? [] : withBuilds(fromAnalysis ? sectioned : fromNotes(bars));
+  const stretches = bars.length === 0 ? [] : afterNotes(withBuilds(fromAnalysis ? sectioned : fromNotes(bars)), bars, lastMs);
   const peaks = stretches.filter((s) => s.kind === 'peak');
   const scenes: Scene[] = stretches
     .filter((s) => s.bar1 > s.bar0)

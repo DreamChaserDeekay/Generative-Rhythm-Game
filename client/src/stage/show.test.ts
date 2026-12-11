@@ -232,3 +232,45 @@ describe('what the notes themselves do', () => {
     expect(hitsOf(plan(single), 'shake').some((h) => h.t === 4000)).toBe(false);
   });
 });
+
+describe('a song that goes on after its last note', () => {
+  // a chorus to bar 24 and an outro to bar 30, over notes that stop at the end of bar 19
+  const beat = 500;
+  const bar = 2000;
+  const sections = [section('intro', 0, 4, 0), section('verse', 4, 12, 0.6), section('chorus', 12, 24, 1), section('outro', 24, 30, 0.2)];
+  const notes = [...fill(4, 12, 2, beat), ...fill(12, 20, 4, beat)];
+  const s = structureOf({ notes, lanes: keys4, timing: timingAt(120), sections, durationMs: 30 * bar });
+  const show = planShow(s, { level: 'high', seed: 7 });
+
+  it('performs nothing to an empty lane: after the last note the camera is not hit and no light flashes', () => {
+    const late = show.hits.filter((h) => h.t > s.lastMs + 1);
+    expect(late.length).toBeGreaterThan(0);
+    expect(new Set(late.map((h) => h.kind))).toEqual(new Set(['pulse']));
+    // (while the notes last the chorus has its beat)
+    expect(show.hits.some((h) => h.kind === 'bump' && h.t > 12 * bar && h.t < s.lastMs)).toBe(true);
+  });
+
+  it('comes down into its close within a bar, stays there, and closes its bars as the song ends', () => {
+    const peak = at(show, 19 * bar);
+    const down = at(show, 21 * bar + 100);
+    expect(peak.glow).toBeGreaterThan(0.6);
+    expect(down.glow).toBeLessThan(0.2);
+    expect(down.sat).toBeLessThan(0.8);
+    expect(down.zoom).toBeLessThan(0);
+    expect(down.backdrop).toBe('drift');
+    expect(down.flash).toBe(0);
+    expect(down.shake).toBe(0);
+    // the same a while on (the song still playing under it), the bars still open
+    const on = at(show, 26 * bar);
+    expect(on.glow).toBeCloseTo(down.glow, 2);
+    expect(on.letterbox).toBe(0);
+    expect(Math.abs(on.roll)).toBeLessThan(3.5);
+    // and the bars close over the last two
+    expect(at(show, 30 * bar - 50).letterbox).toBeGreaterThan(0.8);
+    // every track stays in time order (the close is laid after what came before it, not behind it)
+    for (const track of TRACKS) {
+      const keys = show.tracks[track];
+      for (let i = 1; i < keys.length; i++) expect(keys[i].t, track).toBeGreaterThanOrEqual(keys[i - 1].t);
+    }
+  });
+});

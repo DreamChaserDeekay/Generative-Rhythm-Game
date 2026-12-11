@@ -62,6 +62,43 @@ describe('a chart with the analysis’s sections', () => {
   });
 });
 
+describe('a song that goes on after its last note', () => {
+  // a chorus to bar 24 and an outro to bar 30, over notes that stop in bar 20
+  const sections = [section('intro', 0, 4, 0), section('verse', 4, 12, 0.6), section('chorus', 12, 24, 1), section('outro', 24, 30, 0.2)];
+  const until = (last: StageNote[]) => structureOf({ notes: [...fill(4, 12, 2), ...fill(12, 20, 4), ...last], lanes: keys4, timing, sections, durationMs: 30 * BAR });
+
+  it('is one outro from the first bar after the last note, whatever the song still does', () => {
+    // (the last note half a beat before bar 20's line)
+    const s = until([]);
+    expect(s.lastMs).toBe(20 * BAR - 125);
+    expect(s.scenes.map((x) => `${x.kind} ${x.bar0}-${x.bar1}`)).toEqual(['intro 0-4', 'groove 4-10', 'build 10-12', 'peak 12-20', 'outro 20-30']);
+    const outro = s.scenes[s.scenes.length - 1];
+    expect(outro.t0).toBe(20 * BAR);
+    expect(outro.t1).toBe(30 * BAR);
+    // quieter than what it follows: the show comes down into it
+    expect(outro.energy).toBeLessThan(s.scenes[3].energy);
+    expect(s.scenes.filter((x) => x.kind === 'peak').map((x) => x.lastPeak)).toEqual([true]);
+  });
+
+  it('begins on the last note itself where that is on a bar line (a final hit)', () => {
+    const s = until([{ t: 20 * BAR, lane: 0 }]);
+    expect(s.scenes[s.scenes.length - 1]).toMatchObject({ kind: 'outro', bar0: 20, bar1: 30, t0: 20 * BAR });
+    // a long note's end counts, not its start
+    const held = until([{ t: 20 * BAR, endT: 21 * BAR + 500, lane: 0 }]);
+    expect(held.scenes[held.scenes.length - 1]).toMatchObject({ kind: 'outro', bar0: 22, bar1: 30 });
+  });
+
+  it('joins an outro already under way, and leaves a song whose notes run to its end as it is', () => {
+    const inOutro = structureOf({ notes: [...fill(4, 12, 2), ...fill(12, 24, 4), ...fill(24, 26, 1)], lanes: keys4, timing, sections, durationMs: 30 * BAR });
+    expect(inOutro.scenes.map((x) => `${x.kind} ${x.bar0}-${x.bar1}`)).toEqual(['intro 0-4', 'groove 4-10', 'build 10-12', 'peak 12-24', 'outro 24-30']);
+    const toTheEnd = structureOf({ notes: [...fill(4, 12, 2), ...fill(12, 30, 4)], lanes: keys4, timing, sections, durationMs: 30 * BAR });
+    expect(toTheEnd.scenes.map((x) => `${x.kind} ${x.bar0}-${x.bar1}`)).toEqual(['intro 0-4', 'groove 4-10', 'build 10-12', 'peak 12-24', 'outro 24-30']);
+    // (a chorus the notes play right to the song's end stays a peak: no bar is left after them)
+    const loudEnd = structureOf({ notes: [...fill(4, 12, 2), ...fill(12, 30, 4)], lanes: keys4, timing, sections: sections.slice(0, 3).concat(section('chorus', 24, 30, 1)), durationMs: 30 * BAR });
+    expect(loudEnd.scenes[loudEnd.scenes.length - 1].kind).toBe('peak');
+  });
+});
+
 describe('a chart without sections (an imported one)', () => {
   it('reads its scenes off its notes: busy stretches are peaks, sparse ones quiet', () => {
     const notes = [...fill(2, 6, 1), ...fill(6, 14, 2), ...fill(14, 22, 5), ...fill(22, 26, 0.5), ...fill(26, 34, 5), ...fill(34, 36, 1)];
