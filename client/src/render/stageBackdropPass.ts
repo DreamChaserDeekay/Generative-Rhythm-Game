@@ -6,6 +6,7 @@ import { cssColor, paletteOf, seededPalette, turnHue, type Palette } from '../st
 import type { StageState } from '../stage/sample';
 import { BACKDROPS } from '../stage/show';
 import { context2d, paintCanvas, type PaintCanvas } from './paintCanvas';
+import { shockwaveParams } from './postFx';
 
 /**
  * Integrated HDR Stage Backdrop Pass (Phase 1).
@@ -26,8 +27,10 @@ export interface BackdropPassOptions {
   seed: number;
   /** User background brightness setting (0..1). */
   brightness: number;
-  /** Whether 번쩍임 줄이기 is active (scales HDR burst/flash emissive boosts down). */
+  /** Whether 번쩍임 줄이기 is active (scales HDR burst/flash emissive boosts down and disables shockwave). */
   reducedFlash: boolean;
+  /** Whether 동작 줄이기 (prefers-reduced-motion) is active (disables backdrop shockwave refraction). */
+  still?: boolean;
   /** Notified immediately with seeded palette and again once jacket/house picture loads. */
   onPalette?: (palette: Palette) => void;
   /** Notified whenever the displayed source name changes ('colors' -> 'jacket' | house name). */
@@ -83,6 +86,8 @@ uniform float uPicTurn;
 uniform float uFlash;
 uniform float uFlashTone;
 uniform float uHdrScale;
+uniform float uShockRadius;
+uniform float uShockAmp;
 
 const float PI = 3.14159265;
 
@@ -196,7 +201,20 @@ vec3 hueTurn(vec3 c, float a) {
 }
 
 void main() {
-  vec2 p = (vUv - uCenter) * vec2(uAspect, 1.0);
+  // Backdrop-only radial shockwave refraction from the lane's far vanishing point (never warps 3D track/judge line)
+  vec2 uv = vUv;
+  float shockRing = 0.0;
+  if (uShockAmp > 0.0002) {
+    vec2 fromCenter = (uv - uCenter) * vec2(uAspect, 1.0);
+    float dist = length(fromCenter);
+    float band = exp(-pow((dist - uShockRadius) / 0.12, 2.0));
+    vec2 dir = dist > 1e-4 ? fromCenter / dist : vec2(0.0);
+    uv -= (dir * vec2(1.0 / uAspect, 1.0)) * (uShockAmp * band);
+    uv = clamp(uv, vec2(0.001), vec2(0.999));
+    shockRing = band * smoothstep(0.04, 0.16, dist);
+  }
+
+  vec2 p = (uv - uCenter) * vec2(uAspect, 1.0);
   // Column-major mat2: rotates reading point CCW by uRoll -> shows backdrop rotated CW with the lane.
   float cr = cos(uRoll);
   float sr = sin(uRoll);
@@ -247,7 +265,7 @@ void main() {
     hdrEmissive += feverCol * streak * (1.45 * uFever * wing * uHdrScale);
   }
 
-  // Drop burst: volumetric HDR rays thrown out of the lane's far vanishing point
+  // Drop burst: volumetric HDR rays + luminous shockwave crest thrown out of the vanishing point
   if (uBurstLight > 0.001) {
     float r = length(p);
     float slot = atan(p.y, p.x) * 32.0 / PI;
@@ -256,7 +274,7 @@ void main() {
     float front = 0.1 + 2.1 * uBurst;
     float lit = smoothstep(front, front - 0.72, r) * smoothstep(0.0, 0.1, r);
     vec3 burstCol = srgbToLinear(mix(uColC, vec3(1.0), 0.48));
-    hdrEmissive += burstCol * uBurstLight * (1.45 * ray * lit + 1.85 * exp(-4.8 * r)) * uHdrScale;
+    hdrEmissive += burstCol * uBurstLight * (1.45 * ray * lit + 1.85 * exp(-4.8 * r) + 0.9 * shockRing) * uHdrScale;
   }
 
   // Behind-lane drop flash: lights up the entire stage behind the track and blooms softly around rails
@@ -366,6 +384,8 @@ export class StageBackdropPass {
         uFlash: { value: 0 },
         uFlashTone: { value: 0 },
         uHdrScale: { value: options.reducedFlash ? 0.55 : 1.0 },
+        uShockRadius: { value: 0 },
+        uShockAmp: { value: 0 },
       },
       depthTest: false,
       depthWrite: false,
@@ -446,6 +466,9 @@ export class StageBackdropPass {
     u.uFlash.value = Math.min(1, Math.max(0, s.flash));
     u.uFlashTone.value = s.flashTone;
     u.uHdrScale.value = Math.max(0.4, emissiveScale) * (this.options.reducedFlash ? 0.5 : 1.0);
+    const shock = shockwaveParams(s, this.options.reducedFlash, this.options.still ?? false);
+    u.uShockRadius.value = shock.radius;
+    u.uShockAmp.value = shock.amp;
 
     const prevClip = renderer.localClippingEnabled;
     renderer.localClippingEnabled = false;

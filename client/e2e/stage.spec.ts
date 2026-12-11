@@ -284,16 +284,29 @@ test('a jacket that does not load leaves the song its house picture, and a house
 test('번쩍임 줄이기: the drop’s flash is faint, and the picture is never in negative nor its colours pulled apart', async ({ page }) => {
   await startPlay(page, { reducedFlash: true, stageFx: 'high' });
   await page.evaluate(() => {
-    const w = window as unknown as { __filters: Set<string> };
+    const w = window as unknown as { __filters: Set<string>; __chroma: number; __invert: boolean };
     w.__filters = new Set();
+    w.__chroma = 0;
+    w.__invert = false;
     const stage = document.querySelector<HTMLElement>('.play-stage')!;
+    const canvas = document.querySelector<HTMLElement>('.play-canvas')!;
     new MutationObserver(() => w.__filters.add(stage.style.filter)).observe(stage, { attributes: true, attributeFilter: ['style'] });
+    new MutationObserver(() => {
+      w.__chroma = Math.max(w.__chroma, Number(canvas.dataset.postChroma || 0));
+      if (canvas.dataset.postInvert === '1') w.__invert = true;
+    }).observe(canvas, { attributes: true, attributeFilter: ['data-post-chroma', 'data-post-invert'] });
   });
   const flash = await brightestFlash(page, DROP_MS + 600);
   expect(flash).toBeGreaterThan(0);
   expect(flash).toBeLessThan(0.5);
-  const filters = await page.evaluate(() => [...(window as unknown as { __filters: Set<string> }).__filters]);
-  for (const filter of filters) expect(filter).not.toMatch(/invert|url\(/);
+  const res = await page.evaluate(() => {
+    const w = window as unknown as { __filters: Set<string>; __chroma: number; __invert: boolean };
+    return { filters: [...w.__filters], chroma: w.__chroma, invert: w.__invert };
+  });
+  for (const filter of res.filters) expect(filter).not.toMatch(/invert|url\(/);
+  expect(res.chroma).toBe(0);
+  expect(res.invert).toBe(false);
+  await expect(page.locator('svg.stage-defs')).toHaveCount(0);
 });
 
 test('스테이지 연출 끔: no show, the play as it was', async ({ page }) => {

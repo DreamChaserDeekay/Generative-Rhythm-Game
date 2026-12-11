@@ -4,25 +4,29 @@ import { stageLook, type StageLook } from '../stage/layers';
 import type { StageState } from '../stage/sample';
 
 /**
- * Unified WebGL2 HDR + Selective Dual-Kawase Bloom + Single GPU Composite Pipeline (Phase 1).
+ * Split-Pass Unified WebGL2 HDR + Selective Dual-Kawase Bloom Pipeline (Phase 1).
  *
- * Replaces the old DOM/SVG filter stack (.play-stage CSS filter + SVG feColorMatrix/feOffset) with a single
- * GPU post-processing pipeline operating on a linear HalfFloat HDR render target:
+ * Keeps all SDR track geometry (notes, gears, floor, lane tints, bar lines, covers, standees)
+ * rendering directly to the default sRGB framebuffer with native hardware MSAA and exact 1:1 sRGB
+ * alpha blending (zero linear-space brightening, zero tone-mapping distortion, zero bloom bleed on
+ * SDR notes/gears), while elevating light sources and the integrated backdrop to linear HalfFloat HDR:
  *
- *   1. Scene Pass        HDR RGBA16F (HalfFloat) render target with WebGL2 MSAA:
- *                        integrated HDR backdrop + behind-lane flash + standees + 3D track/notes/emissive VFX.
- *   2. Bright Prefilter  13-tap Karis-weighted downsample at 1/2 resolution with soft-knee threshold (~0.96),
- *                        so standard SDR notes/deck stay crisp (0 bloom) while HDR emissive lights (>1.0) glow.
- *   3. Dual-Kawase Down  3..5 mip pyramid (1/2 .. 1/32), 5-tap filter per pass.
- *   4. Dual-Kawase Up    8-tap tent upsample + progressive scatter blend for tight core + wide silky halo.
- *   5. Final Composite   Single fullscreen triangle pass to screen:
- *                        radial shockwave UV warp -> edge-clamped radial chromatic aberration ->
- *                        selective bloom blend -> highlight-only Neutral/ACES hybrid tone mapping (SDR albedo
- *                        stays 1:1 faithful; HDR >0.82 rolls off into luminous white-hot cores) ->
- *                        stage color grading (sat, hue-preserving invert, wash, vignette) -> triangular dither.
+ *   1. Backdrop HDR Pass   StageBackdropPass -> `backdropTarget` (HalfFloat, capped at `backdropMaxPx`,
+ *                          0x MSAA, no depth). Radial shockwave refraction runs ONLY on backdrop UVs so
+ *                          the 3D judge line and notes never move (0 px displacement).
+ *   2. Backdrop Present    Draws `backdropTarget` directly to screen with edge-clamped radial chromatic
+ *                          aberration, highlight-only HDR rolloff (>0.88), wash, vignette & dithering.
+ *   3. Direct SDR Track    Renders standees and 3D track/notes/gears directly to screen (exact sRGB).
+ *   4. Selective Bloom Src Extracts strictly HDR (>1.0) backdrop light via 13-tap Karis prefilter into
+ *                          1/2-res HalfFloat `bloomDown[0]`, then additively draws ONLY the dedicated
+ *                          3D emissive bloom scene (`bloomScene`: judge glow/shines, active hits,
+ *                          flashes, holds, flows, key beams — never notes or gears).
+ *   5. Dual-Kawase Pyramid 3..5 mip 5-tap down / 8-tap tent upsample with progressive scatter blend.
+ *   6. Bloom Overlay       Single additive fullscreen pass over screen with edge-clamped radial CA and
+ *                          valid premultiplied RGBA output over transparent BGA/still-jacket layers.
  *
- * Software renderers (SwiftShader, llvmpipe, Basic Render) and 'low' quality automatically bypass offscreen
- * passes (zero frame cost on low-end/headless machines) unless `force` is requested by tests/captures.
+ * Software renderers (SwiftShader, llvmpipe, Basic Render) and 'low' quality automatically bypass
+ * offscreen passes (zero frame cost) unless `force` is requested by DEV tests/captures.
  */
 
 export const FX_QUALITIES = ['ultra', 'high', 'medium', 'low'] as const;
@@ -30,25 +34,23 @@ export type FxQuality = (typeof FX_QUALITIES)[number];
 
 export interface PostProfile {
   quality: FxQuality;
-  /** Whether the offscreen HDR + Bloom + Composite pipeline runs (false: direct-to-screen SDR bypass). */
+  /** Whether the offscreen HDR Backdrop + Selective Dual-Kawase Bloom passes run. */
   enabled: boolean;
-  /** Maximum devicePixelRatio used for the HDR scene render target. */
+  /** Maximum devicePixelRatio used for the 1/2-res bloom pyramid sizing. */
   maxDpr: number;
-  /** Requested WebGL2 MSAA sample count on the HDR render target (clamped to MAX_SAMPLES). */
-  samples: number;
   /** Number of Dual-Kawase mip levels (0 = bloom off). */
   bloomMips: number;
   /** Additive bloom blend strength at normal reducedFlash=false. */
   bloomStrength: number;
   /** Progressive scatter factor between upsample mips (0.5..0.9: higher = wider silky halo). */
   bloomScatter: number;
-  /** Soft-knee luminance threshold (kept near 1.0 so SDR notes never bleed into bloom). */
+  /** Strict HDR luminance threshold for backdrop prefilter (>= 1.0 so SDR never enters bloom). */
   bloomThreshold: number;
-  /** Soft-knee transition width above/below threshold. */
+  /** Soft-knee width (0 = strict cutoff above threshold so SDR <= 1.0 emits 0 bloom). */
   bloomKnee: number;
-  /** Multiplier applied to selective HDR emissive light sources (judge core, beams, hit bursts, backdrop rays). */
+  /** Multiplier applied to selective HDR emissive light sources (bloomScene emitters & backdrop rays). */
   emissiveScale: number;
-  /** Maximum width (px) for the integrated backdrop texture/sampling hints. */
+  /** Maximum width (px) for the integrated HDR backdrop render target (enforced on allocation). */
   backdropMaxPx: number;
 }
 
@@ -57,12 +59,11 @@ export const FX_QUALITY_PROFILES: Readonly<Record<FxQuality, PostProfile>> = {
     quality: 'ultra',
     enabled: true,
     maxDpr: 2,
-    samples: 4,
     bloomMips: 5,
-    bloomStrength: 0.96,
-    bloomScatter: 0.78,
+    bloomStrength: 0.92,
+    bloomScatter: 0.72,
     bloomThreshold: 1.0,
-    bloomKnee: 0.18,
+    bloomKnee: 0,
     emissiveScale: 1.15,
     backdropMaxPx: 1280,
   },
@@ -70,12 +71,11 @@ export const FX_QUALITY_PROFILES: Readonly<Record<FxQuality, PostProfile>> = {
     quality: 'high',
     enabled: true,
     maxDpr: 1.5,
-    samples: 4,
     bloomMips: 4,
-    bloomStrength: 0.86,
-    bloomScatter: 0.74,
+    bloomStrength: 0.82,
+    bloomScatter: 0.68,
     bloomThreshold: 1.0,
-    bloomKnee: 0.18,
+    bloomKnee: 0,
     emissiveScale: 1.0,
     backdropMaxPx: 960,
   },
@@ -83,24 +83,22 @@ export const FX_QUALITY_PROFILES: Readonly<Record<FxQuality, PostProfile>> = {
     quality: 'medium',
     enabled: true,
     maxDpr: 1,
-    samples: 2,
     bloomMips: 3,
-    bloomStrength: 0.72,
-    bloomScatter: 0.7,
-    bloomThreshold: 1.02,
-    bloomKnee: 0.16,
-    emissiveScale: 0.9,
+    bloomStrength: 0.68,
+    bloomScatter: 0.62,
+    bloomThreshold: 1.0,
+    bloomKnee: 0,
+    emissiveScale: 0.88,
     backdropMaxPx: 640,
   },
   low: {
     quality: 'low',
     enabled: false,
     maxDpr: 1.5,
-    samples: 0,
     bloomMips: 0,
     bloomStrength: 0,
     bloomScatter: 0,
-    bloomThreshold: 1,
+    bloomThreshold: 1.0,
     bloomKnee: 0,
     emissiveScale: 0,
     backdropMaxPx: 0,
@@ -142,6 +140,15 @@ export function postProfileFor(quality: FxQuality, software: boolean, halfFloat:
   return FX_QUALITY_PROFILES[quality];
 }
 
+/** Computes aspect-preserving backdrop RT dimensions capped at `maxPx` width (enforces `backdropMaxPx`). */
+export function backdropTargetSize(cssWidth: number, cssHeight: number, dpr: number, maxPx: number): { width: number; height: number } {
+  const rawW = Math.max(2, Math.round(cssWidth * dpr));
+  const rawH = Math.max(2, Math.round(cssHeight * dpr));
+  if (maxPx <= 0 || rawW <= maxPx) return { width: rawW, height: rawH };
+  const scale = maxPx / rawW;
+  return { width: maxPx, height: Math.max(2, Math.round(rawH * scale)) };
+}
+
 /** Session-wide adaptive step floor so a second play starts one tier better than where a struggling GPU ended. */
 let lastEndedIndex = 0;
 
@@ -150,20 +157,20 @@ export function forgetPostFxPace(): void {
   lastEndedIndex = 0;
 }
 
-/** Inputs to the single GPU composite pass for the current frame. */
+/** Inputs to the GPU backdrop present and bloom overlay passes for the current frame. */
 export interface PostFrameParams {
-  /** Stage show state (null when stageFx is off: clean HDR Bloom + Tone Mapping only). */
+  /** Stage show state (null when stageFx is off: clean Selective HDR Bloom only). */
   stage: StageState | null;
-  /** Song's main palette color (linear RGB 0..1) for atmospheric wash. */
+  /** Song's main palette color (linear RGB 0..1) for atmospheric wash on the backdrop. */
   washColor: readonly [number, number, number];
   /** Track vanishing point on screen in UV coordinates (0..1 left->right, 0..1 bottom->top). */
   centerX: number;
   centerY: number;
-  /** True when integrated backdrop filled the HDR buffer opaquely; false when transparent over DOM/BGA video. */
+  /** True when integrated backdrop filled the screen opaquely; false when transparent over DOM/BGA video. */
   opaqueBackdrop: boolean;
   /** Whether 번쩍임 줄이기 is active (caps bloom, kills chroma/invert/shockwave). */
   reducedFlash: boolean;
-  /** Whether 동작 줄이기 (prefers-reduced-motion) is active (kills shockwave warp). */
+  /** Whether 동작 줄이기 (prefers-reduced-motion) is active (kills backdrop shockwave warp). */
   still: boolean;
   /** Current CSS viewport height (px), for chroma scaling matching stageLook. */
   cssHeight: number;
@@ -173,26 +180,26 @@ export interface PostFrameParams {
   moving: boolean;
 }
 
-/** Computes radial shockwave refraction parameters from the stage's drop burst state. */
+/** Computes backdrop-only radial shockwave refraction parameters from the stage's drop burst state. */
 export function shockwaveParams(
   stage: Pick<StageState, 'burst' | 'burstLight'> | null,
   reducedFlash: boolean,
   still: boolean,
 ): { radius: number; amp: number } {
   if (!stage || reducedFlash || still || stage.burstLight <= 0.01) return { radius: 0, amp: 0 };
-  // Expands cleanly from the vanishing point past the edges; strongest at drop impact, eases out fast.
+  // Expands cleanly across the backdrop from the vanishing point; 3D track & judge line are never warped.
   const radius = 0.08 + 1.35 * stage.burst;
-  const amp = 0.022 * stage.burstLight * (1 - 0.55 * stage.burst);
+  const amp = 0.028 * stage.burstLight * (1 - 0.55 * stage.burst);
   return { radius, amp };
 }
 
 /**
- * Reference JS implementation of our highlight-only Neutral/ACES hybrid tone curve (matches POST_COMPOSITE_FRAGMENT).
- * Linear identity up to `START = 0.82` so SDR notes/gears keep 100% color accuracy; above 0.82 smoothly compresses
- * HDR luminance toward 1.0 with subtle optical highlight desaturation.
+ * Reference JS implementation of our highlight-only Neutral/ACES hybrid tone curve used on HDR backdrop light
+ * (SDR 3D notes & gears render directly to the sRGB framebuffer and never pass through tone mapping).
+ * Exact 1:1 identity up to `START = 0.88`; above 0.88 smoothly compresses HDR luminance into [0.88, 1.0).
  */
 export function neutralHybridToneMap(r: number, g: number, b: number): [number, number, number] {
-  const START = 0.82;
+  const START = 0.88;
   const DESAT = 0.16;
   let cr = Math.max(0, r);
   let cg = Math.max(0, g);
@@ -222,7 +229,7 @@ void main() {
   gl_Position = vec4(position.xy, 0.0, 1.0);
 }`;
 
-// ── Pass 1: 13-Tap Karis-Weighted Selective Bright Prefilter ─────────────────────
+// ── Pass 1: 13-Tap Karis-Weighted Strict HDR Bright Prefilter (Backdrop -> Bloom Pyramid) ──
 
 export const BLOOM_PREFILTER_FRAGMENT = `precision highp float;
 in vec2 vUv;
@@ -235,13 +242,15 @@ uniform float uKnee;
 
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
-vec3 softPrefilter(vec3 c) {
-  // Clamp extreme fireflies so simultaneous chord bursts stay lustrous instead of blinding white blocks
+vec3 strictPrefilter(vec3 c) {
   c = min(max(c, vec3(0.0)), vec3(6.5));
   float br = max(c.r, max(c.g, c.b));
-  float knee = max(uKnee, 1e-4);
-  float soft = clamp(br - uThreshold + knee, 0.0, 2.0 * knee);
-  soft = (soft * soft) / (4.0 * knee);
+  if (uKnee <= 1e-4) {
+    float excess = max(br - uThreshold, 0.0);
+    return br > 1e-5 ? c * (excess / br) : vec3(0.0);
+  }
+  float soft = clamp(br - uThreshold + uKnee, 0.0, 2.0 * uKnee);
+  soft = (soft * soft) / (4.0 * uKnee);
   float contrib = max(soft, br - uThreshold) / max(br, 1e-5);
   return c * max(contrib, 0.0);
 }
@@ -253,20 +262,19 @@ vec3 karisGroup(vec3 a, vec3 b, vec3 c, vec3 d) {
 
 void main() {
   vec2 t = uTexel;
-  // Jimenez 13-tap box+cross filter with Karis weighting to eliminate 1px judge-line / spark flicker
-  vec3 a = softPrefilter(texture(uSrc, vUv + vec2(-2.0,  2.0) * t).rgb);
-  vec3 b = softPrefilter(texture(uSrc, vUv + vec2( 0.0,  2.0) * t).rgb);
-  vec3 c = softPrefilter(texture(uSrc, vUv + vec2( 2.0,  2.0) * t).rgb);
-  vec3 d = softPrefilter(texture(uSrc, vUv + vec2(-1.0,  1.0) * t).rgb);
-  vec3 e = softPrefilter(texture(uSrc, vUv + vec2( 1.0,  1.0) * t).rgb);
-  vec3 f = softPrefilter(texture(uSrc, vUv + vec2(-2.0,  0.0) * t).rgb);
-  vec3 g = softPrefilter(texture(uSrc, vUv).rgb);
-  vec3 h = softPrefilter(texture(uSrc, vUv + vec2( 2.0,  0.0) * t).rgb);
-  vec3 i = softPrefilter(texture(uSrc, vUv + vec2(-1.0, -1.0) * t).rgb);
-  vec3 j = softPrefilter(texture(uSrc, vUv + vec2( 1.0, -1.0) * t).rgb);
-  vec3 k = softPrefilter(texture(uSrc, vUv + vec2(-2.0, -2.0) * t).rgb);
-  vec3 l = softPrefilter(texture(uSrc, vUv + vec2( 0.0, -2.0) * t).rgb);
-  vec3 m = softPrefilter(texture(uSrc, vUv + vec2( 2.0, -2.0) * t).rgb);
+  vec3 a = strictPrefilter(texture(uSrc, vUv + vec2(-2.0,  2.0) * t).rgb);
+  vec3 b = strictPrefilter(texture(uSrc, vUv + vec2( 0.0,  2.0) * t).rgb);
+  vec3 c = strictPrefilter(texture(uSrc, vUv + vec2( 2.0,  2.0) * t).rgb);
+  vec3 d = strictPrefilter(texture(uSrc, vUv + vec2(-1.0,  1.0) * t).rgb);
+  vec3 e = strictPrefilter(texture(uSrc, vUv + vec2( 1.0,  1.0) * t).rgb);
+  vec3 f = strictPrefilter(texture(uSrc, vUv + vec2(-2.0,  0.0) * t).rgb);
+  vec3 g = strictPrefilter(texture(uSrc, vUv).rgb);
+  vec3 h = strictPrefilter(texture(uSrc, vUv + vec2( 2.0,  0.0) * t).rgb);
+  vec3 i = strictPrefilter(texture(uSrc, vUv + vec2(-1.0, -1.0) * t).rgb);
+  vec3 j = strictPrefilter(texture(uSrc, vUv + vec2( 1.0, -1.0) * t).rgb);
+  vec3 k = strictPrefilter(texture(uSrc, vUv + vec2(-2.0, -2.0) * t).rgb);
+  vec3 l = strictPrefilter(texture(uSrc, vUv + vec2( 0.0, -2.0) * t).rgb);
+  vec3 m = strictPrefilter(texture(uSrc, vUv + vec2( 2.0, -2.0) * t).rgb);
 
   vec3 g0 = karisGroup(d, e, i, j);
   vec3 g1 = karisGroup(a, b, f, g);
@@ -328,32 +336,23 @@ void main() {
   outColor = vec4(curr + blurred * uScatter, 1.0);
 }`;
 
-// ── Pass 4: Single Unified GPU Composite Shader ─────────────────────────────────
+// ── Pass 4: Backdrop Display Pass (Capped HDR Backdrop -> Screen, behind Direct SDR 3D Track) ──
 
-export const POST_COMPOSITE_FRAGMENT = `precision highp float;
+export const BACKDROP_DISPLAY_FRAGMENT = `precision highp float;
 in vec2 vUv;
 out vec4 outColor;
 
-uniform sampler2D uScene;
+uniform sampler2D uBackdrop;
 uniform sampler2D uBloom;
 uniform vec2 uResolution;
-uniform vec2 uCenter;
 uniform float uBloomStrength;
 uniform float uChromaPx;
-uniform float uShockRadius;
-uniform float uShockAmp;
-uniform float uSat;
-uniform float uInvert;
 uniform float uWash;
 uniform vec3 uWashColor;
 uniform float uVignette;
-uniform float uOpaque;
 
-// Highlight-only Neutral/ACES hybrid filmic shoulder:
-// Exact 1:1 identity for SDR albedo [0..0.82] (zero gear/note/floor darkening or hue shift), with C1-continuous
-// compression above 0.82 and subtle optical desaturation so HDR emissives glow with white-hot cores + saturated halos.
 vec3 toneMapNeutralHybrid(vec3 color) {
-  const float startCompression = 0.82;
+  const float startCompression = 0.88;
   const float desaturation = 0.16;
   color = max(color, vec3(0.0));
   float peak = max(color.r, max(color.g, color.b));
@@ -372,14 +371,6 @@ vec3 linearToSrgb(vec3 c) {
   return mix(lo, hi, step(vec3(0.0031308), c));
 }
 
-// Hue-preserving invert (matches CSS invert(1) hue-rotate(180deg) in sRGB space without DOM filter cost)
-vec3 hueTurn180(vec3 c) {
-  const vec3 k = vec3(0.57735027);
-  // cos(pi) = -1, sin(pi) = 0 -> -c + 2 * k * dot(k, c)
-  return clamp(-c + 2.0 * k * dot(k, c), 0.0, 1.0);
-}
-
-// Triangular-PDF screen-space dither to eliminate 8-bit dark gradient banding
 float ditherTri(vec2 fragCoord) {
   float n1 = fract(sin(dot(fragCoord, vec2(12.9898, 78.233))) * 43758.5453);
   float n2 = fract(sin(dot(fragCoord + vec2(17.13, 31.71), vec2(39.346, 11.135))) * 43758.5453);
@@ -387,91 +378,85 @@ float ditherTri(vec2 fragCoord) {
 }
 
 void main() {
-  float aspect = uResolution.x / max(uResolution.y, 1.0);
   vec2 uv = vUv;
+  vec3 hdr = texture(uBackdrop, uv).rgb;
 
-  // 1) Radial Shockwave UV Refraction (expanding optical wave from the lane's far vanishing point)
-  if (uShockAmp > 0.0002) {
-    vec2 fromCenter = (uv - uCenter) * vec2(aspect, 1.0);
-    float dist = length(fromCenter);
-    float band = exp(-pow((dist - uShockRadius) / 0.14, 2.0));
-    // Attenuated near center so falling notes along the middle track stay readable
-    float safe = smoothstep(0.06, 0.24, dist);
-    vec2 dir = dist > 1e-4 ? fromCenter / dist : vec2(0.0);
-    uv -= (dir * vec2(1.0 / aspect, 1.0)) * (uShockAmp * band * safe);
-    uv = clamp(uv, vec2(0.001), vec2(0.999));
-  }
-
-  // 2) Radial Optical Chromatic Aberration (zero at screen center, quadratic toward edges; UV clamped = zero black edge bands)
-  vec4 baseSample = texture(uScene, uv);
-  vec3 hdr = baseSample.rgb;
-  float alpha = clamp(baseSample.a, 0.0, 1.0);
-  float alphaR = alpha;
-  float alphaB = alpha;
-
+  // Edge-safe radial chromatic aberration on backdrop (zero at screen center, quadratic toward corners, clamped UVs)
   if (uChromaPx > 0.05) {
     vec2 fromMid = uv - vec2(0.5);
     float edgeWeight = 0.25 + 1.5 * dot(fromMid, fromMid);
     vec2 pxShift = (fromMid / max(length(fromMid), 0.15)) * (uChromaPx * edgeWeight) / max(uResolution, vec2(1.0));
     vec2 uvR = clamp(uv + pxShift, vec2(0.001), vec2(0.999));
     vec2 uvB = clamp(uv - pxShift, vec2(0.001), vec2(0.999));
-    vec4 sR = texture(uScene, uvR);
-    vec4 sB = texture(uScene, uvB);
-    hdr.r = sR.r;
-    hdr.b = sB.b;
-    alphaR = clamp(sR.a, 0.0, 1.0);
-    alphaB = clamp(sB.a, 0.0, 1.0);
+    hdr.r = texture(uBackdrop, uvR).r;
+    hdr.b = texture(uBackdrop, uvB).b;
   }
 
-  // 3) Selective Dual-Kawase HDR Bloom
-  vec3 bloom = vec3(0.0);
+  // Backdrop-only Dual-Kawase HDR bloom composited strictly BEHIND the 3D track so god-rays/flashes never wash over falling notes
   if (uBloomStrength > 0.001) {
-    bloom = texture(uBloom, uv).rgb * uBloomStrength;
+    hdr += texture(uBloom, uv).rgb * uBloomStrength;
   }
 
-  // 4) Combine, Tone Map & Grade (supports both opaque integrated backdrop and transparent BGA overlay)
-  if (uOpaque > 0.5) {
-    vec3 combined = hdr + bloom;
-    vec3 mapped = linearToSrgb(toneMapNeutralHybrid(combined));
-    // Atmospheric color wash
-    if (uWash > 0.001) mapped = mix(mapped, clamp(mapped + uWashColor * 0.55, 0.0, 1.0), uWash);
-    // Stage saturation
-    if (abs(uSat - 1.0) > 0.005) {
-      float lum = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
-      mapped = max(mix(vec3(lum), mapped, uSat), vec3(0.0));
-    }
-    // Negative drop slam
-    if (uInvert > 0.5) mapped = hueTurn180(1.0 - mapped);
-    // Cinema vignette (soft darkening toward edges)
-    if (uVignette > 0.001) {
-      vec2 ve = (vUv - vec2(0.5, 0.44)) * vec2(1.18, 1.25);
-      float vig = smoothstep(0.32, 1.15, length(ve));
-      mapped *= 1.0 - uVignette * 0.85 * vig;
-    }
-    mapped = clamp(mapped + ditherTri(gl_FragCoord.xy), 0.0, 1.0);
-    outColor = vec4(mapped, 1.0);
-  } else {
-    // Transparent canvas mode (over BGA video or still jacket):
-    // Unpremultiply per channel so radial chroma fringes stay clean, then output strictly valid premultiplied
-    // RGBA (outRgb <= outAlpha) so bloom halos over transparent BGA work identically on all compositors/captures.
-    vec3 unpremul = vec3(
-      alphaR > 0.002 ? hdr.r / alphaR : 0.0,
-      alpha > 0.002 ? hdr.g / alpha : 0.0,
-      alphaB > 0.002 ? hdr.b / alphaB : 0.0
-    );
-    vec3 graded = linearToSrgb(toneMapNeutralHybrid(unpremul));
-    if (abs(uSat - 1.0) > 0.005) {
-      float lum = dot(graded, vec3(0.2126, 0.7152, 0.0722));
-      graded = clamp(mix(vec3(lum), graded, uSat), 0.0, 1.0);
-    }
-    float baseAlpha = max(alpha, max(alphaR, alphaB));
-    if (uInvert > 0.5 && baseAlpha > 0.002) graded = hueTurn180(1.0 - graded);
-    vec3 mappedScene = vec3(graded.r * alphaR, graded.g * alpha, graded.b * alphaB);
-    vec3 mappedBloom = linearToSrgb(toneMapNeutralHybrid(bloom));
-    vec3 outRgb = clamp(mappedScene + mappedBloom * (1.0 - mappedScene * 0.35), 0.0, 1.0);
-    float outAlpha = clamp(max(baseAlpha, max(outRgb.r, max(outRgb.g, outRgb.b))), 0.0, 1.0);
-    outColor = vec4(outRgb, outAlpha);
+  vec3 mapped = linearToSrgb(toneMapNeutralHybrid(hdr));
+  if (uWash > 0.001) mapped = mix(mapped, clamp(mapped + uWashColor * 0.55, 0.0, 1.0), uWash);
+  if (uVignette > 0.001) {
+    vec2 ve = (vUv - vec2(0.5, 0.44)) * vec2(1.18, 1.25);
+    float vig = smoothstep(0.32, 1.15, length(ve));
+    mapped *= 1.0 - uVignette * 0.85 * vig;
   }
+  mapped = clamp(mapped + ditherTri(gl_FragCoord.xy), 0.0, 1.0);
+  outColor = vec4(mapped, 1.0);
+}`;
+
+// ── Pass 5: Additive Selective HDR Dual-Kawase Bloom Overlay (on top of Direct SDR 3D Track) ──
+
+export const BLOOM_OVERLAY_FRAGMENT = `precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+
+uniform sampler2D uBloom;
+uniform vec2 uResolution;
+uniform float uBloomStrength;
+uniform float uChromaPx;
+uniform float uOpaque;
+
+// Smooth display-space exponential bloom rolloff:
+// - Finite linear slope near 0 (no sRGB pow(x, 1/2.4) gamma blow-up on faint tails -> 0/255 bleed on SDR notes/gears).
+// - Bright HDR emitters (>1.0) roll off into silky saturated halos + luminous white-hot cores without harsh clipping.
+vec3 toneMapBloom(vec3 c) {
+  c = max(c, vec3(0.0));
+  vec3 rolled = 1.0 - exp(-c * 0.92);
+  float peak = max(c.r, max(c.g, c.b));
+  float lift = smoothstep(1.1, 4.0, peak) * 0.35;
+  return mix(rolled, vec3(max(rolled.r, max(rolled.g, rolled.b))), lift);
+}
+
+void main() {
+  if (uBloomStrength <= 0.001) {
+    outColor = vec4(0.0);
+    return;
+  }
+  vec2 uv = vUv;
+  vec3 bloom = texture(uBloom, uv).rgb;
+  if (uChromaPx > 0.05) {
+    vec2 fromMid = uv - vec2(0.5);
+    float edgeWeight = 0.25 + 1.5 * dot(fromMid, fromMid);
+    vec2 pxShift = (fromMid / max(length(fromMid), 0.15)) * (uChromaPx * edgeWeight) / max(uResolution, vec2(1.0));
+    vec2 uvR = clamp(uv + pxShift, vec2(0.001), vec2(0.999));
+    vec2 uvB = clamp(uv - pxShift, vec2(0.001), vec2(0.999));
+    bloom.r = texture(uBloom, uvR).r;
+    bloom.b = texture(uBloom, uvB).b;
+  }
+  vec3 scaled = bloom * uBloomStrength;
+  float energy = max(scaled.r, max(scaled.g, scaled.b));
+  if (energy <= 1e-4) {
+    outColor = vec4(0.0);
+    return;
+  }
+  vec3 mapped = clamp(toneMapBloom(scaled), 0.0, 1.0);
+  // Valid premultiplied alpha over transparent BGA/still jacket (rgb <= a); opaque mode leaves screen alpha at 1.0.
+  float a = uOpaque > 0.5 ? 0.0 : clamp(max(mapped.r, max(mapped.g, mapped.b)), 0.0, 1.0);
+  outColor = vec4(mapped, a);
 }`;
 
 interface PassRig {
@@ -487,7 +472,12 @@ function makeFullscreenTriangle(): THREE.BufferGeometry {
   return geo;
 }
 
-function makePass(geometry: THREE.BufferGeometry, fragmentShader: string, uniforms: Record<string, THREE.IUniform>): PassRig {
+function makePass(
+  geometry: THREE.BufferGeometry,
+  fragmentShader: string,
+  uniforms: Record<string, THREE.IUniform>,
+  additiveOverlay = false,
+): PassRig {
   const material = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     vertexShader: FULLSCREEN_VERTEX,
@@ -496,6 +486,17 @@ function makePass(geometry: THREE.BufferGeometry, fragmentShader: string, unifor
     depthTest: false,
     depthWrite: false,
     toneMapped: false,
+    ...(additiveOverlay
+      ? {
+          transparent: true,
+          blending: THREE.CustomBlending,
+          blendEquation: THREE.AddEquation,
+          blendSrc: THREE.OneFactor,
+          blendDst: THREE.OneFactor,
+          blendSrcAlpha: THREE.OneFactor,
+          blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+        }
+      : {}),
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;
@@ -507,29 +508,30 @@ function makePass(geometry: THREE.BufferGeometry, fragmentShader: string, unifor
 
 export interface PostPipelineOptions {
   quality: FxQuality;
-  /** True for tests/captures to force HDR post-processing even on a software renderer. */
+  /** True for DEV tests/captures to force HDR post-processing even on a software renderer. */
   force?: boolean;
   /** Called whenever runtime adaptive quality steps down (including to 'low' bypass). */
   onQualityChange?: (quality: FxQuality) => void;
 }
 
 /**
- * Manages the HDR render target, Dual-Kawase bloom pyramid, and single composite pass for TrackRenderer.
+ * Manages the capped-resolution HDR backdrop target, 1/2-res Selective Dual-Kawase bloom pyramid,
+ * and additive bloom overlay while letting TrackRenderer draw SDR notes/gears directly to screen.
  */
 export class PostPipeline {
   private readonly triangle = makeFullscreenTriangle();
   private readonly prefilterPass: PassRig;
   private readonly downPass: PassRig;
   private readonly upPass: PassRig;
-  private readonly compositePass: PassRig;
+  private readonly backdropDisplayPass: PassRig;
+  private readonly bloomOverlayPass: PassRig;
   private readonly options: PostPipelineOptions;
   private readonly watch = new PaceWatch();
   private readonly lookScratch: StageLook = { sat: 1, invert: false, chroma: 0 };
 
-  private hdrTarget: THREE.WebGLRenderTarget | null = null;
+  private backdropTarget: THREE.WebGLRenderTarget | null = null;
   private bloomDown: THREE.WebGLRenderTarget[] = [];
   private bloomUp: THREE.WebGLRenderTarget[] = [];
-  private maxSamples = 0;
   private halfFloatSupported = false;
   private software = false;
   private requestedQuality: FxQuality;
@@ -553,8 +555,8 @@ export class PostPipeline {
     this.prefilterPass = makePass(this.triangle, BLOOM_PREFILTER_FRAGMENT, {
       uSrc: { value: null },
       uTexel: { value: new THREE.Vector2(1 / 640, 1 / 360) },
-      uThreshold: { value: 0.96 },
-      uKnee: { value: 0.35 },
+      uThreshold: { value: 1.0 },
+      uKnee: { value: 0 },
     });
     this.downPass = makePass(this.triangle, KAWASE_DOWN_FRAGMENT, {
       uSrc: { value: null },
@@ -564,27 +566,32 @@ export class PostPipeline {
       uLow: { value: null },
       uHigh: { value: null },
       uHalfPixel: { value: new THREE.Vector2(0.5 / 320, 0.5 / 180) },
-      uScatter: { value: 0.74 },
+      uScatter: { value: 0.68 },
     });
-    this.compositePass = makePass(this.triangle, POST_COMPOSITE_FRAGMENT, {
-      uScene: { value: null },
+    this.backdropDisplayPass = makePass(this.triangle, BACKDROP_DISPLAY_FRAGMENT, {
+      uBackdrop: { value: null },
       uBloom: { value: null },
-      uResolution: { value: new THREE.Vector2(1280, 720) },
-      uCenter: { value: new THREE.Vector2(0.5, 0.9) },
-      uBloomStrength: { value: 0.82 },
+      uResolution: { value: new THREE.Vector2(960, 540) },
+      uBloomStrength: { value: 0.72 },
       uChromaPx: { value: 0 },
-      uShockRadius: { value: 0 },
-      uShockAmp: { value: 0 },
-      uSat: { value: 1 },
-      uInvert: { value: 0 },
       uWash: { value: 0 },
       uWashColor: { value: new THREE.Vector3(0.22, 0.89, 1) },
       uVignette: { value: 0 },
-      uOpaque: { value: 0 },
     });
+    this.bloomOverlayPass = makePass(
+      this.triangle,
+      BLOOM_OVERLAY_FRAGMENT,
+      {
+        uBloom: { value: null },
+        uResolution: { value: new THREE.Vector2(1280, 720) },
+        uBloomStrength: { value: 0.82 },
+        uChromaPx: { value: 0 },
+        uOpaque: { value: 0 },
+      },
+      true,
+    );
 
     this.probeContext(renderer);
-    // Start at most one tier better than where the last play ended on this hardware
     if (!this.software && !options.force && this.requestedQuality !== 'low') {
       const reqIdx = QUALITY_LADDER.indexOf(this.requestedQuality);
       const startIdx = Math.max(reqIdx, Math.min(QUALITY_LADDER.length - 1, Math.max(0, lastEndedIndex - 1)));
@@ -597,7 +604,7 @@ export class PostPipeline {
     return postProfileFor(this.runtimeQuality, this.software, this.halfFloatSupported, this.options.force);
   }
 
-  /** Whether the offscreen HDR + Bloom + GPU Composite pipeline is active right now. */
+  /** Whether the offscreen HDR Backdrop + Selective Dual-Kawase Bloom pipeline is active right now. */
   get active(): boolean {
     return !this.disposed && this.profile.enabled;
   }
@@ -613,6 +620,11 @@ export class PostPipeline {
     return this.active ? 'hdr' : 'bypass';
   }
 
+  /** Current allocated backdrop target resolution string (e.g. '960x540') for telemetry & testing. */
+  get backdropResolution(): string {
+    return this.backdropTarget ? `${this.backdropTarget.width}x${this.backdropTarget.height}` : '';
+  }
+
   /** Re-inspects capabilities on initial setup or after TrackRenderer adopts a new WebGL context. */
   rebindContext(renderer: THREE.WebGLRenderer): void {
     this.disposeTargets();
@@ -624,14 +636,9 @@ export class PostPipeline {
     const gl = renderer.getContext();
     this.software = isSoftwareGl(gl);
     this.halfFloatSupported = supportsHalfFloatRenderTarget(gl);
-    try {
-      this.maxSamples = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext ? Number(gl.getParameter(gl.MAX_SAMPLES) ?? 0) : 0;
-    } catch {
-      this.maxSamples = 0;
-    }
   }
 
-  /** Updates the user's requested quality preset at runtime (e.g. live settings change). */
+  /** Updates the user's requested quality preset at runtime. */
   setQuality(quality: FxQuality): void {
     if (quality === this.requestedQuality && quality === this.runtimeQuality) return;
     this.requestedQuality = quality;
@@ -656,11 +663,11 @@ export class PostPipeline {
   /** Precompiles all post-processing shader programs during TrackRenderer.warm(). */
   warm(renderer: THREE.WebGLRenderer): void {
     if (!this.active) return;
-    if (!this.hdrTarget) this.allocateTargets();
-    if (!this.hdrTarget) return;
+    if (!this.backdropTarget) this.allocateTargets();
+    if (!this.backdropTarget) return;
     const prevClip = renderer.localClippingEnabled;
     renderer.localClippingEnabled = false;
-    this.prefilterPass.material.uniforms.uSrc.value = this.hdrTarget.texture;
+    this.prefilterPass.material.uniforms.uSrc.value = this.backdropTarget.texture;
     renderer.compile(this.prefilterPass.scene, this.prefilterPass.camera);
     if (this.bloomDown.length > 0) {
       this.downPass.material.uniforms.uSrc.value = this.bloomDown[0].texture;
@@ -669,27 +676,132 @@ export class PostPipeline {
       this.upPass.material.uniforms.uHigh.value = this.bloomDown[0].texture;
       renderer.compile(this.upPass.scene, this.upPass.camera);
     }
-    this.compositePass.material.uniforms.uScene.value = this.hdrTarget.texture;
-    this.compositePass.material.uniforms.uBloom.value = this.bloomUp[0]?.texture ?? this.bloomDown[0]?.texture ?? this.hdrTarget.texture;
-    renderer.compile(this.compositePass.scene, this.compositePass.camera);
+    this.backdropDisplayPass.material.uniforms.uBackdrop.value = this.backdropTarget.texture;
+    this.backdropDisplayPass.material.uniforms.uBloom.value = this.bloomUp[0]?.texture ?? this.bloomDown[0]?.texture ?? this.backdropTarget.texture;
+    renderer.compile(this.backdropDisplayPass.scene, this.backdropDisplayPass.camera);
+    this.bloomOverlayPass.material.uniforms.uBloom.value = this.bloomUp[0]?.texture ?? this.bloomDown[0]?.texture ?? this.backdropTarget.texture;
+    renderer.compile(this.bloomOverlayPass.scene, this.bloomOverlayPass.camera);
     renderer.localClippingEnabled = prevClip;
   }
 
-  /** Binds and clears the linear HalfFloat HDR target before rendering the scene passes. */
-  beginScene(renderer: THREE.WebGLRenderer, opaqueBackdrop: boolean): boolean {
+  /** Step 1: Binds the capped-resolution HalfFloat backdrop target (<= backdropMaxPx, 0x MSAA). */
+  beginBackdrop(renderer: THREE.WebGLRenderer): boolean {
     if (!this.active) return false;
-    if (!this.hdrTarget) this.allocateTargets();
-    if (!this.hdrTarget) return false;
-    renderer.setRenderTarget(this.hdrTarget);
-    renderer.setClearColor(0x000000, opaqueBackdrop ? 1 : 0);
-    renderer.clear(true, true, false);
+    if (!this.backdropTarget) this.allocateTargets();
+    if (!this.backdropTarget) return false;
+    renderer.setRenderTarget(this.backdropTarget);
+    renderer.setClearColor(0x000000, 1);
+    renderer.clear(true, false, false);
     return true;
   }
 
-  /** Runs Dual-Kawase Selective Bloom and the unified GPU composite pass to the screen. */
-  finishScene(renderer: THREE.WebGLRenderer, params: PostFrameParams): void {
+  /** Runs the Dual-Kawase down/up pyramid on `bloomDown[0]` and returns the final upsampled bloom texture. */
+  private runBloomPyramid(renderer: THREE.WebGLRenderer, mips: number, scatter: number): THREE.Texture {
+    const du = this.downPass.material.uniforms;
+    for (let i = 1; i < mips; i++) {
+      const src = this.bloomDown[i - 1];
+      const dst = this.bloomDown[i];
+      du.uSrc.value = src.texture;
+      du.uHalfPixel.value.set(0.5 / src.width, 0.5 / src.height);
+      renderer.setRenderTarget(dst);
+      renderer.render(this.downPass.scene, this.downPass.camera);
+    }
+    if (mips <= 1) return this.bloomDown[0].texture;
+    const uu = this.upPass.material.uniforms;
+    uu.uScatter.value = scatter;
+    let low = this.bloomDown[mips - 1];
+    for (let i = mips - 2; i >= 0; i--) {
+      const high = this.bloomDown[i];
+      const dst = this.bloomUp[i];
+      uu.uLow.value = low.texture;
+      uu.uHigh.value = high.texture;
+      uu.uHalfPixel.value.set(0.5 / low.width, 0.5 / low.height);
+      renderer.setRenderTarget(dst);
+      renderer.render(this.upPass.scene, this.upPass.camera);
+      low = dst;
+    }
+    return this.bloomUp[0].texture;
+  }
+
+  /**
+   * Step 2: Extracts strict HDR (>1.0) backdrop light into Dual-Kawase bloom and presents the bloomed
+   * backdrop directly onto the screen BEHIND the 3D track (so opaque lane floors naturally occlude
+   * backdrop god-rays & bloom, keeping falling notes razor-sharp even during peak drops).
+   */
+  presentBackdrop(renderer: THREE.WebGLRenderer, params: PostFrameParams): void {
+    if (!this.backdropTarget) return;
     const profile = this.profile;
-    if (!this.hdrTarget || !profile.enabled) {
+    const prevClip = renderer.localClippingEnabled;
+    const prevAutoClear = renderer.autoClear;
+    renderer.localClippingEnabled = false;
+    renderer.autoClear = false;
+
+    const stage = params.stage;
+    const mips = Math.min(profile.bloomMips, this.bloomDown.length);
+    const backdropHasHdr =
+      stage !== null &&
+      (stage.burstLight > 0.001 ||
+        stage.flash > 0.001 ||
+        stage.fever > 0.001 ||
+        stage.backdrop !== 'drift' ||
+        stage.backdropFrom !== 'drift');
+    let bloomTex: THREE.Texture = this.backdropTarget.texture;
+    let bloomStrength = 0;
+    if (backdropHasHdr && mips > 0 && profile.bloomStrength > 0.001) {
+      const pu = this.prefilterPass.material.uniforms;
+      pu.uSrc.value = this.backdropTarget.texture;
+      pu.uTexel.value.set(1 / this.backdropTarget.width, 1 / this.backdropTarget.height);
+      pu.uThreshold.value = profile.bloomThreshold;
+      pu.uKnee.value = profile.bloomKnee;
+      renderer.setRenderTarget(this.bloomDown[0]);
+      renderer.render(this.prefilterPass.scene, this.prefilterPass.camera);
+      bloomTex = this.runBloomPyramid(renderer, mips, profile.bloomScatter);
+      bloomStrength = profile.bloomStrength * 0.85 * (params.reducedFlash ? 0.35 : 1);
+    }
+
+    const look = stage ? stageLook(stage, params.cssHeight, this.lookScratch) : null;
+    const chromaPx = look && !params.reducedFlash ? look.chroma : 0;
+    const wash = stage ? Math.min(1, Math.max(0, stage.wash)) * 0.14 : 0;
+    const vignette = stage ? Math.min(1, Math.max(0, stage.vignette)) * 0.85 : 0;
+
+    const u = this.backdropDisplayPass.material.uniforms;
+    u.uBackdrop.value = this.backdropTarget.texture;
+    u.uBloom.value = bloomTex;
+    u.uResolution.value.set(this.cssWidth * this.dpr, this.cssHeight * this.dpr);
+    u.uBloomStrength.value = bloomStrength;
+    u.uChromaPx.value = chromaPx;
+    u.uWash.value = wash;
+    u.uWashColor.value.set(params.washColor[0], params.washColor[1], params.washColor[2]);
+    u.uVignette.value = vignette;
+
+    renderer.setRenderTarget(null);
+    renderer.setClearColor(0x000000, 1);
+    renderer.clear(true, true, false);
+    renderer.render(this.backdropDisplayPass.scene, this.backdropDisplayPass.camera);
+    renderer.localClippingEnabled = prevClip;
+    renderer.autoClear = prevAutoClear;
+  }
+
+  /**
+   * Step 4: Clears 1/2-res `bloomDown[0]` to 0 and binds it for `TrackRenderer`'s dedicated 3D
+   * `bloomScene` (reusing the same bloom pyramid targets after backdrop presentation).
+   */
+  beginBloom(renderer: THREE.WebGLRenderer, _hasBackdrop = false): boolean {
+    const profile = this.profile;
+    if (!this.active || profile.bloomMips <= 0 || profile.bloomStrength <= 0.001) return false;
+    if (this.bloomDown.length === 0) this.allocateTargets();
+    if (this.bloomDown.length === 0) return false;
+    renderer.setRenderTarget(this.bloomDown[0]);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear(true, false, false);
+    return true;
+  }
+
+  /** Step 5 & 6: Runs Dual-Kawase pyramid on `bloomDown[0]` and blends 3D track HDR bloom additively over screen. */
+  finishBloom(renderer: THREE.WebGLRenderer, params: PostFrameParams): void {
+    const profile = this.profile;
+    const mips = Math.min(profile.bloomMips, this.bloomDown.length);
+    if (!profile.enabled || mips <= 0) {
       renderer.setRenderTarget(null);
       return;
     }
@@ -703,7 +815,6 @@ export class PostPipeline {
         this.runtimeQuality = QUALITY_LADDER[idx + 1];
         this.watch.again();
         this.options.onQualityChange?.(this.profile.quality);
-        // Reallocate for next frame; still finish presenting this frame cleanly
         queueMicrotask(() => {
           if (this.disposed) return;
           this.disposeTargets();
@@ -717,88 +828,28 @@ export class PostPipeline {
     renderer.localClippingEnabled = false;
     renderer.autoClear = false;
 
-    const mips = Math.min(profile.bloomMips, this.bloomDown.length);
-    let bloomTex: THREE.Texture = this.hdrTarget.texture;
-    const bloomEnabled = mips > 0 && profile.bloomStrength > 0.001;
+    const bloomTex = this.runBloomPyramid(renderer, mips, profile.bloomScatter);
 
-    if (bloomEnabled) {
-      // Pass 1: Selective Bright Prefilter (13-tap Karis-weighted)
-      const pu = this.prefilterPass.material.uniforms;
-      pu.uSrc.value = this.hdrTarget.texture;
-      pu.uTexel.value.set(1 / this.hdrTarget.width, 1 / this.hdrTarget.height);
-      pu.uThreshold.value = profile.bloomThreshold;
-      pu.uKnee.value = profile.bloomKnee;
-      renderer.setRenderTarget(this.bloomDown[0]);
-      renderer.render(this.prefilterPass.scene, this.prefilterPass.camera);
-
-      // Pass 2: Dual-Kawase Downsample chain
-      const du = this.downPass.material.uniforms;
-      for (let i = 1; i < mips; i++) {
-        const src = this.bloomDown[i - 1];
-        const dst = this.bloomDown[i];
-        du.uSrc.value = src.texture;
-        du.uHalfPixel.value.set(0.5 / src.width, 0.5 / src.height);
-        renderer.setRenderTarget(dst);
-        renderer.render(this.downPass.scene, this.downPass.camera);
-      }
-
-      // Pass 3: Dual-Kawase Upsample chain with progressive scatter blend
-      const uu = this.upPass.material.uniforms;
-      uu.uScatter.value = profile.bloomScatter;
-      if (mips === 1) {
-        bloomTex = this.bloomDown[0].texture;
-      } else {
-        let low = this.bloomDown[mips - 1];
-        for (let i = mips - 2; i >= 0; i--) {
-          const high = this.bloomDown[i];
-          const dst = this.bloomUp[i];
-          uu.uLow.value = low.texture;
-          uu.uHigh.value = high.texture;
-          uu.uHalfPixel.value.set(0.5 / low.width, 0.5 / low.height);
-          renderer.setRenderTarget(dst);
-          renderer.render(this.upPass.scene, this.upPass.camera);
-          low = dst;
-        }
-        bloomTex = this.bloomUp[0].texture;
-      }
-    }
-
-    // Pass 4: Unified GPU Final Composite to Screen
-    const cu = this.compositePass.material.uniforms;
+    // Additive HDR Bloom Overlay onto default screen framebuffer (never clears direct SDR 3D track!)
     const stage = params.stage;
     const look = stage ? stageLook(stage, params.cssHeight, this.lookScratch) : null;
     const chromaPx = look && !params.reducedFlash ? look.chroma : 0;
     const invert = Boolean(look && look.invert && !params.reducedFlash);
     const shock = shockwaveParams(stage, params.reducedFlash, params.still);
-    // Stage saturation: when integrated backdrop is active, backdrop applies its share and composite applies the stage look;
-    // when stage is null (stageFx off), sat stays strictly 1.0.
-    const sat = look ? look.sat : 1;
-    const wash = stage && params.opaqueBackdrop ? Math.min(1, Math.max(0, stage.wash)) * 0.14 : 0;
-    const vignette = stage && params.opaqueBackdrop ? Math.min(1, Math.max(0, stage.vignette)) * 0.85 : 0;
 
     this.lastChromaPx = chromaPx;
     this.lastInvert = invert;
     this.lastShockAmp = shock.amp;
 
-    cu.uScene.value = this.hdrTarget.texture;
-    cu.uBloom.value = bloomTex;
-    cu.uResolution.value.set(this.hdrTarget.width, this.hdrTarget.height);
-    cu.uCenter.value.set(params.centerX, params.centerY);
-    cu.uBloomStrength.value = bloomEnabled ? profile.bloomStrength * (params.reducedFlash ? 0.35 : 1) : 0;
-    cu.uChromaPx.value = chromaPx;
-    cu.uShockRadius.value = shock.radius;
-    cu.uShockAmp.value = shock.amp;
-    cu.uSat.value = sat;
-    cu.uInvert.value = invert ? 1 : 0;
-    cu.uWash.value = wash;
-    cu.uWashColor.value.set(params.washColor[0], params.washColor[1], params.washColor[2]);
-    cu.uVignette.value = vignette;
-    cu.uOpaque.value = params.opaqueBackdrop ? 1 : 0;
+    const ou = this.bloomOverlayPass.material.uniforms;
+    ou.uBloom.value = bloomTex;
+    ou.uResolution.value.set(this.cssWidth * this.dpr, this.cssHeight * this.dpr);
+    ou.uBloomStrength.value = profile.bloomStrength * (params.reducedFlash ? 0.35 : 1);
+    ou.uChromaPx.value = chromaPx;
+    ou.uOpaque.value = params.opaqueBackdrop ? 1 : 0;
 
     renderer.setRenderTarget(null);
-    renderer.setClearColor(0x000000, 0);
-    renderer.clear(true, false, false);
-    renderer.render(this.compositePass.scene, this.compositePass.camera);
+    renderer.render(this.bloomOverlayPass.scene, this.bloomOverlayPass.camera);
 
     renderer.localClippingEnabled = prevClip;
     renderer.autoClear = prevAutoClear;
@@ -808,42 +859,42 @@ export class PostPipeline {
     const profile = this.profile;
     if (!profile.enabled) return;
     const scale = Math.min(this.dpr, profile.maxDpr);
-    const width = Math.max(2, Math.round(this.cssWidth * scale));
-    const height = Math.max(2, Math.round(this.cssHeight * scale));
-    const samples = Math.min(profile.samples, this.maxSamples);
+    const bgSize = backdropTargetSize(this.cssWidth, this.cssHeight, scale, profile.backdropMaxPx);
+    const bloomBaseW = Math.max(2, Math.round(this.cssWidth * scale) >> 1);
+    const bloomBaseH = Math.max(2, Math.round(this.cssHeight * scale) >> 1);
 
-    if (this.hdrTarget && this.hdrTarget.width === width && this.hdrTarget.height === height && this.hdrTarget.samples === samples && this.bloomDown.length === profile.bloomMips) {
+    if (
+      this.backdropTarget &&
+      this.backdropTarget.width === bgSize.width &&
+      this.backdropTarget.height === bgSize.height &&
+      this.bloomDown.length === profile.bloomMips &&
+      this.bloomDown[0]?.width === bloomBaseW &&
+      this.bloomDown[0]?.height === bloomBaseH
+    ) {
       return;
     }
     this.disposeTargets();
 
-    this.hdrTarget = new THREE.WebGLRenderTarget(width, height, {
+    const rtOpts: THREE.RenderTargetOptions = {
       type: THREE.HalfFloatType,
       format: THREE.RGBAFormat,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
-      depthBuffer: true,
+      depthBuffer: false,
       stencilBuffer: false,
-      samples,
-    });
-    this.hdrTarget.texture.colorSpace = THREE.LinearSRGBColorSpace;
+    };
 
-    let mw = Math.max(2, width >> 1);
-    let mh = Math.max(2, height >> 1);
+    this.backdropTarget = new THREE.WebGLRenderTarget(bgSize.width, bgSize.height, rtOpts);
+    this.backdropTarget.texture.colorSpace = THREE.LinearSRGBColorSpace;
+
+    let mw = bloomBaseW;
+    let mh = bloomBaseH;
     for (let i = 0; i < profile.bloomMips; i++) {
-      const opts: THREE.RenderTargetOptions = {
-        type: THREE.HalfFloatType,
-        format: THREE.RGBAFormat,
-        minFilter: THREE.LinearFilter,
-        magFilter: THREE.LinearFilter,
-        depthBuffer: false,
-        stencilBuffer: false,
-      };
-      const down = new THREE.WebGLRenderTarget(mw, mh, opts);
+      const down = new THREE.WebGLRenderTarget(mw, mh, rtOpts);
       down.texture.colorSpace = THREE.LinearSRGBColorSpace;
       this.bloomDown.push(down);
       if (i < profile.bloomMips - 1) {
-        const up = new THREE.WebGLRenderTarget(mw, mh, opts);
+        const up = new THREE.WebGLRenderTarget(mw, mh, rtOpts);
         up.texture.colorSpace = THREE.LinearSRGBColorSpace;
         this.bloomUp.push(up);
       }
@@ -853,8 +904,8 @@ export class PostPipeline {
   }
 
   private disposeTargets(): void {
-    this.hdrTarget?.dispose();
-    this.hdrTarget = null;
+    this.backdropTarget?.dispose();
+    this.backdropTarget = null;
     for (const rt of this.bloomDown) rt.dispose();
     for (const rt of this.bloomUp) rt.dispose();
     this.bloomDown.length = 0;
@@ -867,7 +918,9 @@ export class PostPipeline {
     }
     this.disposed = true;
     this.disposeTargets();
-    for (const pass of [this.prefilterPass, this.downPass, this.upPass, this.compositePass]) pass.material.dispose();
+    for (const pass of [this.prefilterPass, this.downPass, this.upPass, this.backdropDisplayPass, this.bloomOverlayPass]) {
+      pass.material.dispose();
+    }
     this.triangle.dispose();
   }
 }

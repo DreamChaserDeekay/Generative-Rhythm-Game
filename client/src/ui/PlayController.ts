@@ -409,7 +409,9 @@ export class PlayController {
     const skin = skinOf(settings);
     const laneColors = laneColorsOf(settings, this.chart.meta.keyMode);
     this.still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-    const forcePostFx = setup.forcePostFx ?? (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('forcePostFx') === '1');
+    const forcePostFx =
+      setup.forcePostFx ??
+      (import.meta.env.DEV && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('forcePostFx') === '1');
     this.renderer = new TrackRenderer(setup.canvas, {
       mode,
       camera,
@@ -503,7 +505,10 @@ export class PlayController {
           new StageDirector(placed.chart, mode.lanes, this.durationMs, { level: settings.stageFx, camera: settings.cameraFx, reducedFlash: settings.reducedFlash, still: this.still })
         : null;
     this.cameraFx = new CameraFx(this.director ? [] : (this.chart.effects ?? []), this.chart.timing, settings.cameraFx * (settings.reducedFlash ? 0.5 : 1));
-    this.layers = this.director && setup.stageRoots ? new StageLayers(setup.stageRoots, { main: '#37e2ff', accent: '#37e2ff' }, false) : null;
+    this.layers =
+      this.director && setup.stageRoots
+        ? new StageLayers(setup.stageRoots, { main: '#37e2ff', accent: '#37e2ff' }, false, settings.reducedFlash)
+        : null;
     setup.canvas.dataset.stageFx = this.director ? settings.stageFx : 'off';
     // the start's and the end's pictures: the light of a lane coming on, and the cracks of a play that fails
     // halfway where this one can
@@ -671,6 +676,7 @@ export class PlayController {
     delete this.setup.canvas.dataset.fxQuality;
     delete this.setup.canvas.dataset.postChroma;
     delete this.setup.canvas.dataset.postInvert;
+    delete this.setup.canvas.dataset.backdropPx;
     delete this.setup.canvas.dataset.fx;
     this.fx?.dispose();
     this.engine.setInsert(null);

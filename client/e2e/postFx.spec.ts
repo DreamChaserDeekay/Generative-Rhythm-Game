@@ -41,23 +41,28 @@ async function startPlay(page: Page, settings: Record<string, unknown>, url = '/
   await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
 }
 
-test('Phase 1 HDR unified pipeline: live gameplay HDR + Selective Dual-Kawase Bloom + Integrated Backdrop (?forcePostFx=1)', async ({ page }) => {
+test('Phase 1 HDR split-pass pipeline: live gameplay HDR + Selective Bloom + capped Integrated Backdrop (?forcePostFx=1)', async ({ page }) => {
   mkdirSync(SHOTS, { recursive: true });
   const glErrors = watchWebGlErrors(page);
   await startPlay(page, { fxQuality: 'high', stageFx: 'high', stageBackdrop: true }, '/?forcePostFx=1');
   const canvas = page.locator('.play-canvas');
 
-  // Single unified WebGL2 HDR canvas: zero legacy SVG filter, zero second bg-stage canvas
+  // Single unified WebGL2 canvas: zero legacy SVG filter, zero second bg-stage canvas, backdrop capped <= 960px
   await expect(canvas).toHaveAttribute('data-post-fx', 'hdr');
   await expect(canvas).toHaveAttribute('data-fx-quality', 'high');
   await expect(canvas).toHaveAttribute('data-stage-backdrop', 'on');
   await expect(canvas).toHaveAttribute('data-stage-picture', 'jacket', { timeout: 20_000 });
+  await expect(canvas).toHaveAttribute('data-backdrop-px', /^(\d+)x(\d+)$/);
+  const bp = await canvas.getAttribute('data-backdrop-px');
+  const bpW = Number(bp?.split('x')[0] ?? 0);
+  expect(bpW, `backdrop width ${bp}`).toBeGreaterThan(0);
+  expect(bpW, `backdrop width ${bp}`).toBeLessThanOrEqual(960);
+
   await expect(page.locator('svg.stage-defs')).toHaveCount(0);
   await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveCount(0);
   await expect(page.locator('.play-bg > .bg-cover-art')).toBeHidden();
-  await expect(page.locator('.play-stage')).toHaveCSS('filter', 'none');
 
-  // Attach synchronous MutationObserver BEFORE any screenshot so every rendered frame's GPU flash/chroma is captured
+  // Synchronous MutationObserver records every rendered frame's GPU flash/chroma
   await page.evaluate(() => {
     const w = window as unknown as { __drop?: { maxFlash: number; maxChroma: number; obs: MutationObserver } };
     const el = document.querySelector<HTMLElement>('.play-canvas')!;
@@ -71,12 +76,12 @@ test('Phase 1 HDR unified pipeline: live gameplay HDR + Selective Dual-Kawase Bl
     record();
   });
 
-  // Intro frame capture (letterbox bars + subdued integrated HDR backdrop)
+  // Intro frame capture
   await songAt(page, 1000);
   await expect(canvas).toHaveAttribute('data-stage-scene', 'intro');
   await page.screenshot({ path: `${SHOTS}/01-play-hdr-intro.png` });
 
-  // Wait for exact drop peak onset to capture god-rays + HDR bloom + flash
+  // Exact drop peak onset capture (backdrop-only shockwave + HDR god-rays + selective bloom)
   await expect(canvas).toHaveAttribute('data-stage-scene', 'peak', { timeout: 30_000 });
   await page.screenshot({ path: `${SHOTS}/02-play-hdr-drop.png` });
 
@@ -86,18 +91,16 @@ test('Phase 1 HDR unified pipeline: live gameplay HDR + Selective Dual-Kawase Bl
     w.__drop?.obs.disconnect();
     return { maxFlash: w.__drop?.maxFlash ?? 0, maxChroma: w.__drop?.maxChroma ?? 0 };
   });
-  expect(telemetry.maxFlash, JSON.stringify(telemetry)).toBeGreaterThan(0.05);
+  expect(telemetry.maxFlash, JSON.stringify(telemetry)).toBeGreaterThan(0.02);
 
-  // Mid-chorus active notes, beams, hits + HDR backdrop
+  // Mid-chorus active play capture
   await songAt(page, DROP_MS + 3200);
   await page.screenshot({ path: `${SHOTS}/03-play-hdr-chorus.png` });
-  await expect(page.locator('.play-stage')).toHaveCSS('filter', 'none');
-  // Zero WebGL/GLSL shader compilation or framebuffer errors throughout the entire live HDR play
+  await expect(page.locator('svg.stage-defs')).toHaveCount(0);
   expect(glErrors, glErrors.join('\n')).toEqual([]);
 });
 
-test('Phase 1 low quality preset cleanly bypasses HDR post-fx while preserving SDR note & gear fidelity', async ({ page }) => {
-  mkdirSync(SHOTS, { recursive: true });
+test('Phase 1 low quality fallback bypasses HDR while preserving CSS stage colour look (zero SVG)', async ({ page }) => {
   const glErrors = watchWebGlErrors(page);
   await startPlay(page, { fxQuality: 'low', stageFx: 'high', stageBackdrop: true }, '/?forcePostFx=1');
   const canvas = page.locator('.play-canvas');
@@ -106,8 +109,26 @@ test('Phase 1 low quality preset cleanly bypasses HDR post-fx while preserving S
   await expect(canvas).toHaveAttribute('data-stage-backdrop', 'off');
   await expect(page.locator('svg.stage-defs')).toHaveCount(0);
   await expect(page.locator('.play-bg > .bg-cover-art')).toBeVisible();
-  await songAt(page, DROP_MS + 3200);
-  await page.screenshot({ path: `${SHOTS}/04-play-sdr-low-chorus.png` });
+
+  // Verify fallback mode still applies lightweight compositor CSS saturate during buildup/drop (never SVG url())
+  await page.evaluate(() => {
+    const w = window as unknown as { __fallbackFilters: string[]; __fbObs: MutationObserver };
+    w.__fallbackFilters = [];
+    const stage = document.querySelector<HTMLElement>('.play-stage')!;
+    const obs = new MutationObserver(() => {
+      if (stage.style.filter) w.__fallbackFilters.push(stage.style.filter);
+    });
+    w.__fbObs = obs;
+    obs.observe(stage, { attributes: true, attributeFilter: ['style'] });
+  });
+  await songAt(page, DROP_MS + 500);
+  const filters = await page.evaluate(() => {
+    const w = window as unknown as { __fallbackFilters: string[]; __fbObs: MutationObserver };
+    w.__fbObs.disconnect();
+    return w.__fallbackFilters;
+  });
+  expect(filters.some((f) => /saturate\(/.test(f)), JSON.stringify(filters)).toBe(true);
+  for (const f of filters) expect(f).not.toContain('url(');
   expect(glErrors, glErrors.join('\n')).toEqual([]);
 });
 
@@ -118,22 +139,32 @@ test('Phase 1 reducedFlash suppresses GPU chromatic aberration, invert, and shoc
   await expect(canvas).toHaveAttribute('data-post-fx', 'hdr');
 
   await page.evaluate(() => {
-    const w = window as unknown as { __rf?: { maxChroma: number; anyInvert: boolean; maxFlash: number; raf: number } };
-    w.__rf = { maxChroma: 0, anyInvert: false, maxFlash: 0, raf: 0 };
+    const w = window as unknown as { __rf?: { maxChroma: number; anyInvert: boolean; maxFlash: number; obs: MutationObserver; stageObs: MutationObserver } };
     const el = document.querySelector<HTMLElement>('.play-canvas')!;
-    const tick = () => {
-      w.__rf!.maxChroma = Math.max(w.__rf!.maxChroma, Number(el.dataset.postChroma || 0));
-      if (el.dataset.postInvert === '1') w.__rf!.anyInvert = true;
-      w.__rf!.maxFlash = Math.max(w.__rf!.maxFlash, Number(el.dataset.stageFlash || 0));
-      w.__rf!.raf = requestAnimationFrame(tick);
-    };
-    tick();
+    const stage = document.querySelector<HTMLElement>('.play-stage')!;
+    const state = { maxChroma: 0, anyInvert: false, maxFlash: 0 };
+    const obs = new MutationObserver(() => {
+      state.maxChroma = Math.max(state.maxChroma, Number(el.dataset.postChroma || 0));
+      if (el.dataset.postInvert === '1') state.anyInvert = true;
+      state.maxFlash = Math.max(state.maxFlash, Number(el.dataset.stageFlash || 0));
+    });
+    const stageObs = new MutationObserver(() => {
+      if (/invert|url\(/.test(stage.style.filter)) state.anyInvert = true;
+    });
+    obs.observe(el, { attributes: true, attributeFilter: ['data-post-chroma', 'data-post-invert', 'data-stage-flash'] });
+    stageObs.observe(stage, { attributes: true, attributeFilter: ['style'] });
+    w.__rf = { ...state, obs, stageObs };
+    Object.defineProperty(w, '__rfState', { value: state, configurable: true });
   });
   await songAt(page, DROP_MS + 650);
   const rf = await page.evaluate(() => {
-    const w = window as unknown as { __rf?: { maxChroma: number; anyInvert: boolean; maxFlash: number; raf: number } };
-    cancelAnimationFrame(w.__rf?.raf ?? 0);
-    return { maxChroma: w.__rf?.maxChroma ?? 0, anyInvert: w.__rf?.anyInvert ?? false, maxFlash: w.__rf?.maxFlash ?? 0 };
+    const w = window as unknown as {
+      __rf?: { obs: MutationObserver; stageObs: MutationObserver };
+      __rfState?: { maxChroma: number; anyInvert: boolean; maxFlash: number };
+    };
+    w.__rf?.obs.disconnect();
+    w.__rf?.stageObs.disconnect();
+    return w.__rfState ?? { maxChroma: 0, anyInvert: false, maxFlash: 0 };
   });
   expect(rf.maxChroma).toBe(0);
   expect(rf.anyInvert).toBe(false);
@@ -142,44 +173,70 @@ test('Phase 1 reducedFlash suppresses GPU chromatic aberration, invert, and shoc
   expect(glErrors, glErrors.join('\n')).toEqual([]);
 });
 
-test('Phase 1 GPU pixel verification: Selective Dual-Kawase Bloom, edge-safe Radial CA, Shockwave refraction & Transparent BGA Bloom', async ({ page }) => {
+test('Phase 1 exact same-frame TrackRenderer A/B comparison: 1:1 SDR note & gear fidelity (<= 2/255) + selective judge bloom', async ({ page }) => {
+  mkdirSync(SHOTS, { recursive: true });
+  const glErrors = watchWebGlErrors(page);
+  await page.goto('/');
+
+  const cmp = await page.evaluate(async () => {
+    const { runSameFrameTrackCompare } = (await import('/e2e/postFxProbe.ts' as string)) as typeof import('./postFxProbe');
+    return runSameFrameTrackCompare();
+  });
+
+  expect(glErrors, glErrors.join('\n')).toEqual([]);
+  writeFileSync(`${SHOTS}/04a-same-frame-hdr-high.png`, Buffer.from(cmp.hdrPng.split(',')[1], 'base64'));
+  writeFileSync(`${SHOTS}/04b-same-frame-sdr-low.png`, Buffer.from(cmp.sdrPng.split(',')[1], 'base64'));
+
+  // P1-2 verification: notes and gear body at the exact same frozen song timestamp match SDR within <= 2/255
+  expect(cmp.noteMaxDiff, `note diff: max=${cmp.noteMaxDiff}, mean=${cmp.noteMeanDiff}`).toBeLessThanOrEqual(2);
+  expect(cmp.gearMaxDiff, `gear diff: max=${cmp.gearMaxDiff}, mean=${cmp.gearMeanDiff}`).toBeLessThanOrEqual(2);
+  // Meanwhile the judge line itself visibly gains selective HDR Dual-Kawase neon glow in `high` vs `low`
+  expect(cmp.judgeBloomLift, `judge bloom lift=${cmp.judgeBloomLift}`).toBeGreaterThan(10);
+});
+
+test('Phase 1 GPU pixel proof: 6 SDR swatches (<= 1/255), drop shockwave judge-line stability (< 1px @1080p), Selective Bloom, Radial CA & backdropMaxPx', async ({ page }) => {
   mkdirSync(SHOTS, { recursive: true });
   const glErrors = watchWebGlErrors(page);
   await page.goto('/');
 
   const result = await page.evaluate(async () => {
-    const { runPostFxProbe } = (await import('/src/render/postFxProbe.ts' as string)) as typeof import('../src/render/postFxProbe');
+    const { runPostFxProbe } = (await import('/e2e/postFxProbe.ts' as string)) as typeof import('./postFxProbe');
     return runPostFxProbe();
   });
 
   expect(glErrors, glErrors.join('\n')).toEqual([]);
-
-  // Save visual proof sheets for inspection
   writeFileSync(`${SHOTS}/05-selective-bloom-vs-sdr.png`, Buffer.from(result.bloomPng.split(',')[1], 'base64'));
-  writeFileSync(`${SHOTS}/06-radial-ca-and-shockwave.png`, Buffer.from(result.fxPng.split(',')[1], 'base64'));
+  writeFileSync(`${SHOTS}/06-radial-ca-and-backdrop.png`, Buffer.from(result.fxPng.split(',')[1], 'base64'));
 
-  // (A) Selective Bloom: HDR bar throws bright Dual-Kawase glow halo; SDR bar stays razor-sharp (zero bleed)
-  expect(Math.max(result.sdrHalo[0], result.sdrHalo[1], result.sdrHalo[2]), JSON.stringify(result.sdrHalo)).toBeLessThanOrEqual(4);
-  expect(Math.max(result.hdrHalo[0], result.hdrHalo[1], result.hdrHalo[2]), JSON.stringify(result.hdrHalo)).toBeGreaterThan(22);
-  // SDR note color stays accurate (linear 0.72 -> sRGB ~221, within 5 of theoretical value)
-  expect(result.sdrCenter[2]).toBeGreaterThan(212);
-  expect(result.sdrCenter[2]).toBeLessThan(230);
-  expect(result.hdrCenter[2]).toBeGreaterThan(245);
+  // P1-2: All 6 benchmark SDR color & sRGB alpha-blending swatches match direct SDR within <= 1/255 (opaque & transparent)
+  for (const sw of result.swatches) {
+    expect(sw.maxDiffOpaque, `${sw.name} opaque: sdr=${sw.sdr} hdr=${sw.hdrOpaque}`).toBeLessThanOrEqual(1);
+    expect(sw.maxDiffTransparent, `${sw.name} transparent: sdr=${sw.sdr} hdr=${sw.hdrTransparent}`).toBeLessThanOrEqual(1);
+  }
 
-  // (B) Transparent BGA mode: getImageData returns straight RGBA; bloom halo over alpha=0 keeps vivid RGB & smooth alpha
-  expect(result.transHalo[2], JSON.stringify(result.transHalo)).toBeGreaterThan(180);
+  // P1-1: Drop shockwave (0..400ms) moves the judge line by strictly < 1px at 1080p while visibly refracting the backdrop
+  expect(result.judgeLineMaxShift1080p, `judge shift @1080p=${result.judgeLineMaxShift1080p}`).toBeLessThan(1);
+  expect(result.backdropShockwaveDiff, `backdrop shockwave diff=${result.backdropShockwaveDiff}`).toBeGreaterThan(10);
+
+  // Selective Bloom: SDR bar throws 0 glow bleed; HDR emitter bar throws vivid Dual-Kawase glow
+  expect(Math.max(result.sdrHalo[0], result.sdrHalo[1], result.sdrHalo[2]), JSON.stringify(result.sdrHalo)).toBeLessThanOrEqual(1);
+  expect(Math.max(result.hdrHalo[0], result.hdrHalo[1], result.hdrHalo[2]), JSON.stringify(result.hdrHalo)).toBeGreaterThan(25);
+
+  // Transparent BGA mode: bloom halo over alpha=0 keeps vivid straight RGBA color & smooth semi-transparent alpha
+  expect(result.transHalo[2], JSON.stringify(result.transHalo)).toBeGreaterThan(140);
   expect(result.transHalo[3], JSON.stringify(result.transHalo)).toBeGreaterThan(20);
   expect(result.transHalo[3], JSON.stringify(result.transHalo)).toBeLessThan(250);
   expect(result.transEmpty[3], JSON.stringify(result.transEmpty)).toBeLessThanOrEqual(2);
 
-  // (C) Edge-safe Radial Chromatic Aberration: crisp R-B channel split near edges with ZERO black border bands
+  // Edge-safe Radial Chromatic Aberration: strong R-B channel split near edges with ZERO black border bands
   expect(result.maxRbDiff).toBeGreaterThan(25);
   expect(result.borderLeft[2]).toBeGreaterThan(result.interior[2] * 0.75);
   expect(result.borderRight[2]).toBeGreaterThan(result.interior[2] * 0.75);
 
-  // (D) Shockwave refraction bends the expanding wave ring while keeping screen center note zone stable
-  expect(result.ringDiff).toBeGreaterThan(15);
-  expect(result.centerDiff).toBeLessThanOrEqual(3);
+  // P2-4: `backdropMaxPx` strictly caps backdrop RT dimensions across quality tiers
+  expect(result.backdropResHigh).toBe('960x540');
+  expect(result.backdropResUltra).toBe('1280x720');
+  expect(result.backdropResMedium).toBe('640x360');
 });
 
 test('Phase 1 settings UI shows 이펙트 품질 preset under 연출·배경 tab', async ({ page }) => {

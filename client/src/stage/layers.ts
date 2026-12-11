@@ -3,17 +3,21 @@ import type { StageState } from './sample';
 
 /**
  * The stage's DOM overlay layers: compositor-only opacity/transform elements (letterbox bars, speed lines,
- * and over-HUD flash). Color grading, chromatic aberration, invert, shockwave refraction, vignette, and
- * behind-lane HDR flash have moved into the unified WebGL2 GPU Post-Processing pass (render/postFx.ts) —
- * the old DOM/SVG filter on `.play-stage` is completely gone.
+ * and over-HUD flash) plus lightweight compositor CSS color grading (`saturate` / `invert hue-rotate` only
+ * outside `FILTER_REST` [0.78, 1.3] — NEVER SVG `<filter>` / `url(#...)`).
  *
- * When GPU post-processing is bypassed (software renderer or 'low' quality preset), StageLayers falls back to
- * lightweight compositor-only wash, vignette, and behind-lane flash layers (still zero CSS/SVG filter cost).
+ * Keeping `saturate` / `invert` on `.play-stage` (which wraps both `.play-bg` and `.play-canvas`) ensures:
+ *   1. BGA video / still jacket and the 3D track always desaturate/invert in sync (never mismatched).
+ *   2. Fallback modes (`low` quality, software renderer, PaceWatch step-down) preserve full stage color shows.
+ *   3. Normal gameplay inside `FILTER_REST` sets `filter = ''` (zero cost).
+ *
+ * Meanwhile radial chromatic aberration, backdrop-only shockwave refraction, behind-lane HDR flash, wash,
+ * vignette, and Selective Dual-Kawase Bloom run on the GPU (render/postFx.ts & render/stageBackdropPass.ts).
  */
 export interface StageRoots {
-  /** Container wrapping the backdrop and lane (never given CSS/SVG filters; HUD stands outside it). */
+  /** Container wrapping the backdrop/BGA and lane (HUD stands outside it). */
   stage: HTMLElement;
-  /** Behind the lane (used only when GPU post-processing is bypassed), under the HUD, and over the HUD. */
+  /** Behind the lane (used when integrated HDR backdrop is off), under the HUD, and over the HUD. */
   back: HTMLElement;
   under: HTMLElement;
   over: HTMLElement;
@@ -77,6 +81,17 @@ export function stageLook(s: Pick<StageState, 'sat' | 'invert' | 'chroma'>, heig
   return out;
 }
 
+/**
+ * Lightweight compositor-only CSS color filter for `.play-stage` (saturate / hue-preserving invert).
+ * Returns '' inside FILTER_REST when not inverted (95%+ of gameplay) and NEVER emits SVG url(#...) filters.
+ */
+export function stageColorFilter(look: Pick<StageLook, 'sat' | 'invert'>, reducedFlash = false): string {
+  const parts: string[] = [];
+  if (look.sat !== 1) parts.push(`saturate(${look.sat.toFixed(2)})`);
+  if (look.invert && !reducedFlash) parts.push('invert(1) hue-rotate(180deg)');
+  return parts.join(' ');
+}
+
 /** The speed lines, drawn once: thin light streaks from a ring round the middle out to the edges. */
 function paintLines(canvas: HTMLCanvasElement): void {
   const g = context2d(canvas);
@@ -108,6 +123,7 @@ function paintLines(canvas: HTMLCanvasElement): void {
 }
 
 export class StageLayers {
+  private readonly stage: HTMLElement;
   private readonly wash: HTMLDivElement;
   private readonly vignette: HTMLDivElement;
   private readonly lines: HTMLCanvasElement;
@@ -115,14 +131,19 @@ export class StageLayers {
   private readonly bottom: HTMLDivElement;
   private readonly flash: HTMLDivElement;
   private readonly flashBack: HTMLDivElement;
+  private readonly reducedFlash: boolean;
+  private readonly look: StageLook = { sat: 1, invert: false, chroma: 0 };
   private gpuPost: boolean;
   private colors: StageColors;
   /** What was last written (so unchanged values never touch the DOM). */
   private readonly shown = { wash: -1, vignette: -1, lines: -1, linesTurn: -1, bars: -1, flash: -1, flashTone: -1 };
+  private shownFilter = '';
 
-  constructor(roots: StageRoots, colors: StageColors, gpuPost = false) {
+  constructor(roots: StageRoots, colors: StageColors, gpuPost = false, reducedFlash = false) {
+    this.stage = roots.stage;
     this.colors = colors;
     this.gpuPost = gpuPost;
+    this.reducedFlash = reducedFlash;
     const layer = (root: HTMLElement, name: string): HTMLDivElement => {
       const el = document.createElement('div');
       el.className = `stage-layer stage-${name}`;
@@ -143,8 +164,7 @@ export class StageLayers {
     this.bottom = layer(roots.under, 'bar stage-bar-bottom');
     this.flash = layer(roots.over, 'flash');
     this.flashBack = layer(roots.back, 'flash');
-    // Guarantee the old CSS filter path is never left set on .play-stage
-    roots.stage.style.filter = '';
+    this.stage.style.filter = '';
   }
 
   /** Switches between GPU post-processing ownership (true) and lightweight DOM fallback (false). */
@@ -168,38 +188,44 @@ export class StageLayers {
     this.shown.flashTone = -1;
   }
 
-  /** Updates compositor layers for `s`. `height` is kept in the signature for callers. */
-  update(s: StageState, perfNow: number, _height = 720): void {
+  /** Updates compositor layers and lightweight CSS color look (saturate/invert, zero SVG) for `s`. */
+  update(s: StageState, perfNow: number, height = 720): void {
     const shown = this.shown;
-    // When GPU post-processing owns wash, vignette & behind-lane HDR flash, skip those DOM layers
+    const look = stageLook(s, height, this.look);
+    const filter = stageColorFilter(look, this.reducedFlash);
+    if (filter !== this.shownFilter) {
+      this.shownFilter = filter;
+      this.stage.style.filter = filter;
+    }
+    // When integrated HDR backdrop owns wash, vignette & behind-lane HDR flash, skip those DOM layers
     if (!this.gpuPost) {
       const wash = clamp01(s.wash) * WASH_MAX;
-      if (Math.abs(wash - shown.wash) > EPS / 4) {
+      if (Math.abs(wash - shown.wash) > EPS / 4 || (wash === 0 && shown.wash !== 0)) {
         shown.wash = wash;
-        this.wash.style.opacity = wash.toFixed(3);
+        this.wash.style.opacity = wash === 0 ? '0' : wash.toFixed(3);
       }
       const vignette = clamp01(s.vignette) * VIGNETTE_MAX;
-      if (Math.abs(vignette - shown.vignette) > EPS) {
+      if (Math.abs(vignette - shown.vignette) > EPS || (vignette === 0 && shown.vignette !== 0)) {
         shown.vignette = vignette;
-        this.vignette.style.opacity = vignette.toFixed(3);
+        this.vignette.style.opacity = vignette === 0 ? '0' : vignette.toFixed(3);
       }
     }
     const lines = clamp01(s.lines);
     const turn = lines > 0.01 ? Math.floor(perfNow / LINES_STEP_MS) : -1;
-    if (Math.abs(lines - shown.lines) > EPS || turn !== shown.linesTurn) {
+    if (Math.abs(lines - shown.lines) > EPS || (lines === 0 && shown.lines !== 0) || turn !== shown.linesTurn) {
       shown.lines = lines;
       shown.linesTurn = turn;
-      this.lines.style.opacity = (0.8 * lines).toFixed(3);
+      this.lines.style.opacity = lines === 0 ? '0' : (0.8 * lines).toFixed(3);
       if (turn >= 0) this.lines.style.transform = `translate(-50%, -50%) rotate(${((turn * 47) % 360).toFixed(0)}deg) scale(${(1.25 - 0.2 * lines).toFixed(3)})`;
     }
     const bars = clamp01(s.letterbox);
-    if (Math.abs(bars - shown.bars) > EPS) {
+    if (Math.abs(bars - shown.bars) > EPS || (bars === 0 && shown.bars !== 0)) {
       shown.bars = bars;
       this.top.style.transform = `translateY(${(-100 * (1 - bars)).toFixed(2)}%)`;
       this.bottom.style.transform = `translateY(${(100 * (1 - bars)).toFixed(2)}%)`;
     }
     const flash = clamp01(s.flash);
-    if (Math.abs(flash - shown.flash) > EPS || (flash > 0 && s.flashTone !== shown.flashTone)) {
+    if (Math.abs(flash - shown.flash) > EPS || (flash === 0 && shown.flash !== 0) || (flash > 0 && s.flashTone !== shown.flashTone)) {
       if (s.flashTone !== shown.flashTone) {
         shown.flashTone = s.flashTone;
         const light = s.flashTone > 0.5 ? `color-mix(in srgb, ${this.colors.accent} 55%, #fff)` : '#fff';
@@ -207,12 +233,13 @@ export class StageLayers {
         this.flashBack.style.background = light;
       }
       shown.flash = flash;
-      this.flashBack.style.opacity = this.gpuPost ? '0' : Math.min(1, flash * 1.5).toFixed(3);
-      this.flash.style.opacity = (flash * (this.gpuPost ? FLASH_OVER_HDR : FLASH_OVER)).toFixed(3);
+      this.flashBack.style.opacity = this.gpuPost || flash === 0 ? '0' : Math.min(1, flash * 1.5).toFixed(3);
+      this.flash.style.opacity = flash === 0 ? '0' : (flash * (this.gpuPost ? FLASH_OVER_HDR : FLASH_OVER)).toFixed(3);
     }
   }
 
   dispose(): void {
+    this.stage.style.filter = '';
     for (const el of [this.wash, this.vignette, this.lines, this.top, this.bottom, this.flash, this.flashBack]) el.remove();
   }
 }

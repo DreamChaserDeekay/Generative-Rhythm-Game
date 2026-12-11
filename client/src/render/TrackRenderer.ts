@@ -849,6 +849,11 @@ export class TrackRenderer {
   private readonly stillMotion: boolean;
   private readonly post: PostPipeline;
   private backdropPass: StageBackdropPass | null = null;
+  /** Dedicated 1/2-res additive HDR bloom emitter scene (light sources only; never notes or gears). */
+  private readonly bloomScene = new THREE.Scene();
+  private readonly bloomStripTex: THREE.Texture;
+  private readonly bloomRadialPool: MeshPool;
+  private readonly bloomStripPool: MeshPool;
   private readonly defaultWash: readonly [number, number, number] = [0.22, 0.89, 1];
   private readonly postParams: PostFrameParams = {
     stage: null,
@@ -862,6 +867,8 @@ export class TrackRenderer {
     perfNow: 0,
     moving: false,
   };
+  /** Cached dataset telemetry values so DOM attributes are written only when they change. */
+  private readonly lastPostData = { chroma: '', invert: '', flash: '', backdropPx: '' };
   private readonly barLines: boolean;
   private readonly fitWidth: number | null;
   private readonly noteGeometry: THREE.BufferGeometry;
@@ -969,11 +976,9 @@ export class TrackRenderer {
   private judgeFit = 1;
   /** Where HIDDEN+ cuts the notes off (z), or null while it is off: the deck does (see setCovers). */
   private hiddenCut: number | null = null;
-  /** The judge line's glow, its core, and their materials. */
+  /** The judge line's glow, and its material. */
   private readonly judgeGlow: THREE.Mesh;
   private readonly judgeGlowMaterial: THREE.MeshBasicMaterial;
-  private judgeCoreMaterial!: THREE.MeshBasicMaterial;
-  private judgeCoreBaseColor!: THREE.Color;
   /** A gear's frame looks otherwise in FEVER: each border's material with its picture at rest and lit. */
   private readonly borderMaps: [THREE.MeshBasicMaterial, THREE.Texture, THREE.Texture][] = [];
   /**
@@ -1158,9 +1163,36 @@ export class TrackRenderer {
           delete this.pageCanvas.dataset.stagePicture;
         }
         this.syncPostTelemetry();
-        this.applyHdrEmissive();
         options.onPostQualityChange?.(q, this.post.active);
       },
+    });
+    this.bloomStripTex = this.own(linearFadeTexture());
+    this.bloomRadialPool = new MeshPool(this.bloomScene, () => {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.glowTexture,
+        color: 0xffffff,
+        transparent: true,
+        opacity: 1,
+        blending: THREE.AdditiveBlending,
+        depthTest: false,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      return new THREE.Mesh(this.flatGeometry, mat);
+    });
+    this.bloomStripPool = new MeshPool(this.bloomScene, () => {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.bloomStripTex,
+        color: 0xffffff,
+        transparent: true,
+        opacity: 1,
+        blending: THREE.AdditiveBlending,
+        depthTest: false,
+        depthWrite: false,
+        toneMapped: false,
+        clippingPlanes: this.clipPlanes,
+      });
+      return new THREE.Mesh(this.flatGeometry, mat);
     });
     // (for the desktop app's log of a lost graphics process, with what tell keeps here)
     canvas.dataset.skin = `${this.style.deck}/${this.style.note}/${this.style.hit}`;
@@ -1177,7 +1209,6 @@ export class TrackRenderer {
     this.judgeGlow = this.buildJudgementLine();
     this.judgeGlowMaterial = this.judgeGlow.material as THREE.MeshBasicMaterial;
     this.syncPostTelemetry();
-    this.applyHdrEmissive();
     this.buildBeams();
 
     const coverWidth = this.geometry.width + 0.34;
@@ -1265,7 +1296,7 @@ export class TrackRenderer {
    */
   private warm(): void {
     this.trail.note('warm');
-    for (const pool of [this.notePool, this.bodyPool, this.endPool, this.barPool, this.sideBodyPool, this.sidePool]) pool.prime();
+    for (const pool of [this.notePool, this.bodyPool, this.endPool, this.barPool, this.sideBodyPool, this.sidePool, this.bloomRadialPool, this.bloomStripPool]) pool.prime();
     const seen = new Set<THREE.Texture>();
     const take = (texture: THREE.Texture | null | undefined) => {
       const image = texture?.image as { complete?: boolean; width?: number } | null | undefined;
@@ -1286,6 +1317,7 @@ export class TrackRenderer {
     for (const texture of this.ownedTextures) take(texture);
     this.renderer.compile(this.scene, this.camera);
     this.renderer.compile(this.stageScene, this.stageCamera);
+    if (this.post.active) this.renderer.compile(this.bloomScene, this.camera);
     if (this.backdropPass) this.renderer.compile(this.backdropPass.scene, this.backdropPass.camera);
     this.post.warm(this.renderer);
   }
@@ -1313,25 +1345,221 @@ export class TrackRenderer {
       this.pageCanvas.dataset.stagePicture = name;
       options.onPicture?.(name);
     };
-    this.backdropPass = new StageBackdropPass({ ...options, onPicture });
+    this.backdropPass = new StageBackdropPass({ ...options, still: this.stillMotion, onPicture });
     this.pageCanvas.dataset.stageBackdrop = 'on';
     this.pageCanvas.dataset.stagePicture = this.backdropPass.pictureKind;
-  }
-
-  /** Selective HDR emissive boost for light sources (1 when HDR post-fx is bypassed/off, leaving SDR untouched). */
-  private hdrGain(base: number): number {
-    if (!this.post.active) return 1;
-    return 1 + (base - 1) * this.post.profile.emissiveScale * (this.reducedFlash ? 0.45 : 1);
-  }
-
-  private applyHdrEmissive(): void {
-    if (!this.judgeCoreMaterial || !this.judgeCoreBaseColor) return;
-    this.judgeCoreMaterial.color.copy(this.judgeCoreBaseColor).multiplyScalar(this.hdrGain(2.25));
   }
 
   private syncPostTelemetry(): void {
     this.pageCanvas.dataset.postFx = this.post.mode;
     this.pageCanvas.dataset.fxQuality = this.post.profile.quality;
+    const bp = this.post.backdropResolution;
+    if (bp !== this.lastPostData.backdropPx) {
+      this.lastPostData.backdropPx = bp;
+      if (bp) this.pageCanvas.dataset.backdropPx = bp;
+      else delete this.pageCanvas.dataset.backdropPx;
+    }
+  }
+
+  /** Emits a radial additive HDR glow into `bloomScene` (linear space, zero allocation). */
+  private emitRadialBloom(x: number, y: number, z: number, sx: number, sz: number, color: THREE.Color | number, energy: number): void {
+    if (energy <= 0.008) return;
+    const mesh = this.bloomRadialPool.next();
+    mesh.position.set(x, y, z);
+    mesh.scale.set(sx, 1, sz);
+    const mat = mesh.material as THREE.MeshBasicMaterial;
+    if (typeof color === 'number') mat.color.setHex(color);
+    else mat.color.copy(color);
+    mat.color.multiplyScalar(energy);
+    mat.opacity = 1;
+  }
+
+  /** Emits a linear-fade strip HDR glow along the track into `bloomScene` (respects SUDDEN+/HIDDEN+). */
+  private emitStripBloom(x: number, y: number, z: number, sx: number, sz: number, color: THREE.Color | number, energy: number): void {
+    if (energy <= 0.008 || sz <= 0.01) return;
+    const mesh = this.bloomStripPool.next();
+    mesh.position.set(x, y, z);
+    mesh.scale.set(sx, 1, sz);
+    const mat = mesh.material as THREE.MeshBasicMaterial;
+    if (typeof color === 'number') mat.color.setHex(color);
+    else mat.color.copy(color);
+    mat.color.multiplyScalar(energy);
+    mat.opacity = 1;
+  }
+
+  /**
+   * Populates the dedicated 1/2-res HDR `bloomScene` strictly from active light emitters
+   * (judge line, shimmers, hits, line/side flashes, holds, flows, beams, intro flares).
+   * Notes, gears, floor, lane tints, bar lines, and covers are NEVER added here -> 0/255 SDR bloom bleed.
+   */
+  private populateBloomScene(): void {
+    this.bloomRadialPool.begin();
+    this.bloomStripPool.begin();
+    const scale = this.post.profile.emissiveScale * (this.reducedFlash ? 0.45 : 1);
+    if (scale <= 0.001) {
+      this.bloomRadialPool.end();
+      this.bloomStripPool.end();
+      return;
+    }
+
+    // 1) Judge line neon core glow & specular shimmers (subtle tight laser glow right along the line)
+    if (this.judgeGroup.visible) {
+      const lineScaleX = this.judgeGroup.scale.x;
+      this.emitRadialBloom(
+        0,
+        LINE_Y,
+        this.judgeZ,
+        this.geometry.width * 1.04 * lineScaleX,
+        0.24 * this.judgeFit,
+        this.judgeGlowMaterial.color,
+        0.34 * scale,
+      );
+      for (const shine of this.judgeShines) {
+        if (!shine.visible) continue;
+        const sm = shine.material as THREE.MeshBasicMaterial;
+        if (sm.opacity <= 0.01) continue;
+        this.emitRadialBloom(
+          shine.position.x * lineScaleX,
+          LINE_Y,
+          this.judgeZ,
+          shine.scale.x * 1.15 * lineScaleX,
+          0.32 * this.judgeFit,
+          sm.color,
+          0.62 * sm.opacity * scale,
+        );
+      }
+    }
+
+    // 2) Active hit bursts (rich saturated neon aura around crisp SDR hit bursts)
+    for (const h of this.hits) {
+      if (!h.mesh.visible || h.material.opacity <= 0.01) continue;
+      this.emitRadialBloom(
+        h.mesh.position.x,
+        0.03,
+        h.mesh.position.z,
+        h.mesh.scale.x * 0.62,
+        h.mesh.scale.z * 0.62,
+        h.material.color,
+        1.45 * h.material.opacity * scale,
+      );
+    }
+
+    // 3) Judge line hit flashes (horizontal lane impact flare)
+    for (const f of this.lineFlashes) {
+      if (!f || !f.mesh.visible || f.material.opacity <= 0.01) continue;
+      this.emitRadialBloom(
+        f.mesh.position.x,
+        0.03,
+        this.judgeZ,
+        f.mesh.scale.x * 1.35,
+        Math.min(f.mesh.scale.z * 0.48, 0.9 * this.stretch),
+        f.material.color,
+        1.75 * f.material.opacity * scale,
+      );
+    }
+
+    // 4) Side lane hit flashes & held side bands
+    for (const f of this.flashes) {
+      if (!f.mesh.visible || f.material.opacity <= 0.01) continue;
+      this.emitRadialBloom(
+        f.mesh.position.x,
+        0.03,
+        this.judgeZ,
+        f.mesh.scale.x * 1.05,
+        Math.min(f.mesh.scale.z * 0.55, 1.1 * this.stretch),
+        f.material.color,
+        1.25 * f.material.opacity * scale,
+      );
+    }
+    for (const b of this.bands) {
+      if (!b || !b.mesh.visible || b.material.opacity <= 0.01) continue;
+      this.emitRadialBloom(
+        b.mesh.position.x,
+        0.03,
+        this.judgeZ,
+        b.mesh.scale.x * 1.02,
+        Math.min(b.mesh.scale.z * 0.5, 0.9 * this.stretch),
+        b.material.color,
+        0.95 * b.material.opacity * scale,
+      );
+    }
+
+    // 5) Active held long-note glows & cores
+    for (const h of this.holds) {
+      if (!h.mesh.visible || h.material.opacity <= 0.01) continue;
+      this.emitRadialBloom(
+        h.mesh.position.x,
+        0.03,
+        this.judgeZ,
+        h.mesh.scale.x * 0.58,
+        h.mesh.scale.z * 0.58,
+        h.material.color,
+        0.95 * h.material.opacity * scale,
+      );
+    }
+    for (const c of this.holdCores) {
+      if (!c.mesh.visible || c.material.opacity <= 0.01) continue;
+      this.emitRadialBloom(
+        c.mesh.position.x,
+        0.03,
+        this.judgeZ,
+        c.mesh.scale.x * 0.65,
+        c.mesh.scale.z * 0.65,
+        c.material.color,
+        0.85 * c.material.opacity * scale,
+      );
+    }
+
+    // 6) Held long-note energy flows & pressed key beams (clipped by SUDDEN+/HIDDEN+)
+    this.flows.forEach((mesh, lane) => {
+      if (!mesh.visible) return;
+      const mat = mesh.material as THREE.MeshBasicMaterial;
+      if (mat.opacity <= 0.01) return;
+      this.emitStripBloom(
+        mesh.position.x,
+        0.024,
+        mesh.position.z,
+        mesh.scale.x * 1.15,
+        mesh.scale.z,
+        this.laneColors[lane],
+        0.7 * mat.opacity * scale,
+      );
+    });
+    this.beams.forEach((beam, lane) => {
+      if (!beam.visible) return;
+      const mat = beam.material as THREE.MeshBasicMaterial;
+      if (mat.opacity <= 0.01) return;
+      this.emitStripBloom(
+        beam.position.x,
+        0.015,
+        beam.position.z,
+        beam.scale.x * 1.05,
+        beam.scale.z,
+        this.laneColors[lane],
+        0.24 * mat.opacity * scale,
+      );
+    });
+
+    // 7) Intro stage lane flares
+    if (this.stageLanes) {
+      for (const s of this.stageLanes) {
+        if (!s.flare.visible) continue;
+        const fm = s.flare.material as THREE.MeshBasicMaterial;
+        if (fm.opacity <= 0.01) continue;
+        this.emitStripBloom(
+          s.flare.position.x,
+          0.025,
+          s.flare.position.z,
+          s.flare.scale.x,
+          s.flare.scale.z,
+          this.laneColors[s.lane],
+          1.15 * fm.opacity * scale,
+        );
+      }
+    }
+
+    this.bloomRadialPool.end();
+    this.bloomStripPool.end();
   }
 
   setCamera(preset: CameraPreset): void {
@@ -1418,6 +1646,7 @@ export class TrackRenderer {
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.cssWidth, this.cssHeight, false);
     this.post.resize(this.cssWidth, this.cssHeight, dpr);
+    this.syncPostTelemetry();
     this.layOwnCanvas();
     this.aspect = this.cssWidth / this.cssHeight;
     this.camera.aspect = this.aspect;
@@ -1666,25 +1895,11 @@ export class TrackRenderer {
 
         const postState = frame.post?.state ?? null;
         const hasBackdrop = this.backdropPass !== null && this.post.active && postState !== null;
-        if (this.post.active && this.post.beginScene(this.renderer, hasBackdrop)) {
+
+        if (this.post.active) {
           const end = this.trackEndNow();
           const cx = Math.min(2.5, Math.max(-1.5, end.x));
           const cy = 1 - Math.min(2.5, Math.max(-1.5, end.y));
-          if (hasBackdrop && this.backdropPass && postState) {
-            this.backdropPass.setCenter(end.x, end.y);
-            this.backdropPass.render(
-              this.renderer,
-              postState,
-              this.aspect,
-              perfNow,
-              frame.post?.moving ?? false,
-              this.post.profile.emissiveScale,
-            );
-          }
-          if (staged && !over) this.renderer.render(this.stageScene, this.stageCamera);
-          this.renderer.render(this.scene, this.camera);
-          if (over) this.renderer.render(this.stageScene, this.stageCamera);
-
           const p = this.postParams;
           p.stage = postState;
           p.washColor = frame.post?.washColor ?? this.defaultWash;
@@ -1696,10 +1911,64 @@ export class TrackRenderer {
           p.cssHeight = this.cssHeight;
           p.perfNow = perfNow;
           p.moving = frame.post?.moving ?? false;
-          this.post.finishScene(this.renderer, p);
-          this.pageCanvas.dataset.postChroma = String(this.post.lastChromaPx);
-          this.pageCanvas.dataset.postInvert = this.post.lastInvert ? '1' : '0';
-          this.pageCanvas.dataset.stageFlash = (postState?.flash ?? 0).toFixed(3);
+
+          // Step 1: Render integrated HDR backdrop (with backdrop-only shockwave) into capped backdropTarget
+          let drewBackdrop = false;
+          if (hasBackdrop && this.backdropPass && postState && this.post.beginBackdrop(this.renderer)) {
+            this.backdropPass.setCenter(end.x, end.y);
+            this.backdropPass.render(
+              this.renderer,
+              postState,
+              this.aspect,
+              perfNow,
+              p.moving,
+              this.post.profile.emissiveScale,
+            );
+            drewBackdrop = true;
+          }
+
+          // Step 2: Present bloomed HDR backdrop behind the 3D track, or clear transparent over DOM BGA/jacket
+          if (drewBackdrop) {
+            this.post.presentBackdrop(this.renderer, p);
+          } else {
+            this.renderer.setRenderTarget(null);
+            this.renderer.setClearColor(0x000000, 0);
+            this.renderer.clear();
+          }
+
+          // Step 3: Draw standees & 3D track/notes/gears DIRECTLY to screen (exact 1:1 native sRGB blending & MSAA)
+          if (staged && !over) this.renderer.render(this.stageScene, this.stageCamera);
+          this.renderer.render(this.scene, this.camera);
+          if (over) this.renderer.render(this.stageScene, this.stageCamera);
+
+          // Step 4..6: Render dedicated 3D bloomScene (light emitters only) -> Dual-Kawase -> Additive overlay
+          if (this.post.beginBloom(this.renderer)) {
+            this.populateBloomScene();
+            this.renderer.render(this.bloomScene, this.camera);
+            this.post.finishBloom(this.renderer, p);
+          }
+
+          // Write telemetry attributes only when values change (zero redundant DOM writes)
+          const chromaStr = String(this.post.lastChromaPx);
+          const invertStr = this.post.lastInvert ? '1' : '0';
+          const flashStr = (postState?.flash ?? 0).toFixed(3);
+          const bpStr = this.post.backdropResolution;
+          if (chromaStr !== this.lastPostData.chroma) {
+            this.lastPostData.chroma = chromaStr;
+            this.pageCanvas.dataset.postChroma = chromaStr;
+          }
+          if (invertStr !== this.lastPostData.invert) {
+            this.lastPostData.invert = invertStr;
+            this.pageCanvas.dataset.postInvert = invertStr;
+          }
+          if (flashStr !== this.lastPostData.flash) {
+            this.lastPostData.flash = flashStr;
+            this.pageCanvas.dataset.stageFlash = flashStr;
+          }
+          if (bpStr !== this.lastPostData.backdropPx) {
+            this.lastPostData.backdropPx = bpStr;
+            if (bpStr) this.pageCanvas.dataset.backdropPx = bpStr;
+          }
         } else {
           this.renderer.setRenderTarget(null);
           this.renderer.setClearColor(0x000000, 0);
@@ -1908,7 +2177,6 @@ export class TrackRenderer {
     this.post.resize(this.cssWidth, this.cssHeight, dpr);
     this.backdropPass?.onContextRestored();
     this.syncPostTelemetry();
-    this.applyHdrEmissive();
     this.layOwnCanvas();
     this.classWatch ??= new MutationObserver(() => this.layOwnCanvas());
     this.classWatch.observe(this.pageCanvas, { attributes: true, attributeFilter: ['class'] });
@@ -2025,9 +2293,7 @@ export class TrackRenderer {
       (s.shade.material as THREE.MeshBasicMaterial).opacity = dark;
       const flare = (stage.flare[s.lane] ?? 0) * STAGE_FLARE;
       s.flare.visible = flare > 0.004;
-      const flareMat = s.flare.material as THREE.MeshBasicMaterial;
-      flareMat.opacity = flare;
-      if (s.flare.visible) flareMat.color.setHex(this.laneColors[s.lane]).multiplyScalar(this.hdrGain(1.75));
+      (s.flare.material as THREE.MeshBasicMaterial).opacity = flare;
       // from the judge line, wherever 판정선 위치 has it
       s.flare.position.z = this.judgeZ - length / 2;
     }
@@ -2329,6 +2595,12 @@ export class TrackRenderer {
         if (obj instanceof THREE.Mesh && obj.geometry !== this.flatGeometry) obj.geometry.dispose();
       }
     });
+    this.bloomScene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((m: THREE.Material) => m.dispose());
+      }
+    });
     for (const cache of [this.noteMaterials, this.bodyMaterials, this.endMaterials, this.sideMaterials]) cache.forEach((m) => m.dispose());
     for (const m of this.staleMaterials) m.dispose();
     (this.deck.material as THREE.MeshBasicMaterial).map?.dispose();
@@ -2591,7 +2863,6 @@ export class TrackRenderer {
       const material = beam.material as THREE.MeshBasicMaterial;
       material.opacity = level;
       beam.visible = level > 0.01 && this.beamLength > 0;
-      if (beam.visible) material.color.setHex(this.laneColors[lane]).multiplyScalar(this.hdrGain(1.45));
     });
   }
 
@@ -2669,7 +2940,7 @@ export class TrackRenderer {
         band.mesh.scale.set(g.width * SIDE_SPAN, 1, depth);
         band.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (0.5 - SIDE_FLASH_LINE));
         band.material.color.setHex(this.laneColors[lane]);
-        band.material.opacity = (0.4 + 0.3 * kick) * dim * this.hdrGain(1.55);
+        band.material.opacity = (0.4 + 0.3 * kick) * dim;
       }
       if (core) {
         const book = this.art.hitBurst?.spec.flipbook;
@@ -2681,7 +2952,7 @@ export class TrackRenderer {
         core.mesh.scale.set(size, 1, size * this.stretch);
         core.mesh.position.set(g.x, 0.029, this.judgeZ + size * this.stretch * ((this.art.hitBurst?.spec.anchorY ?? 0.5) - 0.5));
         this.tinge(core.material, this.laneColors[lane]);
-        core.material.opacity = dim * (0.85 + 0.15 * kick) * this.hdrGain(1.5);
+        core.material.opacity = dim * (0.85 + 0.15 * kick);
       }
       if (sparks?.spec.layers && h.layers) {
         // each lane at another moment of the loop, so neighbouring lights do not move in step
@@ -2691,7 +2962,7 @@ export class TrackRenderer {
         h.mesh.scale.set(size * LAYER_ROOM, 1, depth * LAYER_ROOM);
         h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * ((sparks.spec.anchorY ?? 0.5) - 0.5));
         this.tinge(h.material, this.laneColors[lane]);
-        h.material.opacity = dim * this.hdrGain(1.45);
+        h.material.opacity = dim;
         return;
       }
       if (sparks?.spec.flipbook) {
@@ -2706,7 +2977,7 @@ export class TrackRenderer {
         h.mesh.scale.set(size, 1, depth);
         h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (anchor - 0.5));
         this.tinge(h.material, this.laneColors[lane]);
-        h.material.opacity = dim * this.hdrGain(1.45);
+        h.material.opacity = dim;
         return;
       }
       const sheet = this.hitSheet;
@@ -2722,7 +2993,7 @@ export class TrackRenderer {
       h.mesh.scale.set(across, 1, depth);
       h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (0.5 - sheet.centre));
       this.tinge(h.material, this.laneColors[lane]);
-      h.material.opacity = 0.75 * dim * this.hdrGain(1.45);
+      h.material.opacity = 0.75 * dim;
     });
   }
 
@@ -2742,7 +3013,7 @@ export class TrackRenderer {
       mesh.position.set(g.x, 0.023, (near + top) / 2);
       const material = mesh.material as THREE.MeshBasicMaterial;
       material.color.setHex(this.laneColors[lane]);
-      material.opacity = (this.reducedFlash ? this.artEffects.reducedFlashOpacity : 1) * this.hdrGain(1.55);
+      material.opacity = this.reducedFlash ? this.artEffects.reducedFlashOpacity : 1;
       // the picture runs along the track toward the line: v follows the world's z, shifted with time
       const run = (FLOW_SPEED * frame.timeMs) / 1000;
       const pos = mesh.geometry.getAttribute('position');
@@ -2811,7 +3082,7 @@ export class TrackRenderer {
     f.mesh.scale.set(g.width, 1, depth);
     f.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (0.5 - FLASH_LINE));
     // (the light is added in linear light: a third of it still looks more than half as bright, so it falls fast)
-    f.material.opacity = FLASH_GAIN * (1 - p) ** 3 * this.hdrGain(2.15);
+    f.material.opacity = FLASH_GAIN * (1 - p) ** 3;
   }
 
   /** A lane's flash on the judge line (lineFlash): one picture for all, no frames. */
@@ -2863,7 +3134,7 @@ export class TrackRenderer {
     const depth = this.flashDepth * (1 + 0.3 * p) * this.stretch;
     f.mesh.scale.set(g.width * SIDE_SPAN, 1, depth);
     f.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (0.5 - SIDE_FLASH_LINE));
-    f.material.opacity = dim * (1 - p) * this.hdrGain(1.75);
+    f.material.opacity = dim * (1 - p);
   }
 
   /** The flash lying across a half at the judge line (a side lane's hit or hold over the keys): one picture for all, no frames. */
@@ -2913,7 +3184,7 @@ export class TrackRenderer {
       // the judge line crosses the sheet at its anchor (the middle unless it says)
       h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * ((burst?.spec.anchorY ?? 0.5) - 0.5));
       // the sheet fades by itself; its last frames fade out too, so the effect does not cut off
-      h.material.opacity = dim * h.gain * Math.min(1, (1 - p) / 0.3) * this.hdrGain(1.65);
+      h.material.opacity = dim * h.gain * Math.min(1, (1 - p) / 0.3);
       return;
     }
     const sheet = this.hitSheet as EffectSheet;
@@ -2924,7 +3195,7 @@ export class TrackRenderer {
     const depth = sheet.size[1] * w * HIT_SIZE * scale * this.stretch;
     h.mesh.scale.set(across, 1, depth);
     h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (0.5 - sheet.centre));
-    h.material.opacity = dim * h.gain * this.hdrGain(1.65);
+    h.material.opacity = dim * h.gain;
   }
 
   /** A hit drawn from layers (layerFx.ts): as large as a sheet's, in a quad LAYER_ROOM larger for its layers to grow into. */
@@ -2942,7 +3213,7 @@ export class TrackRenderer {
     const depth = size * this.stretch;
     h.mesh.scale.set(size * LAYER_ROOM, 1, depth * LAYER_ROOM);
     h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * ((spec.anchorY ?? 0.5) - 0.5));
-    h.material.opacity = dim * h.gain * this.hdrGain(1.65);
+    h.material.opacity = dim * h.gain;
   }
 
   /**
@@ -3065,7 +3336,7 @@ export class TrackRenderer {
       // within the line: its glow never spills past the line's ends
       shine.position.x = s.dir * (run - 0.5) * (this.geometry.width - s.length * 0.7);
       const material = shine.material as THREE.MeshBasicMaterial;
-      material.color.copy(glow.color).multiplyScalar(this.hdrGain(1.95));
+      material.color.copy(glow.color);
       material.opacity = (calm ? 0.2 * s.peak : s.peak) * Math.sin(Math.PI * run);
     });
   }
@@ -3288,10 +3559,8 @@ export class TrackRenderer {
     line.position.set(0, LINE_Y, 0);
     line.renderOrder = 9.5;
     this.judgeGroup.add(line);
-    // a light core down the line's middle: it reads as lit, not painted (emits linear HDR into Selective Bloom when active)
-    this.judgeCoreBaseColor = new THREE.Color(hex(j.core));
-    this.judgeCoreMaterial = new THREE.MeshBasicMaterial({ color: this.judgeCoreBaseColor.clone(), transparent: true, depthWrite: false });
-    const core = new THREE.Mesh(this.flatGeometry, this.judgeCoreMaterial);
+    // a light core down the line's middle: it reads as lit, not painted
+    const core = new THREE.Mesh(this.flatGeometry, new THREE.MeshBasicMaterial({ color: hex(j.core), transparent: true, depthWrite: false }));
     core.scale.set(width, 1, j.height * 0.28 * PX);
     core.position.set(0, LINE_Y, 0);
     core.renderOrder = 9.52;

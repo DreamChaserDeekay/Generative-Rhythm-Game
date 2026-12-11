@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FILTER_REST, filterSat, stageLook } from './layers';
+import { FILTER_REST, filterSat, stageColorFilter, stageLook } from './layers';
 
 describe('the play’s colour, however it is shown', () => {
   it('is plain through the quiet scenes’ looks, and comes in from nothing beyond them', () => {
@@ -25,5 +25,14 @@ describe('the play’s colour, however it is shown', () => {
     const out = { sat: 1, invert: false, chroma: 0 };
     expect(stageLook({ sat: 0.5, invert: true, chroma: 6 }, 1080, out)).toBe(out);
     expect(out).toEqual({ sat: filterSat(0.5), invert: true, chroma: 6 });
+  });
+
+  it('builds a lightweight compositor CSS color filter only outside FILTER_REST (never SVG url()), and blocks invert under reducedFlash', () => {
+    expect(stageColorFilter({ sat: 1, invert: false })).toBe('');
+    expect(stageColorFilter({ sat: 0.35, invert: false })).toBe('saturate(0.35)');
+    expect(stageColorFilter({ sat: 1.6, invert: true })).toBe('saturate(1.60) invert(1) hue-rotate(180deg)');
+    expect(stageColorFilter({ sat: 1, invert: true }, true)).toBe('');
+    expect(stageColorFilter({ sat: 0.35, invert: true }, true)).toBe('saturate(0.35)');
+    expect(stageColorFilter({ sat: 1.6, invert: true })).not.toContain('url(');
   });
 });
