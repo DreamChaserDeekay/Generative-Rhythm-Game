@@ -9,6 +9,8 @@ import { HitVfxSystem, MISS_COLOR, type HitGrade } from './hitVfx';
 import { JudgeRippleFx } from './judgeRippleFx';
 import { CyberStage3D, type CyberStageStats } from './cyberStage';
 import { FxRibbon3D, type FxVisualStats } from './fxRibbon3d';
+import { CinematicFx3D, feverTierOf, type CinematicFxStats, type EndingCinematicState } from './cinematicFx';
+import { createEmblemTextures, type EmblemTextureSet } from './emblemTextures';
 import { createKeyBeamMaterial } from './keyBeamFx';
 import { createVfxTextures, type VfxTextureSet } from './vfxTextures';
 import type { AudioReactorFrame } from '../audio/audioReactor';
@@ -386,6 +388,8 @@ export interface TrackFrame {
   camera?: CameraPoseFx;
   /** A play's start or end as it shows on the track (absent: the track as it plays). */
   stage?: StageFrame;
+  /** Phase 5 ending / TRACK CRASH cinematic state (absent/null during normal gameplay). */
+  ending?: EndingCinematicState | null;
   /** Stage show + backdrop state fed into the unified HDR post-processing pipeline. */
   post?: PostStageFrame;
 }
@@ -877,6 +881,9 @@ export class TrackRenderer {
   private readonly cyberStage: CyberStage3D;
   /** Phase 4 3D side FX energy ribbons & outer plasma arcs synchronized to `FxRack.visualAt`. */
   private readonly fxRibbon: FxRibbon3D;
+  /** Phase 5 Gemini 2K emblem masks & 3D cinematics (milestones, FEVER shock/x2-x5 crests, clear/FC/AP, TRACK CRASH shatter). */
+  private readonly emblemTextures: EmblemTextureSet;
+  private readonly cinematicFx: CinematicFx3D;
   private readonly beamMats: THREE.RawShaderMaterial[] = [];
   private clipFarWorldZ = -1e4;
   private clipNearWorldZ = 1e4;
@@ -904,6 +911,8 @@ export class TrackRenderer {
     stageArch: '',
     stageWarp: '',
     fxVisual: '__unset__',
+    feverTier: '__unset__',
+    cinematic: '__unset__',
   };
   private readonly barLines: boolean;
   private readonly fitWidth: number | null;
@@ -1254,6 +1263,19 @@ export class TrackRenderer {
       reducedFlash: this.reducedFlash,
       still: this.stillMotion,
     });
+    this.emblemTextures = createEmblemTextures();
+    this.cinematicFx = new CinematicFx3D(
+      {
+        trackWidth: this.geometry.width,
+        trackLength: this.geometry.length,
+        reducedFlash: this.reducedFlash,
+        still: this.stillMotion,
+      },
+      this.vfxTextures,
+      this.emblemTextures,
+    );
+    this.scene.add(this.cinematicFx.sceneGroup);
+    this.bloomScene.add(this.cinematicFx.bloomGroup);
     // (for the desktop app's log of a lost graphics process, with what tell keeps here)
     canvas.dataset.skin = `${this.style.deck}/${this.style.note}/${this.style.hit}`;
     setActiveTrail(this.trail);
@@ -1376,6 +1398,7 @@ export class TrackRenderer {
     }
     for (const texture of this.ownedTextures) take(texture);
     for (const texture of [this.vfxTextures.noise, this.vfxTextures.flow, this.vfxTextures.ring, this.vfxTextures.flare]) take(texture);
+    for (const texture of [this.emblemTextures.fever, this.emblemTextures.milestone, this.emblemTextures.clear, this.emblemTextures.crash]) take(texture);
     this.renderer.compile(this.scene, this.camera);
     this.renderer.compile(this.stageScene, this.stageCamera);
     if (this.post.active) this.renderer.compile(this.bloomScene, this.camera);
@@ -1859,6 +1882,22 @@ export class TrackRenderer {
     this.judgeRipple.reset();
     this.cyberStage.reset();
     this.fxRibbon.reset();
+    this.cinematicFx.reset();
+  }
+
+  /** Fires a Phase 5 outer-arena 3D combo milestone light burst (50/100/200/500/1000+). */
+  triggerComboMilestone(milestone: number, perfNow = performance.now()): boolean {
+    return this.cinematicFx.triggerMilestone(milestone, perfNow);
+  }
+
+  /** Fires a Phase 5 3D hollow FEVER activation shockwave for multiplier x2..x5. */
+  triggerFeverShock(multiplier: number, perfNow = performance.now()): boolean {
+    return this.cinematicFx.triggerFeverShock(feverTierOf(true, multiplier), perfNow);
+  }
+
+  /** Telemetry snapshot of Phase 5 3D cinematics (for verification/tests). */
+  get cinematicStats(): CinematicFxStats {
+    return this.cinematicFx.stats;
   }
 
   /** Telemetry snapshot of Phase 4 3D side FX energy ribbons & plasma arcs (for verification/tests). */
@@ -2040,6 +2079,7 @@ export class TrackRenderer {
 
         const postState = frame.post?.state ?? null;
         const hasBackdrop = this.backdropPass !== null && this.post.active && postState !== null;
+        const feverTier = feverTierOf(frame.fever.active, frame.fever.multiplier);
 
         this.cyberStage.update(
           postState,
@@ -2050,6 +2090,7 @@ export class TrackRenderer {
           this.post.active,
           this.post.profile.emissiveScale,
           this.post.profile.quality,
+          feverTier,
         );
         const cs = this.cyberStage.stats;
         const csState = cs.active ? 'on' : 'off';
@@ -2066,6 +2107,11 @@ export class TrackRenderer {
           this.lastPostData.stageWarp = csWarp;
           this.pageCanvas.dataset.stageWarp = csWarp;
         }
+        const ftStr = feverTier > 0 ? String(Math.max(2, Math.min(5, frame.fever.multiplier))) : '0';
+        if (ftStr !== this.lastPostData.feverTier) {
+          this.lastPostData.feverTier = ftStr;
+          this.pageCanvas.dataset.feverTier = ftStr;
+        }
 
         const fxVisual = frame.post?.fx ?? null;
         this.fxRibbon.update(fxVisual, perfNow, this.post.active, this.post.profile.emissiveScale, this.post.profile.quality);
@@ -2074,6 +2120,36 @@ export class TrackRenderer {
         if (fxTag !== this.lastPostData.fxVisual) {
           this.lastPostData.fxVisual = fxTag;
           this.pageCanvas.dataset.fxVisual = fxTag;
+        }
+
+        this.cinematicFx.update(
+          perfNow,
+          feverTier,
+          frame.stage,
+          frame.ending,
+          this.post.active,
+          this.post.profile.emissiveScale,
+          this.post.profile.quality,
+        );
+        const cin = this.cinematicFx.stats;
+        const cinTag = !cin.active
+          ? ''
+          : cin.shatterActive
+            ? 'crash'
+            : cin.endingKind !== 'none'
+              ? `end:${cin.endingKind}`
+              : cin.feverShockActive
+                ? `fever:x${Math.max(2, frame.fever.multiplier)}`
+                : cin.milestoneActive
+                  ? `milestone:t${cin.milestoneTier}`
+                  : cin.introActive
+                    ? 'intro'
+                    : cin.feverTier > 0
+                      ? `aura:x${Math.max(2, frame.fever.multiplier)}`
+                      : '';
+        if (cinTag !== this.lastPostData.cinematic) {
+          this.lastPostData.cinematic = cinTag;
+          this.pageCanvas.dataset.cinematic = cinTag;
         }
 
         if (this.post.active) {
@@ -2359,6 +2435,7 @@ export class TrackRenderer {
     this.post.resize(this.cssWidth, this.cssHeight, dpr);
     this.backdropPass?.onContextRestored();
     this.vfxTextures.onContextRestored();
+    this.emblemTextures.onContextRestored();
     this.syncPostTelemetry();
     this.layOwnCanvas();
     this.classWatch ??= new MutationObserver(() => this.layOwnCanvas());
@@ -2775,6 +2852,7 @@ export class TrackRenderer {
     this.judgeRipple.dispose();
     this.cyberStage.dispose();
     this.fxRibbon.dispose();
+    this.cinematicFx.dispose();
     this.scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Sprite) {
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -2797,6 +2875,7 @@ export class TrackRenderer {
     this.glowTexture.dispose();
     this.ownedTextures.forEach((t) => t.dispose());
     this.vfxTextures.dispose();
+    this.emblemTextures.dispose();
     disposeSkinArt(this.artSource);
     this.backdropPass?.dispose();
     this.backdropPass = null;

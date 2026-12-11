@@ -3221,3 +3221,20 @@
 | `vfx/vfx_flare.png` | 가로로 긴 렌즈 플레어(육각 별빛 · 줄기) | 1 / 1 | 16:9 · 2K → 2720×1530 흑백 | 3210 | `d7a14ed35b61600e…` |
 | `vfx/vfx_noise.png` | 플라스마 구름과 커스틱 실선 | 1 / 1 | 1:1 · 2K → 2048×2048 흑백 | 3195 | `673d5140c72415bd…` |
 | `vfx/vfx_flow.png` | 위로 흐르는 빛의 리본 | 1 / 1 | 1:1 · 2K → 2048×2048 흑백 | 3372 | `da4b390e8b7c408c…` |
+
+## Phase 5 시네마틱 엠블럼 마스크 (`emblems/`, 2026-12-12)
+
+Phase 5 시네마틱 연출(FEVER 컷인·단계 진화 3D 문양, 콤보 마일스톤 외곽 오라, CLEAR·MAX COMBO·ALL PERFECT 피날레 헤일로, TRACK CRASH 파쇄 경고 문양)에 쓰이는 흑백 알파/발광 마스크 4장입니다.
+
+- 모델: Vertex AI `gemini-nano-banana-3`(사용자의 `GOOGLE_API_KEY`, 프로젝트는 `GOOGLE_CLOUD_PROJECT`), 1:1 · 2K.
+- 만드는 도구: `scripts/assets/make_emblems.py make <이름>`(임시 후보는 `assets-src/emblems/_tries/`, 저장소 제외) → `pick <이름> <번호>`가 고른 원본을 2048×2048 흑백 PNG로 `assets-src/emblems/`에 저장하고 `picks.json`에 프롬프트 전문 · 토큰 사용량 · SHA-256을 기록.
+- 게임 그림: `scripts/assets/build_emblems.py` → `client/public/emblems/<이름>.webp`(512×512 RGBA, RGB=정규화 휘도·A=동일 알파 마스크, 외곽 `r > 0.85` 검정 페더링으로 WebGL2 가산 셰이더와 CSS `mask-image` 양쪽에서 경계 이음매 없음) + `manifest.json`. 원본이 없으면 `--procedural` 결정적 기하 대체본으로 빌드.
+- 프롬프트에 다른 게임·회사·작가 이름 및 참조 이미지를 전혀 쓰지 않았습니다(전문은 `make_emblems.py`와 `emblems/picks.json`).
+- 생성 4회(4종 1회씩), 합계 12,123토큰. 4종 모두 첫 시도를 선정했습니다(완전 대칭, 순수 검정 배경, 글자·워터마크·잘림 없음).
+
+| 파일 | 무엇 | 고른 것 / 시도 | 요청 → 저장 | 토큰 | 받은 파일 SHA-256 |
+|---|---|---|---|---|---|
+| `emblems/emblem_fever.png` | FEVER 컷인 · x2~x5 무대 날개 육각 가속 문양 | 1 / 1 | 1:1 · 2K → 2048×2048 흑백 | 3718 | `66099ebca8a4b46e…` |
+| `emblems/emblem_milestone.png` | 50~1000 콤보 마일스톤 8각 결정 성광 문양 | 1 / 1 | 1:1 · 2K → 2048×2048 흑백 | 2811 | `727fef84793fd796…` |
+| `emblems/emblem_clear.png` | CLEAR · MAX COMBO · ALL PERFECT 월계수 헤일로 문양 | 1 / 1 | 1:1 · 2K → 2048×2048 흑백 | 2731 | `f7c5bd68e858e945…` |
+| `emblems/emblem_crash.png` | TRACK CRASH 파쇄 육각 균열 문양 | 1 / 1 | 1:1 · 2K → 2048×2048 흑백 | 2863 | `455a0608ae570c05…` |

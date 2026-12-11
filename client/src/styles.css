@@ -8488,3 +8488,196 @@ button.key-cap.clash:hover:not(:disabled) {
 .pack-warning {
   color: #ffd27a;
 }
+
+
+/* ── Phase 5: Judgment Metallic/Holographic Glint, Combo Milestone Ring, FEVER Cut-in & Emblem Aura ── */
+
+.hud-judge-text {
+  position: relative;
+  display: inline-block;
+}
+
+/* Compositor-only metallic / holographic diagonal glint blade sweeping across judgement typography */
+.hud-judge-glint {
+  position: absolute;
+  inset: -0.15em -0.25em;
+  pointer-events: none;
+  opacity: 0;
+  mix-blend-mode: screen;
+  will-change: transform, opacity;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.08) 32%,
+    rgba(255, 255, 255, 0.92) 50%,
+    rgba(255, 255, 255, 0.08) 68%,
+    transparent 100%
+  );
+}
+
+.hud-judge[data-grade='max100'] .hud-judge-glint {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(78, 242, 255, 0.25) 24%,
+    rgba(255, 255, 255, 0.96) 46%,
+    rgba(255, 214, 92, 0.78) 60%,
+    rgba(196, 104, 255, 0.3) 76%,
+    transparent 100%
+  );
+}
+
+.hud-judge[data-grade='max90'] .hud-judge-glint {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(130, 224, 255, 0.25) 30%,
+    rgba(244, 252, 255, 0.88) 50%,
+    rgba(130, 224, 255, 0.25) 70%,
+    transparent 100%
+  );
+}
+
+.hud-judge[data-grade='good'] .hud-judge-glint {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 222, 130, 0.45) 50%,
+    transparent 100%
+  );
+}
+
+/* Subtle metallic luminous polish on MAX 100% / MAX 90% without altering custom skin fills */
+.hud:not([data-fill]) .hud-judge[data-grade='max100'] .hud-judge-label {
+  text-shadow: 0 0 0.26em rgba(78, 242, 255, 0.55), 0 0 0.08em rgba(255, 246, 200, 0.75);
+}
+
+.hud:not([data-fill]) .hud-judge[data-grade='max90'] .hud-judge-label {
+  text-shadow: 0 0 0.18em rgba(120, 210, 255, 0.42);
+}
+
+.hud-combo {
+  position: relative;
+}
+
+.hud-combo-ring {
+  position: absolute;
+  top: 46%;
+  left: 50%;
+  width: 2.1em;
+  height: 2.1em;
+  border-radius: 50%;
+  border: 2px solid var(--milestone-col, #37e2ff);
+  box-shadow: 0 0 0.45em var(--milestone-col, #37e2ff), inset 0 0 0.35em var(--milestone-col, #37e2ff);
+  transform: translate(-50%, -50%) scale(0.55);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.hud-combo[data-milestone-tier='1'] { --milestone-col: #37e2ff; }
+.hud-combo[data-milestone-tier='2'] { --milestone-col: #ffd452; }
+.hud-combo[data-milestone-tier='3'] { --milestone-col: #c066ff; }
+.hud-combo[data-milestone-tier='4'] { --milestone-col: #ff5cb8; }
+.hud-combo[data-milestone-tier='5'] { --milestone-col: #e8fcff; }
+
+/* Arcade FEVER activation shockwave cut-in banner (positioned high at top 14%, clear of lower note reading zone) */
+.hud-fever-cutin {
+  --cutin: #37e2ff;
+  --cutin-sec: #2a88ff;
+  position: absolute;
+  top: 14%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55em;
+  padding: 0.24em 1.25em 0.24em 0.85em;
+  font-family: var(--hud-font), var(--font-display);
+  font-size: calc(20px * var(--hud-scale));
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 0.16em;
+  color: #ffffff;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(6, 12, 28, 0.78) 14%,
+    color-mix(in srgb, var(--cutin) 26%, rgba(6, 12, 28, 0.84)) 50%,
+    rgba(6, 12, 28, 0.78) 86%,
+    transparent 100%
+  );
+  border-top: 1.5px solid color-mix(in srgb, var(--cutin) 85%, transparent);
+  border-bottom: 1.5px solid color-mix(in srgb, var(--cutin-sec) 85%, transparent);
+  text-shadow: 0 0 0.4em var(--cutin);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 4;
+  will-change: transform, opacity;
+}
+
+.hud-fever-cutin.show {
+  visibility: visible;
+}
+
+.hud-fever-cutin.x2 { --cutin: #37e2ff; --cutin-sec: #2a88ff; }
+.hud-fever-cutin.x3 { --cutin: #b466ff; --cutin-sec: #37e2ff; }
+.hud-fever-cutin.x4 { --cutin: #ffcf48; --cutin-sec: #ff70b8; }
+.hud-fever-cutin.x5 { --cutin: #eafbff; --cutin-sec: #ffcf48; }
+
+.hud-fever-cutin-emblem {
+  display: inline-block;
+  width: 2.1em;
+  height: 2.1em;
+  flex-shrink: 0;
+  background: linear-gradient(135deg, #ffffff 15%, var(--cutin) 55%, var(--cutin-sec) 100%);
+  -webkit-mask: var(--emblem-fever) center / contain no-repeat;
+  mask: var(--emblem-fever) center / contain no-repeat;
+}
+
+.hud-fever-cutin-mult {
+  font-size: 1.32em;
+  color: var(--cutin);
+  letter-spacing: 0.06em;
+}
+
+/* Gemini 2K emblem halo behind end lamps (clear/maxcombo/perfect -> emblem_clear, crashed -> emblem_crash) */
+.hud-lamp-emblem {
+  display: none;
+  width: 2.8em;
+  height: 2.8em;
+  opacity: 0.28;
+  pointer-events: none;
+  background: radial-gradient(circle, #ffffff 12%, var(--lamp, #37e2ff) 72%);
+  -webkit-mask: var(--emblem-clear) center / contain no-repeat;
+  mask: var(--emblem-clear) center / contain no-repeat;
+}
+
+.hud-lamp.show:not(.aided):not(.failed) .hud-lamp-emblem {
+  display: block;
+  animation: lamp-emblem-rise 0.65s cubic-bezier(0.2, 0.85, 0.3, 1) both;
+}
+
+.hud-lamp.show.failed.crashed .hud-lamp-emblem {
+  display: block;
+  opacity: 0.34;
+  background: radial-gradient(circle, #ff7096 20%, #8c52ff 85%);
+  -webkit-mask: var(--emblem-crash) center / contain no-repeat;
+  mask: var(--emblem-crash) center / contain no-repeat;
+}
+
+@keyframes lamp-emblem-rise {
+  from { opacity: 0; transform: scale(0.72); }
+  to { opacity: 0.28; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-judge-glint,
+  .hud-combo-ring {
+    display: none;
+  }
+  .hud-lamp.show .hud-lamp-emblem {
+    animation: none;
+  }
+}

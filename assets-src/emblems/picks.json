@@ -1,0 +1,130 @@
+{
+  "emblem_fever": {
+    "try": 1,
+    "model": "gemini-nano-banana-3",
+    "size": "2K",
+    "aspect": "1:1",
+    "stored": [
+      2048,
+      2048
+    ],
+    "raw_sha256": "66099ebca8a4b46efa600c5ca92a4b19f542ec34db22e75673ba2f08bad512ed",
+    "usage": {
+      "promptTokenCount": 252,
+      "candidatesTokenCount": 1680,
+      "totalTokenCount": 3718,
+      "trafficType": "ON_DEMAND",
+      "promptTokensDetails": [
+        {
+          "modality": "TEXT",
+          "tokenCount": 252
+        }
+      ],
+      "candidatesTokensDetails": [
+        {
+          "modality": "IMAGE",
+          "tokenCount": 1680
+        }
+      ],
+      "thoughtsTokenCount": 1786
+    },
+    "prompt": "A high-resolution symmetrical geometric graphic emblem mask on a pure solid black (#000000) background, designed as a WebGL/CSS alpha mask for a futuristic PC music game:\n- flat 2D orthographic front view, strictly centered, generous pure #000000 black margin on all four sides (emblem occupies roughly 72% of width and height so nothing touches or clips the borders);\n- pure crisp luminous white and light-grey vector-precision graphic lines and sharp faceted shapes on pure #000000 black (no colour tint: the shader applies colours);\n- razor-sharp optical precision, clean architectural line weights, zero film grain, zero noise, zero borders or square frames;\n- strictly no text, no letters, no numbers, no logos, no watermarks, no faces, no characters, no scenery.\n\nEmblem specification: A sleek futuristic winged accelerator crest with exact left-right symmetry. At the centre sits a hollow chamfered hexagonal ring flanked by sweeping layered angular cyber wings and sharp outward-pointing triple chevron blades extending left and right, accented with fine geometric orbital tick arcs above and below. Clean luminous white geometric precision on pure black.",
+    "at": "2026-12-12T06:23:25+0900"
+  },
+  "emblem_milestone": {
+    "try": 1,
+    "model": "gemini-nano-banana-3",
+    "size": "2K",
+    "aspect": "1:1",
+    "stored": [
+      2048,
+      2048
+    ],
+    "raw_sha256": "727fef84793fd796b2d67db30e4b3a97b925ef51d7360d067fbb291e5d690d0f",
+    "usage": {
+      "promptTokenCount": 240,
+      "candidatesTokenCount": 1680,
+      "totalTokenCount": 2811,
+      "trafficType": "ON_DEMAND",
+      "promptTokensDetails": [
+        {
+          "modality": "TEXT",
+          "tokenCount": 240
+        }
+      ],
+      "candidatesTokensDetails": [
+        {
+          "modality": "IMAGE",
+          "tokenCount": 1680
+        }
+      ],
+      "thoughtsTokenCount": 891
+    },
+    "prompt": "A high-resolution symmetrical geometric graphic emblem mask on a pure solid black (#000000) background, designed as a WebGL/CSS alpha mask for a futuristic PC music game:\n- flat 2D orthographic front view, strictly centered, generous pure #000000 black margin on all four sides (emblem occupies roughly 72% of width and height so nothing touches or clips the borders);\n- pure crisp luminous white and light-grey vector-precision graphic lines and sharp faceted shapes on pure #000000 black (no colour tint: the shader applies colours);\n- razor-sharp optical precision, clean architectural line weights, zero film grain, zero noise, zero borders or square frames;\n- strictly no text, no letters, no numbers, no logos, no watermarks, no faces, no characters, no scenery.\n\nEmblem specification: A razor-sharp 8-point crystalline star-burst and concentric faceted diamond crest with exact radial symmetry. A hollow inner geometric diamond core surrounded by crisp angled chevron brackets, delicate technical compass ticks, and slender tapered cardinal light needles fading cleanly into pure black.",
+    "at": "2026-12-12T06:23:25+0900"
+  },
+  "emblem_clear": {
+    "try": 1,
+    "model": "gemini-nano-banana-3",
+    "size": "2K",
+    "aspect": "1:1",
+    "stored": [
+      2048,
+      2048
+    ],
+    "raw_sha256": "f7c5bd68e858e945a302fcdfbd962979b4c444433e0d07e317babdde29d1f077",
+    "usage": {
+      "promptTokenCount": 251,
+      "candidatesTokenCount": 1680,
+      "totalTokenCount": 2731,
+      "trafficType": "ON_DEMAND",
+      "promptTokensDetails": [
+        {
+          "modality": "TEXT",
+          "tokenCount": 251
+        }
+      ],
+      "candidatesTokensDetails": [
+        {
+          "modality": "IMAGE",
+          "tokenCount": 1680
+        }
+      ],
+      "thoughtsTokenCount": 800
+    },
+    "prompt": "A high-resolution symmetrical geometric graphic emblem mask on a pure solid black (#000000) background, designed as a WebGL/CSS alpha mask for a futuristic PC music game:\n- flat 2D orthographic front view, strictly centered, generous pure #000000 black margin on all four sides (emblem occupies roughly 72% of width and height so nothing touches or clips the borders);\n- pure crisp luminous white and light-grey vector-precision graphic lines and sharp faceted shapes on pure #000000 black (no colour tint: the shader applies colours);\n- razor-sharp optical precision, clean architectural line weights, zero film grain, zero noise, zero borders or square frames;\n- strictly no text, no letters, no numbers, no logos, no watermarks, no faces, no characters, no scenery.\n\nEmblem specification: A regal futuristic ceremonial halo crest with exact left-right symmetry. Two slender segmented concentric geometric rings embraced by stylized angular crystal laurel wings curving gracefully upward on both sides, crowned at the top by a tiny crisp four-point star diamond. Refined thin-and-bold luminous white architectural linework on pure black.",
+    "at": "2026-12-12T06:23:23+0900"
+  },
+  "emblem_crash": {
+    "try": 1,
+    "model": "gemini-nano-banana-3",
+    "size": "2K",
+    "aspect": "1:1",
+    "stored": [
+      2048,
+      2048
+    ],
+    "raw_sha256": "455a0608ae570c053714cfae784359e30155bffd88fa5300d962e7aefe5ac079",
+    "usage": {
+      "promptTokenCount": 248,
+      "candidatesTokenCount": 1680,
+      "totalTokenCount": 2863,
+      "trafficType": "ON_DEMAND",
+      "promptTokensDetails": [
+        {
+          "modality": "TEXT",
+          "tokenCount": 248
+        }
+      ],
+      "candidatesTokensDetails": [
+        {
+          "modality": "IMAGE",
+          "tokenCount": 1680
+        }
+      ],
+      "thoughtsTokenCount": 935
+    },
+    "prompt": "A high-resolution symmetrical geometric graphic emblem mask on a pure solid black (#000000) background, designed as a WebGL/CSS alpha mask for a futuristic PC music game:\n- flat 2D orthographic front view, strictly centered, generous pure #000000 black margin on all four sides (emblem occupies roughly 72% of width and height so nothing touches or clips the borders);\n- pure crisp luminous white and light-grey vector-precision graphic lines and sharp faceted shapes on pure #000000 black (no colour tint: the shader applies colours);\n- razor-sharp optical precision, clean architectural line weights, zero film grain, zero noise, zero borders or square frames;\n- strictly no text, no letters, no numbers, no logos, no watermarks, no faces, no characters, no scenery.\n\nEmblem specification: A dramatic shattered hexagonal emblem breaking apart from its centre. An angular geometric hexagon ring split cleanly along razor-sharp jagged fracture lines into floating offset triangular shards and fine splinter slivers with crisp black gaps between broken pieces, radiating tension without messy smoke or clutter. Pure luminous white graphic shards on pure black.",
+    "at": "2026-12-12T06:23:23+0900"
+  }
+}

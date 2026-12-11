@@ -22,6 +22,7 @@ import { InputManager } from '../input/InputManager';
 import { PadPlayControls, type PadPlayAction } from '../input/padPlay';
 import { laneTakes, playActionsOf, type PlayAction } from '../input/playKeys';
 import { CameraFx, type CameraPoseFx } from '../render/cameraFx';
+import { comboMilestoneReached, type EndingCinematicKind, type EndingCinematicState } from '../render/cinematicFx';
 import { guard } from '../render/frameWatch';
 import { classifyHitGrade } from '../render/hitVfx';
 import { hexString } from '../render/noteColors';
@@ -393,6 +394,11 @@ export class PlayController {
    * play's wave.
    */
   private ending: { at: number; songMs: number; failed: boolean; text: string; kind: string; lampAt: number; shown: boolean; wave: number } | null = null;
+  /** Zero-allocation scratch object passed as `track.ending` during Phase 5 ending / TRACK CRASH cinematics. */
+  private readonly endingCinematic: EndingCinematicState = { kind: 'none', elapsedMs: 0 };
+  private lastMilestoneCombo = 0;
+  private lastFeverActive = false;
+  private lastFeverMult = 1;
   /** What the canvas says of it (data-stage; not shown). */
   private stageName = '';
   /** The camera's pose by the chart's cues in the last frame, and what a start or an end added to it (null: nothing). */
@@ -782,6 +788,9 @@ export class PlayController {
     this.director?.reset();
     this.audioReactor.reset();
     this.lastAudioPerfMs = 0;
+    this.lastMilestoneCombo = 0;
+    this.lastFeverActive = false;
+    this.lastFeverMult = 1;
     this.unsubscribe = this.session.on(this.onSessionEvent);
     this.laneNotes.length = 0;
     for (const n of this.session.notes) (this.laneNotes[n.lane] ??= []).push(n.index);
@@ -1217,8 +1226,32 @@ export class PlayController {
         track.fever.active = session.fever.active;
         track.fever.multiplier = session.fever.multiplier;
         track.fever.remaining = session.fever.remaining(judgeNow);
+        if (session.fever.active && (!this.lastFeverActive || session.fever.multiplier > this.lastFeverMult)) {
+          this.renderer.triggerFeverShock(session.fever.multiplier, perfNow);
+        }
+        this.lastFeverActive = session.fever.active;
+        this.lastFeverMult = session.fever.active ? session.fever.multiplier : 1;
         track.camera = camera;
         track.stage = stage;
+        if (this.ending) {
+          const e = this.ending;
+          let kind: EndingCinematicKind = 'none';
+          if (e.failed) kind = 'crashed';
+          else if (e.kind === 'failed') kind = 'failed';
+          else if (e.kind === 'perfect') kind = 'perfect';
+          else if (e.kind === 'maxcombo') kind = 'maxcombo';
+          else if (e.kind === 'hard' || e.kind === 'exhard') kind = 'hard';
+          else if (e.kind === 'clear' || e.kind === 'easy' || e.kind === 'assist') kind = 'clear';
+          if (kind !== 'none') {
+            this.endingCinematic.kind = kind;
+            this.endingCinematic.elapsedMs = Math.max(0, perfNow - e.at);
+            track.ending = this.endingCinematic;
+          } else {
+            track.ending = null;
+          }
+        } else {
+          track.ending = null;
+        }
         this.postFrame.state = this.director ? this.director.state : null;
         this.postFrame.washColor = this.washColor;
         const stageMoving = this.state === 'running' || (this.state === 'ending' && !failed);
@@ -1483,8 +1516,15 @@ export class PlayController {
       if (e.kind !== 'tail' && e.errorMs !== null) this.pressJudged = e.noteIndex;
       this.hud.showJudge(e, now);
       // the camera answers the play: level for a moment after a miss, a pulse every hundred combo
-      if (e.isBreak) this.cameraFx.miss();
-      else this.cameraFx.combo(e.combo);
+      if (e.isBreak) {
+        this.cameraFx.miss();
+        this.lastMilestoneCombo = 0;
+      } else {
+        this.cameraFx.combo(e.combo);
+        const ms = comboMilestoneReached(this.lastMilestoneCombo, e.combo);
+        if (ms !== null) this.renderer.triggerComboMilestone(ms, now);
+        this.lastMilestoneCombo = e.combo;
+      }
       this.director?.onCombo(e.combo, e.isBreak, now);
       if (e.isBreak) this.renderer.missEffect(e.lane, now);
       else this.renderer.hitEffect(e.lane, GRADE_COLORS[e.cls] ?? 0xffffff, now, classifyHitGrade(e.percent, false));
@@ -1498,6 +1538,9 @@ export class PlayController {
     } else if (e.type === 'tick') {
       this.hud.setCombo(e.combo);
       this.cameraFx.combo(e.combo);
+      const ms = comboMilestoneReached(this.lastMilestoneCombo, e.combo);
+      if (ms !== null) this.renderer.triggerComboMilestone(ms, now);
+      this.lastMilestoneCombo = e.combo;
       this.director?.onCombo(e.combo, false, now);
       this.renderer.holdTick(e.lane, now);
     } else if (e.type === 'holdStart' || e.type === 'holdEnd') {

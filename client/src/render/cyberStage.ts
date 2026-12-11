@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { EQ_BAR_COUNT, type AudioReactorFrame } from '../audio/audioReactor';
 import type { StageDirective } from '../stage/aiDirector';
 import type { StageState } from '../stage/sample';
+import { FEVER_STAGE_SPECS, type FeverStageTier } from './cinematicFx';
 import type { FxQuality } from './postFx';
 import type { VfxTextureSet } from './vfxTextures';
 
@@ -42,6 +43,7 @@ export interface CyberStageStats {
   laserIntensity: number;
   eqMean: number;
   architecture: string;
+  feverTier: FeverStageTier;
 }
 
 // ── Shared GLSL 300 es helpers (NO inline #version: RawShaderMaterial glslVersion: GLSL3 prepends it) ──
@@ -533,6 +535,7 @@ export class CyberStage3D {
   private readonly colorSecondary = new THREE.Color(0x7a5cff);
   private readonly colorAccent = new THREE.Color(0xff3ca6);
   private readonly colorScratch = new THREE.Color();
+  private readonly feverColorScratch = new THREE.Color();
 
   private gateScroll = 0;
   private warpScroll = 0;
@@ -542,6 +545,8 @@ export class CyberStage3D {
   private lastLaserIntensity = 0;
   private lastEqMean = 0;
   private lastArchitecture = 'cyber-cathedral';
+  private lastFeverTier: FeverStageTier = 0;
+  private smoothFeverTier = 0;
 
   constructor(
     scene: THREE.Scene,
@@ -814,11 +819,13 @@ export class CyberStage3D {
       laserIntensity: this.lastLaserIntensity,
       eqMean: this.lastEqMean,
       architecture: this.lastArchitecture,
+      feverTier: this.lastFeverTier,
     };
   }
 
   /**
-   * Updates all 5 outer-track 3D cyber-stage elements from real-time FFT audio, stage state, and AI directive.
+   * Updates all 5 outer-track 3D cyber-stage elements from real-time FFT audio, stage state, AI directive,
+   * and Phase 5 multi-stage FEVER tier (0 = off, 1..4 = x2..x5).
    * Auto-hides completely (`visible = false`) when `stage === null` so idle/off frames have 0/255 SDR diff.
    */
   update(
@@ -830,9 +837,11 @@ export class CyberStage3D {
     hdrActive: boolean,
     emissiveScale: number,
     quality: FxQuality = 'high',
+    feverTier: FeverStageTier = 0,
   ): void {
     const active = stage !== null;
     this.lastActive = active;
+    this.lastFeverTier = active ? feverTier : 0;
     this.sceneGroup.visible = active;
     const bloomMult = active && hdrActive ? emissiveScale * (this.reducedFlash ? 0.25 : 1.0) : 0;
     this.bloomGroup.visible = active && bloomMult > 0.005;
@@ -868,6 +877,49 @@ export class CyberStage3D {
       this.colorAccent.offsetHSL(hShift, 0, 0);
     }
 
+    // Phase 5 FEVER x2..x5 stage palette evolution (smooth crossfade over ~200ms to prevent 1-frame luminance snaps)
+    const tierStep = this.still ? 1 : Math.min(1, dtSec * 5.0);
+    this.smoothFeverTier += (feverTier - this.smoothFeverTier) * tierStep;
+    const effTier = this.smoothFeverTier;
+    const feverSpec = FEVER_STAGE_SPECS[feverTier];
+    const loIdx = Math.min(4, Math.max(0, Math.floor(effTier))) as FeverStageTier;
+    const hiIdx = Math.min(4, Math.max(0, Math.ceil(effTier))) as FeverStageTier;
+    const tierFrac = effTier - loIdx;
+    const loSpec = FEVER_STAGE_SPECS[loIdx];
+    const hiSpec = FEVER_STAGE_SPECS[hiIdx];
+    const smoothWarpBoost = loSpec.warpBoost + (hiSpec.warpBoost - loSpec.warpBoost) * tierFrac;
+    const smoothStageLift = loSpec.stageLift + (hiSpec.stageLift - loSpec.stageLift) * tierFrac;
+    if (effTier > 0.01) {
+      const tierBlend = Math.min(0.84, 0.28 * Math.min(1, effTier) + effTier * 0.14);
+      this.feverColorScratch.setHex(loSpec.primaryHex);
+      if (hiIdx !== loIdx) {
+        this.colorScratch.setHex(hiSpec.primaryHex);
+        this.feverColorScratch.lerp(this.colorScratch, tierFrac);
+      }
+      this.colorPrimary.lerp(this.feverColorScratch, tierBlend);
+
+      this.feverColorScratch.setHex(loSpec.secondaryHex);
+      if (hiIdx !== loIdx) {
+        this.colorScratch.setHex(hiSpec.secondaryHex);
+        this.feverColorScratch.lerp(this.colorScratch, tierFrac);
+      }
+      this.colorSecondary.lerp(this.feverColorScratch, tierBlend);
+
+      this.feverColorScratch.setHex(loSpec.accentHex);
+      if (hiIdx !== loIdx) {
+        this.colorScratch.setHex(hiSpec.accentHex);
+        this.feverColorScratch.lerp(this.colorScratch, tierFrac);
+      }
+      this.colorAccent.lerp(this.feverColorScratch, tierBlend);
+
+      if (feverTier === 4 && !this.still && !this.reducedFlash) {
+        const drift = (animSec * 0.06) % 1;
+        this.colorPrimary.offsetHSL(drift, 0, 0);
+        this.colorAccent.offsetHSL((drift + 0.33) % 1, 0, 0);
+      }
+    }
+    void feverSpec;
+
     // Audio signals: frozen under `still` so prefers-reduced-motion never vibrates or pulses frame-to-frame
     const beatPulse = this.still ? 0 : Math.max(0, Math.min(1, stage.pulse * 0.65));
     const eqSens = directive?.eqSensitivity ?? 1.0;
@@ -878,15 +930,15 @@ export class CyberStage3D {
     const onset = this.reducedFlash || this.still ? 0 : Math.min(1, Math.max(audio?.onset ?? 0, stage.burstLight * 0.85));
 
     const dimMask = Math.max(0.14, 1 - stage.dim * 0.82);
-    const fever = stage.fever;
+    const fever = Math.max(stage.fever, effTier > 0.01 ? 0.35 * Math.min(1, effTier) + effTier * 0.16 : 0);
     const arch = directive?.architecture ?? 'cyber-cathedral';
     this.lastArchitecture = arch;
 
     // Advance corridor scrolls cleanly (frozen under prefers-reduced-motion or pause)
-    const gateSpeed = (directive?.gateSpeed ?? 1.0) * Math.max(0.35, stage.speed);
+    const gateSpeed = (directive?.gateSpeed ?? 1.0) * Math.max(0.35, stage.speed) * (1 + smoothWarpBoost * 0.35);
     if (moving && !this.still) {
       this.gateScroll = (this.gateScroll + dtSec * 0.22 * gateSpeed) % 1;
-      const warpSpeed = 0.72 + stage.lines * 1.1 + fever * 0.55 + stage.burstLight * 0.9;
+      const warpSpeed = 0.72 + stage.lines * 1.1 + fever * 0.55 + smoothWarpBoost + stage.burstLight * 0.9;
       this.warpScroll = (this.warpScroll + dtSec * warpSpeed) % 1;
     }
 
@@ -896,7 +948,7 @@ export class CyberStage3D {
     const archScaleX = arch === 'prism-grid' ? 1.12 : arch === 'neon-tunnel' ? 0.94 : 1.0;
     const archScaleY = arch === 'cyber-cathedral' ? 1.15 : arch === 'orbital-ring' ? 1.05 : 0.95;
     const gateDensity = directive?.gateDensity ?? 0.85;
-    const gateSceneGain = (0.34 + 0.26 * stage.glow + 0.18 * fever + 0.12 * onset) * dimMask * (this.reducedFlash ? 0.52 : 1);
+    const gateSceneGain = (0.34 + 0.26 * stage.glow + 0.18 * fever + 0.12 * onset + smoothStageLift * 0.24) * dimMask * (this.reducedFlash ? 0.52 : 1);
     const gateBloomGain = Math.min(0.95, gateSceneGain * 0.85 * bloomMult);
 
     for (let i = 0; i < this.gates.length; i++) {
@@ -1054,7 +1106,7 @@ export class CyberStage3D {
 
     // 4) Update GPU-Instanced 3D Warp Speed Beams (replaces legacy 2D CSS .stage-lines)
     const dirWarp = directive?.warpIntensity ?? 0.25;
-    const rawWarp = Math.max(stage.lines, stage.burstLight * 0.85, fever * 0.58, dirWarp * (0.3 + 0.7 * high));
+    const rawWarp = Math.max(stage.lines, stage.burstLight * 0.85, fever * 0.58 + smoothStageLift * 0.45, dirWarp * (0.3 + 0.7 * high));
     const warpIntensity = this.still ? 0 : Math.min(this.reducedFlash ? 0.25 : 1.0, rawWarp * dimMask);
     this.lastWarpIntensity = warpIntensity;
 
@@ -1107,6 +1159,8 @@ export class CyberStage3D {
     this.lastWarpIntensity = 0;
     this.lastLaserIntensity = 0;
     this.lastEqMean = 0;
+    this.lastFeverTier = 0;
+    this.smoothFeverTier = 0;
     this.sceneGroup.visible = false;
     this.bloomGroup.visible = false;
   }
