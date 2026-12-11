@@ -81,6 +81,14 @@ export interface WcagFlashWindowRow {
   win427: number;
 }
 
+export interface CoverHitPreserveRow {
+  hidden: number;
+  sudden: number;
+  after: number;
+  lifted: number;
+  liftedBelow: number;
+}
+
 const W = 1280;
 const H = 720;
 const BG_HEX = '#060a14';
@@ -758,6 +766,91 @@ export function runWcagFlashWindowProbe(): WcagFlashWindowRow[] {
         return m;
       };
       out.push({ label, after, total, win341: maxWin(341, 256), win427: maxWin(427, 240) });
+    }
+  }
+  return out;
+}
+
+/**
+ * Verifies that enabling HIDDEN+ / SUDDEN+ lane covers preserves 3D hit VFX around & below the judge line
+ * (`y >= 486`, >= 95% of uncovered lifted pixels) while naturally occluding only the covered track portion.
+ */
+export function runCoverHitPreserveProbe(): CoverHitPreserveRow[] {
+  const mode = keyModes['4K'];
+  const timing = { offsetMs: 0, tempoMap: [{ beat: 0, bpm: 120 }], meter: [{ measure: 0, beatsPerMeasure: 4 }] };
+  const tempo = new TempoMap(timing);
+  const scroll = new ScrollModel({
+    trackLength: cameraConfig.trackLength,
+    visibleMs: 1250,
+    lift: 0,
+    mode: 'time',
+    timing,
+    rate: 1,
+    durationMs: 20_000,
+  });
+  const barTimes = tempo.barLines(20_000);
+
+  const renderCovered = (hidden: number, sudden: number, hit: boolean, after: number): Uint8ClampedArray => {
+    const canvas = drawingCanvas();
+    canvas.width = W;
+    canvas.height = H;
+    const tr = new TrackRenderer(canvas, {
+      mode,
+      camera: cameraConfig.presets.SDVX,
+      trackWidth: cameraConfig.trackWidth,
+      trackLength: cameraConfig.trackLength,
+      reducedFlash: false,
+      still: false,
+      fxQuality: 'high',
+      forcePostFx: true,
+      covers: { sudden, hidden, lift: 0 },
+      skin: BASE_SKIN,
+      barLines: false,
+      keyBeamLength: 1,
+      hitEffectSize: 'normal',
+      sideNotes: 'half',
+      laneColors: laneColorsFor(BASE_SKIN, mode),
+    });
+    tr.resize(W, H);
+    const frame = {
+      timeMs: 5000,
+      scroll,
+      notes: [] as SessionNote[],
+      heldNote: () => null,
+      keyDown: () => false,
+      barTimes,
+      fever: { active: false, multiplier: 1, remaining: 0 },
+      post: { state: null, washColor: [0.22, 0.89, 1] as const, moving: false },
+    };
+    tr.render(frame, 1000);
+    if (hit) tr.hitEffect(1, 0x7cf7ff, 1000, 'max100');
+    for (let t = 1016; t < 1000 + after; t += 16) tr.render(frame, t);
+    tr.render(frame, 1000 + after);
+    const px = drawBlackComposite(canvas);
+    tr.dispose();
+    return px;
+  };
+
+  const out: CoverHitPreserveRow[] = [];
+  for (const [hidden, sudden] of [
+    [0, 0],
+    [0.2, 0],
+    [0, 0.3],
+  ] as const) {
+    for (const after of [40, 100]) {
+      const base = renderCovered(hidden, sudden, false, after);
+      const hitPx = renderCovered(hidden, sudden, true, after);
+      let lifted = 0;
+      let liftedBelow = 0;
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          if (lumAt(hitPx, x, y) - lumAt(base, x, y) > 12) {
+            lifted++;
+            if (y >= 486) liftedBelow++;
+          }
+        }
+      }
+      out.push({ hidden, sudden, after, lifted, liftedBelow });
     }
   }
   return out;

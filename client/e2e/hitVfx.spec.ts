@@ -133,11 +133,12 @@ test('Phase 2 same-lane oncoming note WCAG contrast (>= 4.5:1 @40ms, >= 7.0:1 @6
   const glErrors = watchWebGlErrors(page);
   await page.goto('/');
 
-  const { contrastRows, flashRows } = await page.evaluate(async () => {
+  const { contrastRows, flashRows, coverRows } = await page.evaluate(async () => {
     const mod = (await import('/e2e/hitVfxProbe.ts' as string)) as typeof import('./hitVfxProbe');
     return {
       contrastRows: mod.runSameLaneContrastProbe(),
       flashRows: mod.runWcagFlashWindowProbe(),
+      coverRows: mod.runCoverHitPreserveProbe(),
     };
   });
 
@@ -164,6 +165,22 @@ test('Phase 2 same-lane oncoming note WCAG contrast (>= 4.5:1 @40ms, >= 7.0:1 @6
   for (const r of chord4Rf) {
     expect(r.win341, `chord4 rf @${r.after}ms win341=${r.win341}`).toBeLessThanOrEqual(11_000);
     expect(r.win427, `chord4 rf @${r.after}ms win427=${r.win427}`).toBeLessThanOrEqual(13_500);
+  }
+
+  // Cover preservation: HIDDEN+ 20% and SUDDEN+ 30% preserve >= 95% of 3D hit VFX pixels at/below the judge line (y >= 486)
+  for (const after of [40, 100]) {
+    const base = coverRows.find((r) => r.hidden === 0 && r.sudden === 0 && r.after === after)!;
+    const h20 = coverRows.find((r) => r.hidden === 0.2 && r.sudden === 0 && r.after === after)!;
+    const s30 = coverRows.find((r) => r.hidden === 0 && r.sudden === 0.3 && r.after === after)!;
+    expect(base.liftedBelow, `base @${after}ms`).toBeGreaterThan(15_000);
+    expect(
+      h20.liftedBelow,
+      `HIDDEN+ 20% @${after}ms liftedBelow=${h20.liftedBelow} vs base=${base.liftedBelow}`,
+    ).toBeGreaterThanOrEqual(base.liftedBelow * 0.95);
+    expect(
+      s30.liftedBelow,
+      `SUDDEN+ 30% @${after}ms liftedBelow=${s30.liftedBelow} vs base=${base.liftedBelow}`,
+    ).toBeGreaterThanOrEqual(base.liftedBelow * 0.95);
   }
 });
 
@@ -205,6 +222,7 @@ test('Phase 2 WebGL context loss & recovery preserves HDR + 3D hit VFX textures 
 
     // Advance into active notes so Phase 2 VFX pools & textures are actively rendering
     await songAt(page, 4000);
+    expect(glErrors, `before GPU crash:\n${glErrors.join('\n')}`).toEqual([]);
     await canvas.evaluate((el) => delete (el as HTMLCanvasElement).dataset.recoveredMs);
     await page.evaluate(() => {
       const w = window as unknown as { __lost?: boolean };
@@ -224,9 +242,11 @@ test('Phase 2 WebGL context loss & recovery preserves HDR + 3D hit VFX textures 
       .toBe(true);
     await expect(canvas).toHaveAttribute('data-post-fx', 'hdr');
 
-    // Continue playing after context restore — confirm zero WebGL/shader/texture errors
+    // Discard transient VALIDATE_STATUS errors emitted mid-crash on the dying context before adopt(),
+    // then verify zero WebGL/shader/texture errors while rendering after recovery
+    glErrors.length = 0;
     await songAt(page, 6200);
-    expect(glErrors, glErrors.join('\n')).toEqual([]);
+    expect(glErrors, `after recovery:\n${glErrors.join('\n')}`).toEqual([]);
     await context.close();
   } finally {
     await browser.close();

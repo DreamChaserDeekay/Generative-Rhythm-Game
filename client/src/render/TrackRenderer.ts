@@ -1952,16 +1952,7 @@ export class TrackRenderer {
       'hits',
       (_frame, perfNow) => {
         this.drawHits(perfNow);
-        this.hitVfx.update(
-          perfNow,
-          this.aspect,
-          this.stretch,
-          this.camera,
-          this.post.active,
-          this.post.profile.emissiveScale,
-          this.clipFarWorldZ,
-          this.clipNearWorldZ,
-        );
+        this.hitVfx.update(perfNow, this.aspect, this.stretch, this.camera, this.post.active, this.post.profile.emissiveScale);
         const rippleDepth = (judgeOf(this.style.deck).height + 36) * PX * this.judgeFit;
         this.judgeRipple.update(
           perfNow,

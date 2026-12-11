@@ -57,8 +57,6 @@ uniform mat4 projectionMatrix;
 uniform float uTime;
 uniform float uAspect;
 uniform float uSizeScale;
-uniform float uClipFarZ;
-uniform float uClipNearZ;
 
 out vec2 vUv;
 out vec3 vColor;
@@ -85,15 +83,6 @@ void main() {
   vec3 pos = aOrigin + aVel * drag + vec3(0.0, -0.5 * grav * age * age, 0.0);
   // Keep sparks cleanly above the track floor on downward arc
   pos.y = max(pos.y, 0.02);
-  // Respect SUDDEN+ / HIDDEN+ cover world-Z bounds
-  if (pos.z < uClipFarZ || pos.z > uClipNearZ) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    vUv = vec2(0.0);
-    vColor = vec3(0.0);
-    vFade = 0.0;
-    vHot = 0.0;
-    return;
-  }
   vec3 vel = aVel * exp(-k * age) + vec3(0.0, -grav * age, 0.0);
 
   vec4 clip0 = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
@@ -227,8 +216,6 @@ export class SparkField {
           uAspect: { value: 16 / 9 },
           uSizeScale: { value: 1 },
           uGain: { value: 1 },
-          uClipFarZ: { value: -1e5 },
-          uClipNearZ: { value: 1e5 },
           uOutputSrgb: { value: outputSrgb ? 1 : 0 },
         },
         transparent: true,
@@ -322,15 +309,7 @@ export class SparkField {
   }
 
   /** Syncs GPU buffers & uniforms for the current frame; hides both meshes automatically when idle. */
-  update(
-    nowSec: number,
-    aspect: number,
-    sizeScale: number,
-    sceneGain: number,
-    bloomGain: number,
-    clipFarZ = -1e5,
-    clipNearZ = 1e5,
-  ): void {
+  update(nowSec: number, aspect: number, sizeScale: number, sceneGain: number, bloomGain: number): void {
     if (this.dirty) {
       this.originAttr.needsUpdate = true;
       this.velAttr.needsUpdate = true;
@@ -347,15 +326,11 @@ export class SparkField {
     this.sceneMat.uniforms.uAspect.value = aspect;
     this.sceneMat.uniforms.uSizeScale.value = sizeScale;
     this.sceneMat.uniforms.uGain.value = sceneGain;
-    this.sceneMat.uniforms.uClipFarZ.value = clipFarZ;
-    this.sceneMat.uniforms.uClipNearZ.value = clipNearZ;
 
     this.bloomMat.uniforms.uTime.value = nowSec;
     this.bloomMat.uniforms.uAspect.value = aspect;
     this.bloomMat.uniforms.uSizeScale.value = sizeScale;
     this.bloomMat.uniforms.uGain.value = bloomGain;
-    this.bloomMat.uniforms.uClipFarZ.value = clipFarZ;
-    this.bloomMat.uniforms.uClipNearZ.value = clipNearZ;
   }
 
   /** Clears all live sparks immediately (e.g. song restart). */

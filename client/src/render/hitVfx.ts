@@ -802,8 +802,6 @@ export class HitVfxSystem {
     camera: THREE.Camera,
     hdrActive: boolean,
     emissiveScale: number,
-    clipFarZ = -1e5,
-    clipNearZ = 1e5,
   ): void {
     const nowSec = perfNow / 1000;
     // In reducedFlash mode, suppress Phase 2 additive HDR bloom to keep WCAG 2.3.1 10-degree flash area low
@@ -824,16 +822,15 @@ export class HitVfxSystem {
       const ease = s.isMiss ? 0.55 + 0.45 * (1 - (1 - p) ** 2) : 0.24 + 0.76 * (1 - (1 - p) ** 4);
       const diam = s.maxRadius * ease;
       const depth = diam * stretch * 0.6;
-      const clipped = s.z < clipFarZ || s.z > clipNearZ;
       s.sceneMesh.position.set(s.x, 0.022, s.z);
       s.sceneMesh.scale.set(diam, 1, depth);
-      s.sceneMesh.visible = !clipped;
+      s.sceneMesh.visible = true;
       s.sceneMat.uniforms.uProgress.value = p;
       s.sceneMat.uniforms.uGain.value = s.baseGain * 0.9;
 
       s.bloomMesh.position.copy(s.sceneMesh.position);
       s.bloomMesh.scale.copy(s.sceneMesh.scale);
-      s.bloomMesh.visible = !clipped && bloomMult > 0.005;
+      s.bloomMesh.visible = bloomMult > 0.005;
       s.bloomMat.uniforms.uProgress.value = p;
       s.bloomMat.uniforms.uGain.value = s.baseGain * 0.68 * bloomMult;
     }
@@ -854,17 +851,16 @@ export class HitVfxSystem {
       const shrink = 1 - 0.35 * p;
       const w = pSlot.width * shrink;
       const h = pSlot.maxHeight * rise;
-      const clipped = pSlot.z < clipFarZ || pSlot.z > clipNearZ;
       pSlot.sceneMesh.position.set(pSlot.x, 0.02, pSlot.z);
       pSlot.sceneMesh.scale.set(w, h, w);
-      pSlot.sceneMesh.visible = !clipped;
+      pSlot.sceneMesh.visible = true;
       pSlot.sceneMat.uniforms.uProgress.value = p;
       pSlot.sceneMat.uniforms.uTime.value = nowSec;
       pSlot.sceneMat.uniforms.uGain.value = pSlot.baseGain;
 
       pSlot.bloomMesh.position.copy(pSlot.sceneMesh.position);
       pSlot.bloomMesh.scale.copy(pSlot.sceneMesh.scale);
-      pSlot.bloomMesh.visible = !clipped && bloomMult > 0.005;
+      pSlot.bloomMesh.visible = bloomMult > 0.005;
       pSlot.bloomMat.uniforms.uProgress.value = p;
       pSlot.bloomMat.uniforms.uTime.value = nowSec;
       pSlot.bloomMat.uniforms.uGain.value = pSlot.baseGain * 0.55 * bloomMult;
@@ -883,18 +879,17 @@ export class HitVfxSystem {
       fCount++;
       const expandX = 0.78 + 0.22 * (1 - (1 - p) ** 3);
       const squeezeY = 1 - 0.42 * p;
-      const clipped = f.z < clipFarZ || f.z > clipNearZ;
       f.sceneMesh.position.set(f.x, 0.075, f.z);
       f.sceneMesh.quaternion.copy(camera.quaternion);
       f.sceneMesh.scale.set(f.maxWidth * expandX, f.height * squeezeY, 1);
-      f.sceneMesh.visible = !clipped;
+      f.sceneMesh.visible = true;
       f.sceneMat.uniforms.uProgress.value = p;
       f.sceneMat.uniforms.uGain.value = f.baseGain * 0.92;
 
       f.bloomMesh.position.copy(f.sceneMesh.position);
       f.bloomMesh.quaternion.copy(f.sceneMesh.quaternion);
       f.bloomMesh.scale.copy(f.sceneMesh.scale);
-      f.bloomMesh.visible = !clipped && bloomMult > 0.005;
+      f.bloomMesh.visible = bloomMult > 0.005;
       f.bloomMat.uniforms.uProgress.value = p;
       f.bloomMat.uniforms.uGain.value = f.baseGain * 1.1 * bloomMult;
     }
@@ -905,7 +900,7 @@ export class HitVfxSystem {
 
     const sparkSceneGain = this.reducedFlash ? 0.42 : 1.0;
     const sparkBloomGain = bloomMult * 0.65;
-    this.sparks.update(nowSec, aspect, this.sizeScale, sparkSceneGain, sparkBloomGain, clipFarZ, clipNearZ);
+    this.sparks.update(nowSec, aspect, this.sizeScale, sparkSceneGain, sparkBloomGain);
   }
 
   /** Resets all active 3D hit VFX & sparks on song restart. */
