@@ -145,6 +145,8 @@ export interface Settings {
   pacemaker: Pacemaker;
   /** Keysounds on generated charts: a hit plays its slice of the stem it follows, a miss leaves it out. */
   keysound: boolean;
+  /** FX 사운드: a side (FX) long note puts an effect on the song while it is held (audio/fxRack.ts). */
+  fxSound: boolean;
   /** SDVX-style camera tilt / zoom from the chart (0 = off .. 1). */
   cameraFx: number;
   /**
@@ -255,6 +257,7 @@ export const DEFAULT_SETTINGS: Settings = {
   reducedFlash: false,
   pacemaker: 'OFF',
   keysound: true,
+  fxSound: true,
   cameraFx: 0.6,
   stageFx: 'standard',
   stageBackdrop: true,
@@ -386,6 +389,7 @@ export function sanitizeSettings(raw: Partial<Settings>): Settings {
   s.cameraFx = num(s.cameraFx, 0, 1, d.cameraFx);
   s.stageFx = pick(s.stageFx, STAGE_FX, d.stageFx);
   s.stageBackdrop = typeof s.stageBackdrop === 'boolean' ? s.stageBackdrop : d.stageBackdrop;
+  s.fxSound = typeof s.fxSound === 'boolean' ? s.fxSound : d.fxSound;
   s.hitEffectSize = pick(s.hitEffectSize, HIT_EFFECT_SIZES, d.hitEffectSize);
   // side notes are always laid over half the keys (DJMAX's side tracks); lanes of their own are no longer offered
   s.sideNotes = 'half';

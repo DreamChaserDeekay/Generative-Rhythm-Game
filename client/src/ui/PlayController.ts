@@ -3,6 +3,7 @@ import { getAudioEngine } from '../audio/AudioEngine';
 import type { BufferPlacement } from '../audio/AudioEngine';
 import { KeysoundVoices, type KeysoundBank } from '../audio/keysounds';
 import { MUFFLED_CUTOFF_HZ } from '../audio/songPreview';
+import { FxRack, planFx, type FxCue } from '../audio/fxRack';
 import { emptyPressNote, planStemKeysounds, StemKeysoundVoices, type StemKeysoundPlan } from '../audio/stemKeysounds';
 import { AutoPlayer } from '../engine/autoplay';
 import { cameraConfig, gaugeRules, judgementConfig, keyModes, sideLanesOf } from '../engine/config';
@@ -266,6 +267,12 @@ export class PlayController {
   private readonly layers: StageLayers | null;
   /** The show's backdrop behind the lane (null: off, a background video in its place, or no WebGL 2 for it). */
   private backdrop: StageBackdrop | null = null;
+  /**
+   * FX 사운드: the effects the chart's side long notes put on the song while they are held (audio/fxRack.ts;
+   * null: off, or a chart with no side long note), and each such note's effect by the note's index.
+   */
+  private fx: FxRack | null = null;
+  private fxCues: Map<number, FxCue> = new Map();
   private readonly framePose: CameraPoseFx = { roll: 0, fovScale: 1, pitch: 0, shiftX: 0, shiftY: 0 };
   private readonly showPose: CameraPoseFx = { roll: 0, fovScale: 1, pitch: 0, shiftX: 0, shiftY: 0 };
   /** The screen's height (px), as of the last layout. */
@@ -569,6 +576,13 @@ export class PlayController {
     this.pauseIfAway();
   }
 
+  /** FX 사운드: every effect off (a pause, the play's end): the song as it is. */
+  private releaseFx(): void {
+    if (!this.fx) return;
+    this.fx.releaseAll();
+    this.setup.canvas.dataset.fx = '';
+  }
+
   /** A play that starts while the window is away (left during the loading) starts paused. */
   private pauseIfAway(): void {
     if (document.hidden || !document.hasFocus()) this.pauseAway();
@@ -581,6 +595,7 @@ export class PlayController {
     this.input.suspend();
     this.voices?.stopAll();
     this.stemVoices?.stopAll();
+    this.releaseFx();
     this.engine.pause();
     this.state = 'paused';
     this.redrawPaused = true;
@@ -627,6 +642,9 @@ export class PlayController {
     delete this.setup.canvas.dataset.stageFx;
     delete this.setup.canvas.dataset.stageBackdrop;
     delete this.setup.canvas.dataset.stageScene;
+    delete this.setup.canvas.dataset.fx;
+    this.fx?.dispose();
+    this.engine.setInsert(null);
     delete this.setup.bgRoot.dataset.stage;
     this.backdrop?.dispose();
     this.layers?.dispose();
@@ -716,6 +734,13 @@ export class PlayController {
     this.stemVoices = plan ? new StemKeysoundVoices(this.engine.ctx, this.engine.keysoundBus, plan, stems, bufferPlacement) : null;
     const cuts = plan ? plan.stems.map((stem) => ({ buffer: stems.get(stem) as AudioBuffer, ranges: plan.ranges[stem] ?? [] })) : [];
     this.engine.setBuffer(buffer, bufferPlacement, cuts);
+    // FX 사운드: the song goes through the rack from this start on (a chart with a side long note, and audio to put an effect on)
+    this.fx?.dispose();
+    this.fx = null;
+    this.fxCues = settings.fxSound && buffer ? planFx(this.session.notes, keyModes[keyMode].lanes, (t) => this.tempo.beatToMs(this.tempo.msToBeat(t) + 1) - t) : new Map();
+    if (this.fxCues.size > 0) this.fx = new FxRack(this.engine.ctx, this.engine);
+    this.engine.setInsert(this.fx);
+    this.setup.canvas.dataset.fx = '';
     this.engine.setMusicVolume(musicLevel(settings));
     this.engine.setSfxVolume(sfxLevel(settings));
     if (this.practice) {
@@ -1213,6 +1238,8 @@ export class PlayController {
       return;
     }
     this.state = 'ending';
+    // (the song goes out as it is: no effect is left on it)
+    this.releaseFx();
     // no lane is played over the end, from the keyboard or a pad (whose Start, FEVER and retry still
     // work: the pad goes on being read until the run is torn down)
     this.input.detach();
@@ -1361,6 +1388,14 @@ export class PlayController {
       this.cameraFx.combo(e.combo);
       this.director?.onCombo(e.combo, false, now);
       this.renderer.holdTick(e.lane, now);
+    } else if (e.type === 'holdStart' || e.type === 'holdEnd') {
+      // FX 사운드: a side long note's effect is on the song while the note is held
+      const cue = this.fx ? this.fxCues.get(e.noteIndex) : undefined;
+      if (this.fx && cue) {
+        if (e.type === 'holdStart') this.fx.engage(cue, this.engine.songTimeAtPerf(now));
+        else this.fx.release(e.noteIndex);
+        this.setup.canvas.dataset.fx = this.fx.names;
+      }
     } else if (e.type === 'key' && e.down && this.settings.hitSound && !this.voices && !this.stemVoices) {
       this.engine.playHitSound();
     } else if (e.type === 'fail') {

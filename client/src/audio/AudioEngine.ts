@@ -99,6 +99,11 @@ export class AudioEngine implements SongClock {
   private sourceFilter: BiquadFilterNode | null = null;
   private anchorSec = 0;
   private pausedSongMs: number | null = 0;
+  /**
+   * What the song passes through on its way to the music's level (null: nothing): a play's FX rack
+   * (audio/fxRack.ts). The note keysounds and the effects' sounds are not under it.
+   */
+  private insert: { input: AudioNode; output: AudioNode } | null = null;
 
   constructor() {
     this.ctx = new AudioContext({ latencyHint: 'interactive' });
@@ -140,6 +145,25 @@ export class AudioEngine implements SongClock {
     return this.placement.rate;
   }
 
+  /** The song's buffer and where it sits on the song's timeline (for what plays parts of it again: the FX rack's retrigger). */
+  get songBuffer(): AudioBuffer | null {
+    return this.buffer;
+  }
+
+  get songPlacement(): BufferPlacement {
+    return this.placement;
+  }
+
+  /**
+   * Puts `insert` between the song and the music's level (null: takes it out): from the next start() the song
+   * goes in at its `input` and comes out of its `output`. Set before a play starts, taken out as it is left.
+   */
+  setInsert(insert: { input: AudioNode; output: AudioNode } | null): void {
+    this.insert?.output.disconnect();
+    this.insert = insert;
+    insert?.output.connect(this.musicGain);
+  }
+
   /** Song time at which the buffer ends. */
   get durationMs(): number {
     return this.buffer ? this.placement.originMs + this.buffer.duration * 1000 * this.placement.rate : 0;
@@ -166,7 +190,7 @@ export class AudioEngine implements SongClock {
     src.buffer = this.buffer;
     const gain = this.ctx.createGain();
     src.connect(gain);
-    gain.connect(this.musicGain);
+    gain.connect(this.insert ? this.insert.input : this.musicGain);
     const at = when + Math.max(0, -bufferSec);
     src.start(at, offsetSec);
     this.source = src;

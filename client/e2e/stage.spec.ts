@@ -129,3 +129,44 @@ test('the settings have the stage’s rows, kept for the next play', async ({ pa
   await page.keyboard.press('Enter');
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('grg.settings.v1') ?? '{}'))).toMatchObject({ stageFx: 'high', stageBackdrop: false });
 });
+
+test('FX 사운드: a side long note puts its effect on the song while it is held, and none is left on after it', async ({ page }) => {
+  const song = await stageSong(page);
+  await watchSources(page);
+  await serveStageCharts(page, song);
+  await page.addInitScript((v) => localStorage.setItem('grg.settings.v1', JSON.stringify(v)), { lastKeyMode: '6K+FX', lastDifficulty: 'HARD' });
+  await pickStageSong(page, '6K+FX', 'HARD');
+  await autoplay(page);
+  await expect(page.getByTestId('play-screen')).toBeVisible();
+  await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
+  const canvas = page.locator('.play-canvas');
+  await expect(canvas).toHaveAttribute('data-fx', '');
+  // the chart's first side long note is on the left (8 s in, three beats): a filter; the next on the right (15.5 s in): a gate
+  await expect(canvas).toHaveAttribute('data-fx', 'filter', { timeout: 30_000 });
+  await expect(canvas).toHaveAttribute('data-fx', '', { timeout: 10_000 });
+  await expect(canvas).toHaveAttribute('data-fx', 'gate', { timeout: 30_000 });
+  await expect(canvas).toHaveAttribute('data-fx', '', { timeout: 10_000 });
+  // a pause takes whatever is on off
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('pause-menu')).toBeVisible();
+  await expect(canvas).toHaveAttribute('data-fx', '');
+});
+
+test('FX 사운드 끔: no effect on the song', async ({ page }) => {
+  const song = await stageSong(page);
+  await watchSources(page);
+  await serveStageCharts(page, song);
+  await page.addInitScript((v) => localStorage.setItem('grg.settings.v1', JSON.stringify(v)), { lastKeyMode: '6K+FX', lastDifficulty: 'HARD', fxSound: false });
+  await pickStageSong(page, '6K+FX', 'HARD');
+  await autoplay(page);
+  await expect(page.getByTestId('play-screen')).toBeVisible();
+  await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
+  await page.evaluate(() => {
+    const w = window as unknown as { __fx: Set<string> };
+    w.__fx = new Set();
+    const canvas = document.querySelector<HTMLElement>('.play-canvas')!;
+    new MutationObserver(() => w.__fx.add(canvas.dataset.fx ?? '')).observe(canvas, { attributes: true, attributeFilter: ['data-fx'] });
+  });
+  await songAt(page, 10_000);
+  expect(await page.evaluate(() => [...(window as unknown as { __fx: Set<string> }).__fx].filter((x) => x !== ''))).toEqual([]);
+});

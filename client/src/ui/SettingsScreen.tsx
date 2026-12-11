@@ -866,6 +866,15 @@ export function SettingsScreen({
             onChange={(v) => set('keysound', v)}
             help="생성 채보의 노트마다 그 노트가 따라가는 악기 소리를 붙여, 치면 그 소리가 나고 놓치면 빠집니다 (가져온 BMS·bmson은 항상 원래 키음)."
           />
+          <Toggle
+            {...row}
+            label="FX 사운드"
+            testId="opt-fx-sound"
+            value={settings.fxSound}
+            defaultValue={d.fxSound}
+            onChange={(v) => set('fxSound', v)}
+            help="4K+FX·6K+FX에서 FX 롱노트를 누르고 있는 동안 곡에 효과가 걸립니다. 왼쪽 FX는 필터(소리가 닫혔다 열림), 오른쪽 FX는 짧으면 리트리거(같은 마디 조각 반복), 길면 게이트(박자에 맞춰 끊김)입니다. 놓치거나 떼면 곧바로 원래 소리로 돌아옵니다."
+          />
         </>
       );
       break;
