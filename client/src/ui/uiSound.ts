@@ -67,8 +67,8 @@ const TAIL = 7;
 const MASTER = 0.5;
 /** Ticks no closer than this (ms: a held key moves the cursor many times a second). */
 const TICK_GAP_MS = 28;
-/** A run of ticks is not one pitch: every other one is this much higher. */
-const TICK_BEND = 1.025;
+/** A run of ticks is not one pitch: each is a little under, on or a little over it (this share), in no order. */
+const TICK_BEND = 0.015;
 
 /**
  * Lays `sound` on `ctx` into `out` from `when` (the context's time), `bend` times its pitch. Returns when its
@@ -103,7 +103,7 @@ export function scheduleUiSound(ctx: BaseAudioContext, out: AudioNode, sound: Ui
 let audio: { ctx: AudioContext; out: GainNode } | null = null;
 let level = 0;
 let lastTickAt = -Infinity;
-let ticks = 0;
+let tickSeed = 20261211;
 let played = 0;
 
 /** How loud the menus' sounds are (0: none): 효과음's level, 0 where 메뉴 소리 is off or all sound is. */
@@ -131,7 +131,12 @@ export function playUiSound(sound: UiSound): void {
     const { ctx, out } = audio;
     if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
     if (tick) lastTickAt = now;
-    scheduleUiSound(ctx, out, sound, ctx.currentTime + 0.001, sound === 'move' && ticks++ % 2 === 1 ? TICK_BEND : 1);
+    let bend = 1;
+    if (sound === 'move') {
+      tickSeed = (Math.imul(tickSeed, 1103515245) + 12345) & 0x7fffffff;
+      bend = 1 + TICK_BEND * (((tickSeed >>> 16) % 3) - 1);
+    }
+    scheduleUiSound(ctx, out, sound, ctx.currentTime + 0.001, bend);
     // (what was played last, and how many so far: the tests read it)
     document.documentElement.dataset.uiSound = `${++played}:${sound}`;
   } catch {
