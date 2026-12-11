@@ -1,0 +1,122 @@
+{
+ "vfx_ring": {
+  "try": 1,
+  "tries": 1,
+  "model": "gemini-nano-banana-3",
+  "aspect": "1:1",
+  "size": "2K",
+  "prompt": "A high-resolution technical VFX game texture map on a pure solid black (#000000) background, designed for WebGL additive shader rendering in an arcade rhythm game:\n- pure crisp luminous white/greyscale energy on pure #000000 black (the shader tints it per lane colour);\n- ultra sharp optical precision, zero compression noise, zero film grain, zero vignette, zero borders or frames;\n- no text, no letters, no numbers, no logos, no watermarks, no objects, no faces, no scenery.\n\nTexture specification: A single perfectly centered circular radial shockwave energy ring on pure #000000 black, leaving generous pure black margin all around the outer edge (ring radius around 72% of half-width so nothing touches the borders). Razor-sharp luminous white primary blast ring with intricate concentric plasma ripples, delicate high-energy radial electric arcs and crisp crystalline light rays radiating slightly outward from the ring crest, pure black hollow centre.",
+  "made": "2026-12-12 00:54:30 +0900",
+  "bytes": 1442641,
+  "sha256": "42882b24d43566f0e87360b3b40e8fa94adf1084b3200461736284f46a5e56cf",
+  "usage": {
+   "promptTokenCount": 208,
+   "candidatesTokenCount": 1680,
+   "totalTokenCount": 3384,
+   "trafficType": "ON_DEMAND",
+   "promptTokensDetails": [
+    {
+     "modality": "TEXT",
+     "tokenCount": 208
+    }
+   ],
+   "candidatesTokensDetails": [
+    {
+     "modality": "IMAGE",
+     "tokenCount": 1680
+    }
+   ],
+   "thoughtsTokenCount": 1496
+  }
+ },
+ "vfx_flare": {
+  "try": 1,
+  "tries": 1,
+  "model": "gemini-nano-banana-3",
+  "aspect": "16:9",
+  "size": "2K",
+  "prompt": "A high-resolution technical VFX game texture map on a pure solid black (#000000) background, designed for WebGL additive shader rendering in an arcade rhythm game:\n- pure crisp luminous white/greyscale energy on pure #000000 black (the shader tints it per lane colour);\n- ultra sharp optical precision, zero compression noise, zero film grain, zero vignette, zero borders or frames;\n- no text, no letters, no numbers, no logos, no watermarks, no objects, no faces, no scenery.\n\nTexture specification: A cinema-grade horizontal anamorphic optical lens flare centered strictly in the middle of a pure #000000 black frame, fading completely to pure black before all four edges. Ultra-sharp blindingly bright white-hot central diffraction star point with subtle fine 6-point hexagonal glints and a sleek razor-thin horizontal light streak stretching gracefully left and right with silky feathered falloff.",
+  "made": "2026-12-12 00:54:30 +0900",
+  "bytes": 1037359,
+  "sha256": "d7a14ed35b61600eb28022d7ae44809d880567edc5558671eb57c77abdcce469",
+  "usage": {
+   "promptTokenCount": 201,
+   "candidatesTokenCount": 1680,
+   "totalTokenCount": 3210,
+   "trafficType": "ON_DEMAND",
+   "promptTokensDetails": [
+    {
+     "modality": "TEXT",
+     "tokenCount": 201
+    }
+   ],
+   "candidatesTokensDetails": [
+    {
+     "modality": "IMAGE",
+     "tokenCount": 1680
+    }
+   ],
+   "thoughtsTokenCount": 1329
+  }
+ },
+ "vfx_noise": {
+  "try": 1,
+  "tries": 1,
+  "model": "gemini-nano-banana-3",
+  "aspect": "1:1",
+  "size": "2K",
+  "prompt": "A high-resolution technical VFX game texture map on a pure solid black (#000000) background, designed for WebGL additive shader rendering in an arcade rhythm game:\n- pure crisp luminous white/greyscale energy on pure #000000 black (the shader tints it per lane colour);\n- ultra sharp optical precision, zero compression noise, zero film grain, zero vignette, zero borders or frames;\n- no text, no letters, no numbers, no logos, no watermarks, no objects, no faces, no scenery.\n\nTexture specification: A seamlessly tileable 1:1 square plasma and electric caustic noise texture. Edge-to-edge continuous seamless pattern with zero seams when tiled horizontally or vertically. Layered multi-scale bright white wispy plasma clouds interwoven with razor-sharp glowing Voronoi water/energy caustic filaments and subtle crisp micro-sparkle structure over deep black voids. High dynamic contrast, crisp fine filaments.",
+  "made": "2026-12-12 00:54:30 +0900",
+  "bytes": 2516654,
+  "sha256": "673d5140c72415bda651e4a7b0d55802c4f9559ab13e0483f3f380a846ac96cf",
+  "usage": {
+   "promptTokenCount": 199,
+   "candidatesTokenCount": 1680,
+   "totalTokenCount": 3195,
+   "trafficType": "ON_DEMAND",
+   "promptTokensDetails": [
+    {
+     "modality": "TEXT",
+     "tokenCount": 199
+    }
+   ],
+   "candidatesTokensDetails": [
+    {
+     "modality": "IMAGE",
+     "tokenCount": 1680
+    }
+   ],
+   "thoughtsTokenCount": 1316
+  }
+ },
+ "vfx_flow": {
+  "try": 1,
+  "tries": 1,
+  "model": "gemini-nano-banana-3",
+  "aspect": "1:1",
+  "size": "2K",
+  "prompt": "A high-resolution technical VFX game texture map on a pure solid black (#000000) background, designed for WebGL additive shader rendering in an arcade rhythm game:\n- pure crisp luminous white/greyscale energy on pure #000000 black (the shader tints it per lane colour);\n- ultra sharp optical precision, zero compression noise, zero film grain, zero vignette, zero borders or frames;\n- no text, no letters, no numbers, no logos, no watermarks, no objects, no faces, no scenery.\n\nTexture specification: A seamlessly tileable 1:1 vertical-flowing futuristic energy ribbon and turbulence stream texture. Long smooth upward-streaming luminous white energy streaks, subtle swirling vortex ribbons, and crisp fine cybernetic light filaments flowing continuously from bottom edge to top edge with seamless wrapping on all four borders. Pure black background between ribbons.",
+  "made": "2026-12-12 00:54:31 +0900",
+  "bytes": 2499281,
+  "sha256": "da4b390e8b7c408c649f34cc8a3eaa9da722dfdb51c2c58cddeed72501540c65",
+  "usage": {
+   "promptTokenCount": 183,
+   "candidatesTokenCount": 1680,
+   "totalTokenCount": 3372,
+   "trafficType": "ON_DEMAND",
+   "promptTokensDetails": [
+    {
+     "modality": "TEXT",
+     "tokenCount": 183
+    }
+   ],
+   "candidatesTokensDetails": [
+    {
+     "modality": "IMAGE",
+     "tokenCount": 1680
+    }
+   ],
+   "thoughtsTokenCount": 1509
+  }
+ }
+}

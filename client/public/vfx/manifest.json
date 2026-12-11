@@ -1,34 +1,34 @@
 {
   "vfx_noise": {
     "file": "vfx_noise.webp",
-    "source": "procedural",
+    "source": "gemini (RG) + procedural",
     "width": 1024,
     "height": 1024,
-    "bytes": 268396,
-    "sha256": "f0bc1b5581aca5fab5df29fb7fd821c43cbd059b353b997e455d5d96270f5165"
+    "bytes": 383834,
+    "sha256": "3f6c17de1f346263e38aea4b400ff1dbfaf7645f3922e3e6997fb6fbab8c0e5e"
   },
   "vfx_flow": {
     "file": "vfx_flow.webp",
-    "source": "procedural",
+    "source": "gemini (B) + procedural",
     "width": 1024,
     "height": 1024,
-    "bytes": 632426,
-    "sha256": "3918cd802520ffa669e3c8802701623f28ea761efaf6e749e4c813c5655f3d3e"
+    "bytes": 972488,
+    "sha256": "86967a067e3a887b558366e46a79b53733ae992a870b864874155aae8a9301f2"
   },
   "vfx_ring": {
     "file": "vfx_ring.webp",
-    "source": "procedural",
+    "source": "gemini",
     "width": 1024,
     "height": 1024,
-    "bytes": 47088,
-    "sha256": "21f884b236717334bbe4ba16cb9017e22e0a4bcb94e359ca652730d39e3cdd4f"
+    "bytes": 80596,
+    "sha256": "58038ca973db5c40fba027957076e55225f7fb804dce9f4318c4af880e8c1a9a"
   },
   "vfx_flare": {
     "file": "vfx_flare.webp",
-    "source": "procedural",
+    "source": "gemini",
     "width": 1024,
     "height": 512,
-    "bytes": 6360,
-    "sha256": "35d37837403ccdf5000728dce0151fb63f810d9ba1718ac938085e295580edb1"
+    "bytes": 9204,
+    "sha256": "da8ae61192db9080a943db44a09a0ea31a0cd84329caab4937fbbb76bb8bc1b6"
   }
 }

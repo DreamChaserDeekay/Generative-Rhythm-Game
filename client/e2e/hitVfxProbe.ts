@@ -8,6 +8,7 @@ import { GRADE_COLORS } from '../src/render/palette';
 import { BASE_SKIN, laneColorsFor } from '../src/render/skins';
 import { SPARK_CAPACITY } from '../src/render/sparkField';
 import { TrackRenderer } from '../src/render/TrackRenderer';
+import type { VfxTextureSet } from '../src/render/vfxTextures';
 
 export interface GradeSampleMetrics {
   impactLift: number;
@@ -203,6 +204,46 @@ async function preloadVfxWebps(): Promise<boolean> {
     return true;
   } catch {
     return false;
+  }
+}
+
+const VFX_KEYS = ['noise', 'flow', 'ring', 'flare'] as const;
+let vfxImages: Record<(typeof VFX_KEYS)[number], HTMLImageElement> | null = null;
+
+/**
+ * Decodes the four VFX webps once, for the synchronous probes below: a renderer starts on its painted
+ * fallbacks and takes the webps when they load (vfxTextures.ts upgrade()), which a synchronous probe
+ * never waits for, so without this it would measure the fallbacks rather than what a play shows.
+ */
+export async function loadVfxImages(): Promise<boolean> {
+  try {
+    const entries = await Promise.all(
+      VFX_KEYS.map(
+        (key) =>
+          new Promise<[(typeof VFX_KEYS)[number], HTMLImageElement]>((res, rej) => {
+            const img = new Image();
+            img.onload = () => res([key, img]);
+            img.onerror = () => rej(new Error(`failed vfx_${key}.webp`));
+            img.src = `/vfx/vfx_${key}.webp`;
+          }),
+      ),
+    );
+    vfxImages = Object.fromEntries(entries) as Record<(typeof VFX_KEYS)[number], HTMLImageElement>;
+    return true;
+  } catch {
+    vfxImages = null;
+    return false;
+  }
+}
+
+/** Hands a new renderer the decoded webps the way upgrade() does once they load (dispose, picture, upload). */
+function useVfxImages(tr: TrackRenderer): void {
+  if (!vfxImages) throw new Error('loadVfxImages() first: the probe would measure the painted fallbacks');
+  const set = (tr as unknown as { vfxTextures: VfxTextureSet }).vfxTextures;
+  for (const key of VFX_KEYS) {
+    set[key].dispose();
+    set[key].image = vfxImages[key];
+    set[key].needsUpdate = true;
   }
 }
 
@@ -607,6 +648,7 @@ export function runSameLaneContrastProbe(): SameLaneContrastRow[] {
       laneColors: laneColorsFor(BASE_SKIN, mode),
     });
     tr.resize(W, H);
+    useVfxImages(tr);
     const notes: SessionNote[] =
       noteAhead === null
         ? []
@@ -714,6 +756,7 @@ export function runWcagFlashWindowProbe(): WcagFlashWindowRow[] {
       laneColors: laneColorsFor(BASE_SKIN, mode),
     });
     tr.resize(W, H);
+    useVfxImages(tr);
     const frame = {
       timeMs: 5000,
       scroll,
@@ -812,6 +855,7 @@ export function runCoverHitPreserveProbe(): CoverHitPreserveRow[] {
       laneColors: laneColorsFor(BASE_SKIN, mode),
     });
     tr.resize(W, H);
+    useVfxImages(tr);
     const frame = {
       timeMs: 5000,
       scroll,

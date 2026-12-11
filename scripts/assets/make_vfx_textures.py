@@ -177,10 +177,10 @@ def pick(name: str, n: int) -> None:
     record = load_json(TRIES / "record.json")
     key = f"{name}-{n}"
     entry = record[key]
-    target_w, target_h = TEXTURES[name]["size"]  # type: ignore[misc]
     OUT.mkdir(parents=True, exist_ok=True)
-    picture = Image.open(TRIES / f"{key}.png").convert("RGB")
-    picture = picture.resize((target_w, target_h), Image.Resampling.LANCZOS)
+    # Kept at the size it came in, as grey: build_vfx_textures.py crops, aligns and packs it into the
+    # shader's channels (a straight resize to the runtime size would squash the 16:9 flare to 2:1)
+    picture = Image.open(TRIES / f"{key}.png").convert("L")
     picture.save(OUT / f"{name}.png", "PNG", optimize=True)
     picks_file = OUT / "picks.json"
     picks = load_json(picks_file)

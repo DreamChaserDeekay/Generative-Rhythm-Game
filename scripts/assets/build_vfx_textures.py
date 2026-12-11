@@ -1,11 +1,19 @@
 """Builds runtime Phase 2 VFX texture atlases into client/public/vfx/.
 
-For each texture in (vfx_noise, vfx_flow, vfx_ring, vfx_flare):
-  - If a Gemini-generated picked source exists in assets-src/vfx/<name>.png (created via make_vfx_textures.py),
-    packs & normalizes it into client/public/vfx/<name>.webp (re-encoding RGB channels cleanly for shader use).
-  - Otherwise (or with --procedural), synthesizes a mathematically seamless 1K procedural VFX texture using
-    periodic FFT fBM, periodic Voronoi caustic ridges, divergence-free curl flow vectors, concentric harmonic
-    shockwave plasma rings, and optical Airy-core anamorphic lens flares.
+For each texture in (vfx_noise, vfx_flow, vfx_ring, vfx_flare) a 1K procedural texture is synthesized first
+(periodic FFT fBM, periodic Voronoi caustic ridges, divergence-free curl flow vectors, concentric harmonic
+shockwave rings, an Airy-core anamorphic flare). Each channel means something to the shaders (hitVfx.ts,
+keyBeamFx.ts):
+  - vfx_ring:  R crest, G halo, B fine rays
+  - vfx_flare: R / G / B the same flare, R a little wider and B a little narrower (dispersion)
+  - vfx_noise: R large plasma, G caustic filaments, B fine grain (tiled)
+  - vfx_flow:  RG a curl velocity (0.5 = still), B rising ribbons (tiled)
+If a picked Gemini source exists in assets-src/vfx/<name>.png (make_vfx_textures.py), the channels that hold
+a picture are taken from it instead: aligned (the ring's crest on r = 0.68, the flare's streak on the middle
+row, cropped to the runtime aspect), made seamless where the texture is tiled (periodic + smooth
+decomposition), and matched channel by channel to the procedural one's mean and 99.5th percentile so the
+shaders' brightness (note contrast, flash area) stays as tuned. The velocity (vfx_flow RG) and the grain
+(vfx_noise B) stay procedural. With --procedural every source is ignored.
 
 Usage:
     python scripts/assets/build_vfx_textures.py
@@ -207,17 +215,180 @@ SYNTHS = {
 }
 
 
+def to_float(img: Image.Image) -> np.ndarray:
+    return np.asarray(img, dtype=np.float32) / 255.0
+
+
+def resize_float(a: np.ndarray, w: int, h: int) -> np.ndarray:
+    return np.asarray(Image.fromarray(a.astype(np.float32), mode="F").resize((w, h), Image.Resampling.LANCZOS), dtype=np.float32)
+
+
+def levels(a: np.ndarray, black_pct: float, white_pct: float) -> np.ndarray:
+    lo, hi = np.percentile(a, [black_pct, white_pct])
+    return np.clip((a - lo) / max(float(hi - lo), 1e-6), 0.0, 1.0).astype(np.float32)
+
+
+def blur(a: np.ndarray, sigma: float) -> np.ndarray:
+    """Gaussian blur through the FFT (wraps around: right for tiles, harmless for pictures with black borders)."""
+    fy = np.fft.fftfreq(a.shape[0])[:, None]
+    fx = np.fft.fftfreq(a.shape[1])[None, :]
+    gain = np.exp(-2.0 * (math.pi * sigma) ** 2 * (fx * fx + fy * fy))
+    return np.real(np.fft.ifft2(np.fft.fft2(a) * gain)).astype(np.float32)
+
+
+def periodic(a: np.ndarray) -> np.ndarray:
+    """Periodic component of the periodic + smooth decomposition (Moisan 2011): tiles without a seam, detail kept."""
+    m, n = a.shape
+    v = np.zeros_like(a, dtype=np.float64)
+    v[0, :] += a[-1, :] - a[0, :]
+    v[-1, :] += a[0, :] - a[-1, :]
+    v[:, 0] += a[:, -1] - a[:, 0]
+    v[:, -1] += a[:, 0] - a[:, -1]
+    q = np.arange(m)[:, None]
+    r = np.arange(n)[None, :]
+    denom = 2.0 * np.cos(2.0 * math.pi * q / m) + 2.0 * np.cos(2.0 * math.pi * r / n) - 4.0
+    denom[0, 0] = 1.0
+    s_hat = np.fft.fft2(v) / denom
+    s_hat[0, 0] = 0.0
+    return (a - np.real(np.fft.ifft2(s_hat))).astype(np.float32)
+
+
+def seam_ratio(a: np.ndarray) -> float:
+    """Step across the wrap over the mean step inside (about 1 = no seam when tiled)."""
+    inside = (np.abs(np.diff(a, axis=0)).mean() + np.abs(np.diff(a, axis=1)).mean()) / 2.0
+    wrap = (np.abs(a[0, :] - a[-1, :]).mean() + np.abs(a[:, 0] - a[:, -1]).mean()) / 2.0
+    return float(wrap / max(inside, 1e-9))
+
+
+def match(a: np.ndarray, ref: np.ndarray, label: str = "") -> np.ndarray:
+    """Maps `a` onto `ref`'s mean and 99.5th percentile (a power curve, then a gain), keeping its shapes.
+
+    The curve is held within 0.5 .. 4: a sparse picture is not lifted so far that its faint dark speckle
+    turns into haze (its mean then stays under the procedural one's, which only lowers the brightness).
+    """
+    hi = float(np.percentile(a, 99.5)) or 1.0
+    x = np.clip(a / hi, 0.0, 1.0)
+    ref_hi = float(np.percentile(ref, 99.5))
+    target = float(ref.mean()) / max(ref_hi, 1e-6)
+    lo_g, hi_g = 0.5, 4.0
+    for _ in range(40):
+        g = math.sqrt(lo_g * hi_g)
+        if float(np.power(x, g).mean()) > target:
+            lo_g = g
+        else:
+            hi_g = g
+    g = math.sqrt(lo_g * hi_g)
+    out = np.clip(np.power(x, g) * ref_hi, 0.0, 1.0)
+    if label:
+        print(f"  {label}: gamma {g:.2f}, mean {out.mean():.4f} (procedural {ref.mean():.4f}), p99.5 {np.percentile(out, 99.5):.3f}")
+    return out
+
+
+def radial_fade(n: int) -> np.ndarray:
+    """The procedural ring's border fade (nothing from r = 0.95 out), so no square edge shows on the mesh."""
+    c = np.linspace(-1.0, 1.0, n, dtype=np.float32)
+    gx, gy = np.meshgrid(c, c)
+    f = np.clip((0.95 - np.hypot(gx, gy)) / 0.12, 0.0, 1.0)
+    return f * f * (3.0 - 2.0 * f)
+
+
+def pack_ring(src: Image.Image, proc: np.ndarray) -> np.ndarray:
+    lum = levels(to_float(src), 20.0, 99.95)
+    h, w = lum.shape
+    weight = lum**2
+    cy = float((weight.sum(axis=1) * np.arange(h)).sum() / weight.sum())
+    cx = float((weight.sum(axis=0) * np.arange(w)).sum() / weight.sum())
+    half = min(cx, cy, w - cx, h - cy)
+    yy, xx = np.mgrid[0:h, 0:w]
+    rr = np.hypot(xx - cx, yy - cy) / half
+    bins = np.clip((rr * 200).astype(np.int32), 0, 299)
+    profile = np.bincount(bins.ravel(), lum.ravel(), 300) / np.maximum(np.bincount(bins.ravel(), minlength=300), 1)
+    crest = (int(np.argmax(profile[40:190])) + 40 + 0.5) / 200.0
+    # the crest on r = 0.68 as the procedural ring's (the shock mesh's size is tuned to it)
+    crop = half * crest / 0.68
+    pad = int(math.ceil(max(0.0, crop - min(cx, cy, w - cx, h - cy)))) + 2
+    padded = Image.fromarray(np.pad(lum, pad).astype(np.float32), mode="F")
+    box = (cx - crop + pad, cy - crop + pad, cx + crop + pad, cy + crop + pad)
+    n = proc.shape[0]
+    lum = np.asarray(padded.resize((n, n), Image.Resampling.LANCZOS, box=box), dtype=np.float32)
+    lum = np.clip(lum, 0.0, 1.0) * radial_fade(n)
+    core = match(np.power(lum, 1.5), proc[..., 0], "vfx_ring R")
+    halo = match(blur(lum, n * 0.012) + 0.25 * lum, proc[..., 1], "vfx_ring G")
+    fine = match(lum, proc[..., 2], "vfx_ring B")
+    return np.stack([core, halo, fine], axis=-1) * radial_fade(n)[..., None]
+
+
+def flare_edge(w: int, h: int) -> np.ndarray:
+    x = np.linspace(-1.0, 1.0, w, dtype=np.float32)
+    y = np.linspace(-1.0, 1.0, h, dtype=np.float32)
+    gx, gy = np.meshgrid(x, y)
+    return np.clip((0.98 - np.abs(gx)) / 0.14, 0.0, 1.0) * np.clip((0.96 - np.abs(gy)) / 0.16, 0.0, 1.0)
+
+
+def pack_flare(src: Image.Image, proc: np.ndarray) -> np.ndarray:
+    # most of the frame is background: everything up to the median goes to black
+    lum = levels(to_float(src), 55.0, 99.98)
+    h, w = lum.shape
+    out_h, out_w = proc.shape[:2]
+    row = int(np.argmax(blur(lum, 2.0).sum(axis=1)))
+    col = int(np.argmax(blur(lum, 2.0).sum(axis=0)))
+    crop_w = min(w, 2 * min(col, w - col))
+    crop_h = crop_w * out_h / out_w
+    if crop_h > 2 * min(row, h - row):
+        crop_h = 2 * min(row, h - row)
+        crop_w = crop_h * out_w / out_h
+    box = (col - crop_w / 2, row - crop_h / 2, col + crop_w / 2, row + crop_h / 2)
+    edge = flare_edge(out_w, out_h)
+    # black margins either side, so the narrower copy (stretch < 1) can reach past the frame
+    margin = int(crop_w * 0.05) + 2
+    img = Image.fromarray(np.pad(lum, ((0, 0), (margin, margin))).astype(np.float32), mode="F")
+
+    def take(stretch: float) -> np.ndarray:
+        # a wider (stretch > 1) or narrower copy about the middle, for the colour fringes
+        half_w = crop_w / 2 / stretch
+        b = (col + margin - half_w, box[1], col + margin + half_w, box[3])
+        return np.clip(np.asarray(img.resize((out_w, out_h), Image.Resampling.LANCZOS, box=b), dtype=np.float32), 0.0, 1.0) * edge
+
+    chans = [match(take(1.035), proc[..., 0], "vfx_flare R"), match(take(1.0), proc[..., 1], "vfx_flare G"), match(take(0.965), proc[..., 2], "vfx_flare B")]
+    return np.stack(chans, axis=-1) * edge[..., None]
+
+
+def tile_source(src: Image.Image, n: int) -> np.ndarray:
+    lum = levels(resize_float(to_float(src), n, n), 0.5, 99.8)
+    return periodic(lum)
+
+
+def pack_noise(src: Image.Image, proc: np.ndarray) -> np.ndarray:
+    tile = tile_source(src, proc.shape[0])
+    print(f"  vfx_noise seam ratio {seam_ratio(tile):.2f} (source {seam_ratio(resize_float(to_float(src), *proc.shape[:2])):.2f})")
+    plasma = match(blur(tile, proc.shape[0] * 0.012), proc[..., 0], "vfx_noise R")
+    caustic = match(tile, proc[..., 1], "vfx_noise G")
+    return np.stack([plasma, caustic, proc[..., 2]], axis=-1)
+
+
+def pack_flow(src: Image.Image, proc: np.ndarray) -> np.ndarray:
+    tile = tile_source(src, proc.shape[0])
+    print(f"  vfx_flow seam ratio {seam_ratio(tile):.2f} (source {seam_ratio(resize_float(to_float(src), *proc.shape[:2])):.2f})")
+    return np.stack([proc[..., 0], proc[..., 1], match(tile, proc[..., 2], "vfx_flow B")], axis=-1)
+
+
+PACKS = {"vfx_noise": pack_noise, "vfx_flow": pack_flow, "vfx_ring": pack_ring, "vfx_flare": pack_flare}
+#: which channels come from the picture (the rest stay procedural)
+FROM_PICTURE = {"vfx_noise": "RG", "vfx_flow": "B", "vfx_ring": "RGB", "vfx_flare": "RGB"}
+
+
 def build(force_procedural: bool = False) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     manifest: dict[str, dict[str, object]] = {}
     for name, synth in SYNTHS.items():
         gemini_src = SRC / f"{name}.png"
+        img = synth()
+        source = "procedural"
         if not force_procedural and gemini_src.exists():
-            img = Image.open(gemini_src).convert("RGB")
-            source = "gemini"
-        else:
-            img = synth()
-            source = "procedural"
+            proc = to_float(img)
+            packed = PACKS[name](Image.open(gemini_src).convert("L"), proc)
+            img = Image.fromarray(np.round(np.clip(packed, 0.0, 1.0) * 255.0).astype(np.uint8), mode="RGB")
+            source = "gemini" if FROM_PICTURE[name] == "RGB" else f"gemini ({FROM_PICTURE[name]}) + procedural"
         dst = OUT / f"{name}.webp"
         # Lossless for flowmap (exact vector neutrality at 128), high-quality lossy for visual masks
         if name == "vfx_flow":

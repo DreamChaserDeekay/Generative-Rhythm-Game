@@ -133,9 +133,12 @@ test('Phase 2 same-lane oncoming note WCAG contrast (>= 4.5:1 @40ms, >= 7.0:1 @6
   const glErrors = watchWebGlErrors(page);
   await page.goto('/');
 
-  const { contrastRows, flashRows, coverRows } = await page.evaluate(async () => {
+  const { vfxLoaded, contrastRows, flashRows, coverRows } = await page.evaluate(async () => {
     const mod = (await import('/e2e/hitVfxProbe.ts' as string)) as typeof import('./hitVfxProbe');
+    // measured with the webps a play draws with, not the painted fallbacks a renderer starts on
+    const vfxLoaded = await mod.loadVfxImages();
     return {
+      vfxLoaded,
       contrastRows: mod.runSameLaneContrastProbe(),
       flashRows: mod.runWcagFlashWindowProbe(),
       coverRows: mod.runCoverHitPreserveProbe(),
@@ -143,6 +146,7 @@ test('Phase 2 same-lane oncoming note WCAG contrast (>= 4.5:1 @40ms, >= 7.0:1 @6
   });
 
   expect(glErrors, glErrors.join('\n')).toEqual([]);
+  expect(vfxLoaded, 'the four VFX webps decode, so the probes below draw with them').toBe(true);
 
   // P1: Oncoming blue note on the SAME struck lane stays sharply readable after MAX 100% hit
   expect(contrastRows.length).toBe(9);

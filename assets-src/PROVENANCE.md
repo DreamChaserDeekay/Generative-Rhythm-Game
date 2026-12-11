@@ -3199,3 +3199,25 @@
   > No text, no letters, no numbers, no symbols, no logo, no watermark, no signature, no frame, no border, no vignette. No people, no faces, no hands, no animals, no buildings, no vehicles, no instruments, no recognizable objects of any kind, no horizon, no ground.
   >
   > What it shows: (그림마다 다른 설명, `make_backdrops.py`의 `PICTURES`)
+
+## 3D 타격 이펙트의 VFX 텍스처 (`vfx/`, 2026-12-12)
+
+사용자: "일단 구글 api key는 넣었어. elevenlabs는 잠시 보류하고 진행하자"(Phase 0~2 중간 보고에서 VFX 텍스처가 절차적 대체본이라고 알린 뒤, 2026-12-12). Phase 2의 3D 타격 이펙트(`client/src/render/hitVfx.ts`)와 셰이더 키빔(`keyBeamFx.ts`)이 쓰는 텍스처 4장은 그때까지 코드로 계산한 그림(`scripts/assets/build_vfx_textures.py --procedural`)이었습니다. 그 가운데 그림이 들어가는 채널을 이미지 모델이 그린 원본으로 바꿨습니다.
+
+- 모델: Vertex AI `gemini-nano-banana-3`(사용자의 `GOOGLE_API_KEY`, 프로젝트는 `GOOGLE_CLOUD_PROJECT`), 2K. 정사각형 셋(1:1)과 플레어 하나(16:9).
+- 만드는 도구: `scripts/assets/make_vfx_textures.py make <이름>`(받은 그대로는 `assets-src/vfx/_tries/`에 두고 저장소에는 넣지 않음) → `pick <이름> <번호>`가 고른 것을 받은 크기 그대로 흑백 PNG로 `assets-src/vfx/`에 저장하고 `picks.json`에 프롬프트 전문 · 사용량 · 받은 파일의 SHA-256을 적음.
+- 게임 그림: `scripts/assets/build_vfx_textures.py` → `client/public/vfx/<이름>.webp`(1024×1024, 플레어 1024×512). 셰이더가 채널마다 다른 값을 읽어서 그림을 그대로 넣지 않습니다.
+  - 링: 중심선을 절차적 링과 같은 반지름(r = 0.68)에 맞춰 자르고, R 중심선 · G 광륜(흐리게 한 것) · B 광선(그대로)으로 나눔. 가장자리는 절차적 링과 같이 r = 0.95부터 0.
+  - 플레어: 가로 줄기를 가운데 줄에 두고 2:1로 자름(늘리지 않음). 배경(중앙값 아래)은 검정으로. R은 3.5% 넓게, B는 3.5% 좁게 그려 색 번짐을 만듦.
+  - 노이즈: 1024로 줄이고 주기 + 매끈 성분 분해(Moisan 2011)로 이어 붙여도 이음매가 없게 함(이음매 비율 1.55 → 0.44). R 플라스마는 흐리게 한 것, G 커스틱은 그대로. B 입자는 절차적 그대로.
+  - 흐름: 같은 방법으로 이음매를 없앤 그림을 B 리본에만 씀(2.08 → 0.54). RG 흐름 속도는 절차적 그대로(그림의 밝기를 속도로 읽으면 흐름이 한쪽으로 쏠림).
+  - 모든 채널은 절차적 텍스처의 같은 채널과 평균 · 99.5% 값을 맞춤(감마 0.5 ~ 4 안에서). 타격 이펙트의 밝기는 Phase 2 검수에서 노트 대비와 섬광 면적을 기준으로 맞춘 값이라 그대로 두기 위함입니다. 생성본과 절차적 webp로 같은 조건에서 잰 결과: 맞은 레인으로 다가오는 노트의 대비 8.2 ~ 8.7:1(둘 다), `번쩍임 줄이기` 4레인 동시치기 시야 10° 창 섬광 면적 6,033px(절차적 6,029px), HIDDEN+ 20%에서 판정선 아래 보존 99.96%(둘 다).
+- 프롬프트에 그림은 하나도 보내지 않았습니다. 게임 · 회사 · 작가 이름 없이 말로만 묘사했습니다(전문은 `make_vfx_textures.py`의 `COMMON` · `TEXTURES`와 `vfx/picks.json`).
+- 생성 4회(4종을 한 번씩), 합계 13,161토큰. 모두 첫 시도를 골랐습니다(글자 · 사물 없음, 링과 플레어는 가운데에 있고 가장자리가 검정).
+
+| 파일 | 무엇 | 고른 것 / 시도 | 요청 → 저장 | 토큰 | 받은 파일 SHA-256 |
+|---|---|---|---|---|---|
+| `vfx/vfx_ring.png` | 가운데의 충격파 링(번개 갈래 · 광선) | 1 / 1 | 1:1 · 2K → 2048×2048 흑백 | 3384 | `42882b24d43566f0…` |
+| `vfx/vfx_flare.png` | 가로로 긴 렌즈 플레어(육각 별빛 · 줄기) | 1 / 1 | 16:9 · 2K → 2720×1530 흑백 | 3210 | `d7a14ed35b61600e…` |
+| `vfx/vfx_noise.png` | 플라스마 구름과 커스틱 실선 | 1 / 1 | 1:1 · 2K → 2048×2048 흑백 | 3195 | `673d5140c72415bd…` |
+| `vfx/vfx_flow.png` | 위로 흐르는 빛의 리본 | 1 / 1 | 1:1 · 2K → 2048×2048 흑백 | 3372 | `da4b390e8b7c408c…` |
