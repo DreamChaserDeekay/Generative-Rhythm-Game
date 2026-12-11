@@ -55,54 +55,54 @@ export interface HitGradeVfxProfile {
 export const GRADE_VFX_PROFILES: Readonly<Record<HitGrade, HitGradeVfxProfile>> = {
   max100: {
     grade: 'max100',
-    shockRadius: 2.4,
-    shockMs: 275,
-    shockGain: 0.96,
-    pillarHeight: 4.1,
-    pillarMs: 240,
-    pillarGain: 0.5,
-    flareWidth: 6.8,
-    flareHeight: 0.52,
-    flareMs: 210,
-    flareGain: 1.18,
-    sparkCount: 28,
-    sparkSpeedMin: 10.5,
-    sparkSpeedMax: 22.5,
-    sparkUpBias: 12.0,
-    sparkSize: 0.048,
-    sparkLifeMin: 0.24,
-    sparkLifeMax: 0.48,
-    sparkGravity: 14.5,
+    shockRadius: 1.65,
+    shockMs: 205,
+    shockGain: 0.88,
+    pillarHeight: 3.15,
+    pillarMs: 200,
+    pillarGain: 0.4,
+    flareWidth: 4.4,
+    flareHeight: 0.34,
+    flareMs: 180,
+    flareGain: 1.05,
+    sparkCount: 24,
+    sparkSpeedMin: 9.5,
+    sparkSpeedMax: 20.5,
+    sparkUpBias: 9.8,
+    sparkSize: 0.042,
+    sparkLifeMin: 0.22,
+    sparkLifeMax: 0.44,
+    sparkGravity: 15.0,
     coreMix: 0.55,
-    rippleStrength: 1.0,
+    rippleStrength: 0.95,
   },
   max90: {
     grade: 'max90',
-    shockRadius: 1.88,
-    shockMs: 225,
-    shockGain: 0.72,
-    pillarHeight: 2.5,
-    pillarMs: 185,
-    pillarGain: 0.3,
-    flareWidth: 4.1,
-    flareHeight: 0.38,
-    flareMs: 165,
-    flareGain: 0.72,
-    sparkCount: 14,
-    sparkSpeedMin: 7.5,
-    sparkSpeedMax: 16.0,
-    sparkUpBias: 8.8,
-    sparkSize: 0.038,
-    sparkLifeMin: 0.2,
-    sparkLifeMax: 0.38,
-    sparkGravity: 15.0,
+    shockRadius: 1.36,
+    shockMs: 175,
+    shockGain: 0.66,
+    pillarHeight: 2.25,
+    pillarMs: 170,
+    pillarGain: 0.28,
+    flareWidth: 2.8,
+    flareHeight: 0.26,
+    flareMs: 145,
+    flareGain: 0.65,
+    sparkCount: 12,
+    sparkSpeedMin: 7.0,
+    sparkSpeedMax: 15.0,
+    sparkUpBias: 7.2,
+    sparkSize: 0.034,
+    sparkLifeMin: 0.18,
+    sparkLifeMax: 0.36,
+    sparkGravity: 15.5,
     coreMix: 0.3,
-    rippleStrength: 0.68,
+    rippleStrength: 0.65,
   },
   good: {
     grade: 'good',
-    shockRadius: 1.32,
-    shockMs: 175,
+    shockRadius: 1.06,
+    shockMs: 145,
     shockGain: 0.42,
     pillarHeight: 0,
     pillarMs: 0,
@@ -124,9 +124,9 @@ export const GRADE_VFX_PROFILES: Readonly<Record<HitGrade, HitGradeVfxProfile>> 
   },
   miss: {
     grade: 'miss',
-    shockRadius: 1.24,
-    shockMs: 230,
-    shockGain: 0.85,
+    shockRadius: 1.12,
+    shockMs: 200,
+    shockGain: 0.82,
     pillarHeight: 0,
     pillarMs: 0,
     pillarGain: 0,
@@ -143,7 +143,7 @@ export const GRADE_VFX_PROFILES: Readonly<Record<HitGrade, HitGradeVfxProfile>> 
     sparkLifeMax: 0.34,
     sparkGravity: 20.0,
     coreMix: 0.05,
-    rippleStrength: 0.48,
+    rippleStrength: 0.45,
   },
 };
 
@@ -307,20 +307,20 @@ vec3 linearToSrgb(vec3 c) {
 void main() {
   // vUv.y: 0 = base on judge line, 1 = top of 3D light column
   float h = vUv.y;
-  // Hollow glowing tube Fresnel: bright plasma rims along edges, translucent center so falling notes behind stay readable!
+  // Hollow glowing tube Fresnel: crisp plasma rims along edges, translucent center so oncoming notes stay high-contrast!
   float ndotv = abs(vViewNormal.z);
-  float fresnel = mix(0.16, 1.0, pow(1.0 - ndotv, 1.55));
+  float fresnel = mix(0.10, 1.0, pow(1.0 - ndotv, 1.85));
 
   vec2 flowUv = vec2(vUv.x * 2.0, h * 1.15 - uTime * 2.4 - uProgress * 0.9);
   vec3 flowSample = texture(uFlowTex, flowUv).rgb;
   vec2 warp = (flowSample.rg - 0.5) * 0.14;
   vec3 noiseSample = texture(uNoiseTex, vec2(vUv.x * 2.5, h * 1.4 - uTime * 3.1) + warp).rgb;
 
-  // Sharp base ignition tapering smoothly to zero before top
-  float baseIgnition = exp(-h * 5.2) * 1.25;
-  float verticalEnv = smoothstep(0.0, 0.05, h) * pow(1.0 - h, 1.55);
-  float ribbons = (0.45 + 0.75 * flowSample.b) * (0.65 + 0.55 * noiseSample.g);
-  float timeFade = smoothstep(0.0, 0.08, uProgress) * pow(1.0 - uProgress, 1.75);
+  // Tight base ignition hugging the judge line with smooth vertical rolloff so oncoming notes stay crisp
+  float baseIgnition = exp(-h * 6.4) * 1.15;
+  float verticalEnv = smoothstep(0.0, 0.04, h) * pow(1.0 - h, 1.72);
+  float ribbons = (0.45 + 0.72 * flowSample.b) * (0.62 + 0.52 * noiseSample.g);
+  float timeFade = smoothstep(0.0, 0.08, uProgress) * pow(1.0 - uProgress, 1.8);
 
   float energy = (verticalEnv * ribbons * fresnel + baseIgnition * (0.55 + 0.45 * fresnel)) * timeFade;
   if (energy <= 0.004) discard;
@@ -564,7 +564,8 @@ export class HitVfxSystem {
         true,
       );
       const sMesh = new THREE.Mesh(this.pillarGeo, sMat);
-      sMesh.renderOrder = 10.2;
+      // Strictly under falling notes (renderOrder 4) and SUDDEN+/HIDDEN+ covers (9) so oncoming notes stay crisp
+      sMesh.renderOrder = 2.95;
       sMesh.visible = false;
       const bMesh = new THREE.Mesh(this.pillarGeo, bMat);
       bMesh.visible = false;
@@ -641,6 +642,7 @@ export class HitVfxSystem {
     lane: number,
     laneX: number,
     laneWidth: number,
+    trackWidth: number,
     judgeZ: number,
     color: number,
     grade: HitGrade,
@@ -652,63 +654,39 @@ export class HitVfxSystem {
     if (!this.enabled) return { grade, chordCount: 1, rippleStrength: 0, tint };
 
     const chord = grade === 'miss' ? { count: 1, minX: laneX, maxX: laneX, centerX: laneX, span: 0 } : this.chords.record(lane, laneX, perfNow);
-    const chordBoost = chord.count >= 3 ? 1.42 : chord.count === 2 ? 1.2 : 1.0;
-    const rfScale = this.reducedFlash ? 0.42 : 1.0;
+    const chordBoost = chord.count >= 3 ? 1.32 : chord.count === 2 ? 1.16 : 1.0;
     const sz = this.sizeScale;
 
     this.lastGrade = grade;
     this.lastChordCount = chord.count;
 
-    // 1) 3D Floor Shockwave Ring (expands UNDER falling notes)
-    this.spawnShock(
-      laneX,
-      judgeZ,
-      laneWidth * profile.shockRadius * sz * (chord.count >= 2 ? 1.12 : 1),
-      profile.shockMs,
-      tint,
-      profile.shockGain * rfScale,
-      grade === 'miss',
-      perfNow,
-    );
+    // 1) 3D Floor Shockwave Ring (expands UNDER falling notes; compact & calm under reducedFlash)
+    const shockScale = this.reducedFlash ? 0.68 : chord.count >= 2 ? 1.08 : 1.0;
+    const shockGain = profile.shockGain * (this.reducedFlash ? 0.26 : 1.0);
+    const shockDur = Math.round(profile.shockMs * (this.reducedFlash ? 0.8 : 1.0));
+    this.spawnShock(laneX, judgeZ, laneWidth * profile.shockRadius * sz * shockScale, shockDur, tint, shockGain, grade === 'miss', perfNow);
 
-    // 2) Vertical 3D Volumetric Light Pillar (MAX 100% / MAX 90% only)
-    if (profile.pillarHeight > 0) {
-      const pHeight = profile.pillarHeight * sz * (this.reducedFlash ? 0.55 : 1) * (chord.count >= 2 ? 1.12 : 1);
-      this.spawnPillar(
-        laneX,
-        judgeZ,
-        laneWidth * 0.92 * Math.min(sz, 1.15),
-        pHeight,
-        profile.pillarMs,
-        tint,
-        profile.pillarGain * rfScale,
-        perfNow,
-      );
+    // 2) Vertical 3D Volumetric Light Pillar (MAX 100% / MAX 90% only; disabled under reducedFlash for WCAG 2.3.1 margin)
+    if (profile.pillarHeight > 0 && !this.reducedFlash) {
+      const pHeight = profile.pillarHeight * sz * (chord.count >= 2 ? 1.08 : 1);
+      this.spawnPillar(laneX, judgeZ, laneWidth * 0.9 * Math.min(sz, 1.12), pHeight, profile.pillarMs, tint, profile.pillarGain, perfNow);
     }
 
-    // 3) Anamorphic Horizontal Lens Flare (MAX 100% / MAX 90%) + Panoramic Chord Bridge on 2+ chords
-    if (profile.flareWidth > 0) {
-      this.spawnFlare(
-        laneX,
-        judgeZ,
-        laneWidth * profile.flareWidth * sz,
-        profile.flareHeight * sz * (this.reducedFlash ? 0.65 : 1),
-        profile.flareMs,
-        tint,
-        profile.flareGain * rfScale,
-        perfNow,
-      );
-      if (chord.count >= 2 && !this.reducedFlash) {
-        // Panoramic synchronized chord bridge flare spanning across all simultaneously struck lanes
-        const bridgeW = Math.min(18, chord.span + laneWidth * (3.2 + 0.9 * Math.min(chord.count, 4))) * sz;
+    // 3) Anamorphic Horizontal Lens Flare (clamped to track width; disabled under reducedFlash for WCAG 2.3.1 margin)
+    if (profile.flareWidth > 0 && !this.reducedFlash) {
+      const maxSingleW = Math.min(trackWidth * 1.12, laneWidth * profile.flareWidth) * sz;
+      this.spawnFlare(laneX, judgeZ, maxSingleW, profile.flareHeight * sz, profile.flareMs, tint, profile.flareGain, perfNow);
+      if (chord.count >= 2) {
+        // Track-framed synchronized chord bridge flare spanning across all simultaneously struck lanes
+        const bridgeW = Math.min(trackWidth * 1.16, chord.span + laneWidth * 1.8) * sz;
         this.spawnFlare(
           chord.centerX,
           judgeZ,
           bridgeW,
-          profile.flareHeight * 1.18 * sz,
-          Math.round(profile.flareMs * 1.15),
+          profile.flareHeight * 1.12 * sz,
+          Math.round(profile.flareMs * 1.1),
           grade === 'max100' ? 0x9ef4ff : tint,
-          Math.min(1.15, 0.72 * chordBoost),
+          Math.min(1.05, 0.68 * chordBoost),
           perfNow,
         );
       }
@@ -716,7 +694,7 @@ export class HitVfxSystem {
 
     // 4) GPU Instanced 3D Velocity-Stretched Sparks (1,024 pool)
     const qualityMult = lowQuality ? 0.5 : 1.0;
-    const sparkMult = (this.reducedFlash ? 0.45 : 1.0) * qualityMult * (chord.count >= 2 ? 1.15 : 1.0);
+    const sparkMult = (this.reducedFlash ? 0.25 : 1.0) * qualityMult * (chord.count >= 2 ? 1.12 : 1.0);
     const sparkCount = Math.max(2, Math.round(profile.sparkCount * sparkMult));
     this.sparks.emitBurst({
       x: laneX,
@@ -725,13 +703,13 @@ export class HitVfxSystem {
       count: sparkCount,
       color: tint,
       coreMix: profile.coreMix,
-      speedMin: profile.sparkSpeedMin * (chord.count >= 2 ? 1.1 : 1),
-      speedMax: profile.sparkSpeedMax * (chord.count >= 2 ? 1.18 : 1),
+      speedMin: profile.sparkSpeedMin * (chord.count >= 2 ? 1.08 : 1),
+      speedMax: profile.sparkSpeedMax * (chord.count >= 2 ? 1.12 : 1),
       upBias: profile.sparkUpBias,
-      spreadX: laneWidth * 0.78,
+      spreadX: laneWidth * 0.72,
       lifeMin: profile.sparkLifeMin,
       lifeMax: profile.sparkLifeMax,
-      size: profile.sparkSize * sz,
+      size: profile.sparkSize * sz * (this.reducedFlash ? 0.72 : 1),
       gravity: profile.sparkGravity,
       nowSec: perfNow / 1000,
     });
@@ -739,7 +717,7 @@ export class HitVfxSystem {
     return {
       grade,
       chordCount: chord.count,
-      rippleStrength: Math.min(1.35, profile.rippleStrength * chordBoost * (this.reducedFlash ? 0.45 : 1)),
+      rippleStrength: Math.min(1.25, profile.rippleStrength * chordBoost * (this.reducedFlash ? 0.22 : 1)),
       tint,
     };
   }
@@ -824,9 +802,12 @@ export class HitVfxSystem {
     camera: THREE.Camera,
     hdrActive: boolean,
     emissiveScale: number,
+    clipFarZ = -1e5,
+    clipNearZ = 1e5,
   ): void {
     const nowSec = perfNow / 1000;
-    const bloomMult = hdrActive ? emissiveScale * (this.reducedFlash ? 0.45 : 1) : 0;
+    // In reducedFlash mode, suppress Phase 2 additive HDR bloom to keep WCAG 2.3.1 10-degree flash area low
+    const bloomMult = hdrActive && !this.reducedFlash ? emissiveScale : 0;
 
     let shCount = 0;
     for (const s of this.shocks) {
@@ -839,21 +820,22 @@ export class HitVfxSystem {
         continue;
       }
       shCount++;
-      // Snappy OutQuart expansion (on miss: stays compact / slightly pulses)
-      const ease = s.isMiss ? 0.55 + 0.45 * (1 - (1 - p) ** 2) : 0.22 + 0.78 * (1 - (1 - p) ** 4);
+      // Snappy OutQuart expansion; Z-foreshortened (0.60x) so ground shockwaves hug judge line and keep 40ms oncoming notes clear
+      const ease = s.isMiss ? 0.55 + 0.45 * (1 - (1 - p) ** 2) : 0.24 + 0.76 * (1 - (1 - p) ** 4);
       const diam = s.maxRadius * ease;
-      const depth = diam * stretch;
+      const depth = diam * stretch * 0.6;
+      const clipped = s.z < clipFarZ || s.z > clipNearZ;
       s.sceneMesh.position.set(s.x, 0.022, s.z);
       s.sceneMesh.scale.set(diam, 1, depth);
-      s.sceneMesh.visible = true;
+      s.sceneMesh.visible = !clipped;
       s.sceneMat.uniforms.uProgress.value = p;
-      s.sceneMat.uniforms.uGain.value = s.baseGain * 0.95;
+      s.sceneMat.uniforms.uGain.value = s.baseGain * 0.9;
 
       s.bloomMesh.position.copy(s.sceneMesh.position);
       s.bloomMesh.scale.copy(s.sceneMesh.scale);
-      s.bloomMesh.visible = bloomMult > 0.005;
+      s.bloomMesh.visible = !clipped && bloomMult > 0.005;
       s.bloomMat.uniforms.uProgress.value = p;
-      s.bloomMat.uniforms.uGain.value = s.baseGain * 1.45 * bloomMult;
+      s.bloomMat.uniforms.uGain.value = s.baseGain * 0.68 * bloomMult;
     }
 
     let pCount = 0;
@@ -872,19 +854,20 @@ export class HitVfxSystem {
       const shrink = 1 - 0.35 * p;
       const w = pSlot.width * shrink;
       const h = pSlot.maxHeight * rise;
+      const clipped = pSlot.z < clipFarZ || pSlot.z > clipNearZ;
       pSlot.sceneMesh.position.set(pSlot.x, 0.02, pSlot.z);
       pSlot.sceneMesh.scale.set(w, h, w);
-      pSlot.sceneMesh.visible = true;
+      pSlot.sceneMesh.visible = !clipped;
       pSlot.sceneMat.uniforms.uProgress.value = p;
       pSlot.sceneMat.uniforms.uTime.value = nowSec;
       pSlot.sceneMat.uniforms.uGain.value = pSlot.baseGain;
 
       pSlot.bloomMesh.position.copy(pSlot.sceneMesh.position);
       pSlot.bloomMesh.scale.copy(pSlot.sceneMesh.scale);
-      pSlot.bloomMesh.visible = bloomMult > 0.005;
+      pSlot.bloomMesh.visible = !clipped && bloomMult > 0.005;
       pSlot.bloomMat.uniforms.uProgress.value = p;
       pSlot.bloomMat.uniforms.uTime.value = nowSec;
-      pSlot.bloomMat.uniforms.uGain.value = pSlot.baseGain * 1.55 * bloomMult;
+      pSlot.bloomMat.uniforms.uGain.value = pSlot.baseGain * 0.55 * bloomMult;
     }
 
     let fCount = 0;
@@ -900,28 +883,29 @@ export class HitVfxSystem {
       fCount++;
       const expandX = 0.78 + 0.22 * (1 - (1 - p) ** 3);
       const squeezeY = 1 - 0.42 * p;
+      const clipped = f.z < clipFarZ || f.z > clipNearZ;
       f.sceneMesh.position.set(f.x, 0.075, f.z);
       f.sceneMesh.quaternion.copy(camera.quaternion);
       f.sceneMesh.scale.set(f.maxWidth * expandX, f.height * squeezeY, 1);
-      f.sceneMesh.visible = true;
+      f.sceneMesh.visible = !clipped;
       f.sceneMat.uniforms.uProgress.value = p;
-      f.sceneMat.uniforms.uGain.value = f.baseGain * 0.95;
+      f.sceneMat.uniforms.uGain.value = f.baseGain * 0.92;
 
       f.bloomMesh.position.copy(f.sceneMesh.position);
       f.bloomMesh.quaternion.copy(f.sceneMesh.quaternion);
       f.bloomMesh.scale.copy(f.sceneMesh.scale);
-      f.bloomMesh.visible = bloomMult > 0.005;
+      f.bloomMesh.visible = !clipped && bloomMult > 0.005;
       f.bloomMat.uniforms.uProgress.value = p;
-      f.bloomMat.uniforms.uGain.value = f.baseGain * 1.45 * bloomMult;
+      f.bloomMat.uniforms.uGain.value = f.baseGain * 1.1 * bloomMult;
     }
 
     this.activeShockwaves = shCount;
     this.activePillars = pCount;
     this.activeFlares = fCount;
 
-    const sparkSceneGain = this.reducedFlash ? 0.65 : 1.05;
-    const sparkBloomGain = bloomMult * 1.55;
-    this.sparks.update(nowSec, aspect, this.sizeScale, sparkSceneGain, sparkBloomGain);
+    const sparkSceneGain = this.reducedFlash ? 0.42 : 1.0;
+    const sparkBloomGain = bloomMult * 0.65;
+    this.sparks.update(nowSec, aspect, this.sizeScale, sparkSceneGain, sparkBloomGain, clipFarZ, clipNearZ);
   }
 
   /** Resets all active 3D hit VFX & sparks on song restart. */

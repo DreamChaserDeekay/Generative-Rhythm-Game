@@ -57,6 +57,8 @@ uniform mat4 projectionMatrix;
 uniform float uTime;
 uniform float uAspect;
 uniform float uSizeScale;
+uniform float uClipFarZ;
+uniform float uClipNearZ;
 
 out vec2 vUv;
 out vec3 vColor;
@@ -83,6 +85,15 @@ void main() {
   vec3 pos = aOrigin + aVel * drag + vec3(0.0, -0.5 * grav * age * age, 0.0);
   // Keep sparks cleanly above the track floor on downward arc
   pos.y = max(pos.y, 0.02);
+  // Respect SUDDEN+ / HIDDEN+ cover world-Z bounds
+  if (pos.z < uClipFarZ || pos.z > uClipNearZ) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vUv = vec2(0.0);
+    vColor = vec3(0.0);
+    vFade = 0.0;
+    vHot = 0.0;
+    return;
+  }
   vec3 vel = aVel * exp(-k * age) + vec3(0.0, -grav * age, 0.0);
 
   vec4 clip0 = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
@@ -216,6 +227,8 @@ export class SparkField {
           uAspect: { value: 16 / 9 },
           uSizeScale: { value: 1 },
           uGain: { value: 1 },
+          uClipFarZ: { value: -1e5 },
+          uClipNearZ: { value: 1e5 },
           uOutputSrgb: { value: outputSrgb ? 1 : 0 },
         },
         transparent: true,
@@ -230,7 +243,8 @@ export class SparkField {
 
     this.sceneMesh = new THREE.Mesh(this.geometry, this.sceneMat);
     this.sceneMesh.frustumCulled = false;
-    this.sceneMesh.renderOrder = 10.8;
+    // Strictly under falling notes (4) and SUDDEN+/HIDDEN+ covers (9) so oncoming notes stay razor sharp
+    this.sceneMesh.renderOrder = 2.98;
     this.sceneMesh.visible = false;
 
     this.bloomMesh = new THREE.Mesh(this.geometry, this.bloomMat);
@@ -275,13 +289,13 @@ export class SparkField {
       this.origins[i3 + 1] = o.y + this.rand() * 0.08;
       this.origins[i3 + 2] = o.z + jitterZ;
 
-      // Hemispherical 3D fan: wide left-right spray, lively upward arc, subtle forward/back depth
-      const azimuth = (this.rand() - 0.5) * Math.PI * 1.45;
+      // Wide diagonal V-fan 3D spray: balanced left/right arcs biased slightly toward player so the oncoming note lane stays clear
+      const side = (i & 1) === 0 ? 1 : -1;
       const speed = o.speedMin + (o.speedMax - o.speedMin) * Math.pow(this.rand(), 0.72);
-      const horiz = speed * (0.45 + 0.55 * this.rand());
-      const vx = Math.sin(azimuth) * horiz;
-      const vz = -Math.cos(azimuth) * horiz * 0.42 + (this.rand() - 0.5) * speed * 0.22;
-      const vy = o.upBias * (0.65 + 0.75 * this.rand()) + (this.rand() - 0.2) * speed * 0.38;
+      const horiz = speed * (0.55 + 0.55 * this.rand());
+      const vx = side * horiz * (0.58 + 0.52 * this.rand());
+      const vz = horiz * (this.rand() < 0.72 ? 0.14 + 0.36 * this.rand() : -0.18 * this.rand());
+      const vy = o.upBias * (0.42 + 0.52 * this.rand()) + (this.rand() - 0.35) * speed * 0.24;
 
       this.vels[i3] = vx;
       this.vels[i3 + 1] = vy;
@@ -308,7 +322,15 @@ export class SparkField {
   }
 
   /** Syncs GPU buffers & uniforms for the current frame; hides both meshes automatically when idle. */
-  update(nowSec: number, aspect: number, sizeScale: number, sceneGain: number, bloomGain: number): void {
+  update(
+    nowSec: number,
+    aspect: number,
+    sizeScale: number,
+    sceneGain: number,
+    bloomGain: number,
+    clipFarZ = -1e5,
+    clipNearZ = 1e5,
+  ): void {
     if (this.dirty) {
       this.originAttr.needsUpdate = true;
       this.velAttr.needsUpdate = true;
@@ -325,11 +347,15 @@ export class SparkField {
     this.sceneMat.uniforms.uAspect.value = aspect;
     this.sceneMat.uniforms.uSizeScale.value = sizeScale;
     this.sceneMat.uniforms.uGain.value = sceneGain;
+    this.sceneMat.uniforms.uClipFarZ.value = clipFarZ;
+    this.sceneMat.uniforms.uClipNearZ.value = clipNearZ;
 
     this.bloomMat.uniforms.uTime.value = nowSec;
     this.bloomMat.uniforms.uAspect.value = aspect;
     this.bloomMat.uniforms.uSizeScale.value = sizeScale;
     this.bloomMat.uniforms.uGain.value = bloomGain;
+    this.bloomMat.uniforms.uClipFarZ.value = clipFarZ;
+    this.bloomMat.uniforms.uClipNearZ.value = clipNearZ;
   }
 
   /** Clears all live sparks immediately (e.g. song restart). */

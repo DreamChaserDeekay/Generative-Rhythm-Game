@@ -25,7 +25,8 @@ export interface VfxTextureSet {
   dispose(): void;
 }
 
-const VFX_BASE = '/vfx';
+const BASE_URL = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/';
+const VFX_BASE = `${BASE_URL.replace(/\/?$/, '/')}vfx`;
 
 function paintFallbackNoise(canvas: PaintCanvas): void {
   const n = 128;

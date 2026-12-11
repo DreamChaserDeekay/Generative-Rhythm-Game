@@ -146,11 +146,13 @@ describe('Phase 2 GPU pool capacities & GLSL 300 es shader invariants', () => {
       expect(frag).toContain('out vec4 outColor;');
     }
 
-    // Spark vertex performs GPU ballistic drag + gravity & screen-space velocity stretch
+    // Spark vertex performs GPU ballistic drag + gravity, screen-space velocity stretch, and SUDDEN+/HIDDEN+ Z-clip
     expect(SPARK_VERTEX).toContain('in vec3 aOrigin;');
     expect(SPARK_VERTEX).toContain('in vec3 aVel;');
     expect(SPARK_VERTEX).toContain('exp(-k * age)');
     expect(SPARK_VERTEX).toContain('uAspect');
+    expect(SPARK_VERTEX).toContain('uClipFarZ');
+    expect(SPARK_VERTEX).toContain('uClipNearZ');
 
     // Pillar uses Fresnel hollow-tube shading so center stays translucent for falling notes
     expect(PILLAR_FRAGMENT).toContain('fresnel');
@@ -186,6 +188,12 @@ describe('Phase 2 VFX texture atlas assets & Gemini pipeline hygiene', () => {
       expect(entry.width).toBeGreaterThanOrEqual(1024);
       expect(existsSync(resolve(vfxDir, entry.file)), entry.file).toBe(true);
     }
+  });
+
+  it('resolves runtime VFX texture URLs via import.meta.env.BASE_URL (no hardcoded root path)', () => {
+    const src = readFileSync(resolve(repoRoot, 'client', 'src', 'render', 'vfxTextures.ts'), 'utf8');
+    expect(src).toContain('BASE_URL');
+    expect(src).not.toMatch(/const VFX_BASE = ['"]\/vfx['"]/);
   });
 
   it('keeps scripts/assets/make_vfx_textures.py free of hardcoded GCP project numbers', () => {

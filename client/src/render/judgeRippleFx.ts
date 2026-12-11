@@ -180,14 +180,15 @@ export class JudgeRippleFx {
     const nowSec = perfNow / 1000;
     const alive = this.enabled && judgeVisible && nowSec <= this.latestEndSec + 0.02;
     this.sceneMesh.visible = alive;
-    const bloomGain = hdrActive ? emissiveScale * (this.reducedFlash ? 0.45 : 1) * 1.45 : 0;
+    // In reducedFlash mode, suppress HDR ripple bloom to preserve WCAG 2.3.1 10-degree flash area headroom
+    const bloomGain = hdrActive && !this.reducedFlash ? emissiveScale * 1.05 : 0;
     this.bloomMesh.visible = alive && bloomGain > 0.005;
     if (!alive) return;
 
     this.sceneMesh.position.set(0, lineY + 0.002, 0);
     this.sceneMesh.scale.set(width, 1, depth);
     this.sceneMat.uniforms.uTime.value = nowSec;
-    this.sceneMat.uniforms.uGain.value = this.reducedFlash ? 0.52 : 1.0;
+    this.sceneMat.uniforms.uGain.value = this.reducedFlash ? 0.24 : 0.92;
 
     // bloomMesh lives in bloomScene root (not inside judgeGroup), so apply judgeZ & judgeScaleX explicitly
     this.bloomMesh.position.set(0, lineY + 0.002, judgeZ);

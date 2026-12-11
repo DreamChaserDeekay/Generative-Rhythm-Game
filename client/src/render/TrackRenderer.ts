@@ -1853,20 +1853,23 @@ export class TrackRenderer {
     this.trail.tally('hits', perfNow);
 
     const lowQ = !this.post.active;
-    const vfx = this.hitVfx.trigger(lane, laneGeo.x, laneGeo.width, this.judgeZ, color, grade, perfNow, lowQ);
+    const vfx = this.hitVfx.trigger(lane, laneGeo.x, laneGeo.width, this.geometry.width, this.judgeZ, color, grade, perfNow, lowQ);
     const originU = laneGeo.x / this.geometry.width + 0.5;
     this.judgeRipple.trigger(originU, vfx.tint, vfx.rippleStrength, grade === 'miss', perfNow);
 
     if (grade === 'miss') return;
     if (grade === 'good') {
-      this.burst(lane, color, perfNow, 0.64, 0.44, false);
+      this.burst(lane, color, perfNow, this.flipbook ? 0.72 : 0.64, this.flipbook ? 0.58 : 0.44, false);
       return;
     }
     const isMax100 = grade === 'max100';
     // a side lane laid over the keys: the band of light across its half, and a burst as wide as the half in the middle of it
     if (laneGeo.over) this.sideFlash(lane, color, perfNow);
     else this.lineFlash(lane, color, perfNow);
-    this.burst(lane, color, perfNow, isMax100 ? 0.82 : 0.72, isMax100 ? 0.62 : 0.5, true);
+    // Preserve custom skin flipbooks at full native strength; keep default procedural sheet lean so 3D VFX rings stay crisp
+    const size = this.flipbook ? (isMax100 ? 1 : 0.88) : isMax100 ? 0.82 : 0.72;
+    const gain = this.flipbook ? (isMax100 ? 1 : 0.84) : isMax100 ? 0.62 : 0.5;
+    this.burst(lane, color, perfNow, size, gain, true);
   }
 
   /** Distinct crimson error shatter & localized glitch ripple when a note is missed/broken. */
@@ -1949,7 +1952,16 @@ export class TrackRenderer {
       'hits',
       (_frame, perfNow) => {
         this.drawHits(perfNow);
-        this.hitVfx.update(perfNow, this.aspect, this.stretch, this.camera, this.post.active, this.post.profile.emissiveScale);
+        this.hitVfx.update(
+          perfNow,
+          this.aspect,
+          this.stretch,
+          this.camera,
+          this.post.active,
+          this.post.profile.emissiveScale,
+          this.clipFarWorldZ,
+          this.clipNearWorldZ,
+        );
         const rippleDepth = (judgeOf(this.style.deck).height + 36) * PX * this.judgeFit;
         this.judgeRipple.update(
           perfNow,

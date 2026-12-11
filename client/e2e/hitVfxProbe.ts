@@ -61,7 +61,24 @@ export interface HitVfxProbeResult {
     offActiveEffects: number;
     offMaxPixelDiff: number;
     reducedImpactLift: number;
+    reducedActivePillars: number;
+    reducedActiveFlares: number;
   };
+}
+
+export interface SameLaneContrastRow {
+  ahead: number;
+  after: number;
+  ratio: number;
+  bareRatio: number;
+}
+
+export interface WcagFlashWindowRow {
+  label: string;
+  after: number;
+  total: number;
+  win341: number;
+  win427: number;
 }
 
 const W = 1280;
@@ -290,10 +307,10 @@ export async function runHitVfxProbe(): Promise<HitVfxProbeResult> {
 
     const lx1 = laneX(1);
     const impact = lumDeltaMean(snap.pixels, idle.pixels, lx1 - laneW * 0.45, judgeY - 28, lx1 + laneW * 0.45, judgeY + 24);
-    // Vertical 3D light pillar zone strictly ABOVE judge line (55..185 px above judgeY)
-    const pillar = lumDeltaMean(snap.pixels, idle.pixels, lx1 - laneW * 0.38, judgeY - 185, lx1 + laneW * 0.38, judgeY - 55);
-    // Razor-thin horizontal anamorphic flare blade extending across neighboring lanes 2..3
-    const lxBlade = laneX(2) + laneW * 0.75;
+    // Vertical 3D light pillar zone strictly ABOVE judge line (36..140 px above judgeY)
+    const pillar = lumDeltaMean(snap.pixels, idle.pixels, lx1 - laneW * 0.44, judgeY - 140, lx1 + laneW * 0.44, judgeY - 36);
+    // Track-clamped razor-thin horizontal anamorphic flare blade extending across neighboring lane 2
+    const lxBlade = laneX(2) + laneW * 0.45;
     const flareSpan = lumDeltaMean(snap.pixels, idle.pixels, lxBlade - laneW * 0.35, judgeY - 6, lxBlade + laneW * 0.35, judgeY + 6);
 
     return {
@@ -471,6 +488,7 @@ export async function runHitVfxProbe(): Promise<HitVfxProbeResult> {
   rfCtx.tr.render(makeFrame(), 2016);
   rfCtx.tr.render(makeFrame(), 2044);
   const rfAfter = compositeCanvas(rfCtx.canvas);
+  const rfStats = rfCtx.tr.vfxStats;
   const reducedImpactLift = lumDeltaMean(
     rfAfter.pixels,
     rfIdle.pixels,
@@ -515,6 +533,232 @@ export async function runHitVfxProbe(): Promise<HitVfxProbeResult> {
       offActiveEffects: offStats.activeShockwaves + offStats.activePillars + offStats.activeFlares + offStats.rippleCount,
       offMaxPixelDiff,
       reducedImpactLift,
+      reducedActivePillars: rfStats.activePillars,
+      reducedActiveFlares: rfStats.activeFlares,
     },
   };
+}
+
+const srgbToLin = (v: number): number => {
+  const c = v / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+};
+
+const relLumAt = (buf: Uint8ClampedArray, idx: number): number =>
+  0.2126 * srgbToLin(buf[idx]) + 0.7152 * srgbToLin(buf[idx + 1]) + 0.0722 * srgbToLin(buf[idx + 2]);
+
+function drawBlackComposite(src: HTMLCanvasElement): Uint8ClampedArray {
+  const out = drawingCanvas();
+  out.width = W;
+  out.height = H;
+  const g = context2d(out);
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, W, H);
+  g.drawImage(src, 0, 0, W, H);
+  return g.getImageData(0, 0, W, H).data;
+}
+
+/**
+ * Verifies WCAG relative-luminance contrast of an oncoming blue note on the SAME struck lane (lane 1)
+ * after a MAX 100% hit at `ahead = 40/60/90ms` and `after = 60/100/160ms`.
+ */
+export function runSameLaneContrastProbe(): SameLaneContrastRow[] {
+  const mode = keyModes['4K'];
+  const timing = { offsetMs: 0, tempoMap: [{ beat: 0, bpm: 120 }], meter: [{ measure: 0, beatsPerMeasure: 4 }] };
+  const tempo = new TempoMap(timing);
+  const scroll = new ScrollModel({
+    trackLength: cameraConfig.trackLength,
+    visibleMs: 1250,
+    lift: 0,
+    mode: 'time',
+    timing,
+    rate: 1,
+    durationMs: 20_000,
+  });
+  const barTimes = tempo.barLines(20_000);
+
+  const renderCase = (hitLanes: number[], noteAhead: number | null, after: number): Uint8ClampedArray => {
+    const canvas = drawingCanvas();
+    canvas.width = W;
+    canvas.height = H;
+    const tr = new TrackRenderer(canvas, {
+      mode,
+      camera: cameraConfig.presets.SDVX,
+      trackWidth: cameraConfig.trackWidth,
+      trackLength: cameraConfig.trackLength,
+      reducedFlash: false,
+      still: false,
+      fxQuality: 'high',
+      forcePostFx: true,
+      covers: { sudden: 0, hidden: 0, lift: 0 },
+      skin: BASE_SKIN,
+      barLines: false,
+      keyBeamLength: 1,
+      hitEffectSize: 'normal',
+      sideNotes: 'half',
+      laneColors: laneColorsFor(BASE_SKIN, mode),
+    });
+    tr.resize(W, H);
+    const notes: SessionNote[] =
+      noteAhead === null
+        ? []
+        : [{ index: 0, lane: 1, t: 5000 + noteAhead, type: 'tap', endT: 5000 + noteAhead, ticks: [], nextTick: 0, headDone: false, tailDone: false, broken: false }];
+    const frame = {
+      timeMs: 5000,
+      scroll,
+      notes,
+      heldNote: () => null,
+      keyDown: () => false,
+      barTimes,
+      fever: { active: false, multiplier: 1, remaining: 0 },
+      post: { state: null, washColor: [0.22, 0.89, 1] as const, moving: false },
+    };
+    tr.render(frame, 1000);
+    for (const l of hitLanes) tr.hitEffect(l, 0x7cf7ff, 1000, 'max100');
+    for (let t = 1016; t < 1000 + after; t += 16) tr.render(frame, t);
+    tr.render(frame, 1000 + after);
+    const px = drawBlackComposite(canvas);
+    tr.dispose();
+    return px;
+  };
+
+  const meanLin = (b: Uint8ClampedArray, x0: number, x1: number, y0: number, y1: number): number => {
+    let s = 0;
+    let k = 0;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        s += relLumAt(b, (y * W + x) * 4);
+        k++;
+      }
+    }
+    return s / Math.max(1, k);
+  };
+
+  const out: SameLaneContrastRow[] = [];
+  const empty = renderCase([], null, 60);
+  for (const ahead of [40, 60, 90]) {
+    const bare = renderCase([], ahead, 60);
+    let [top, bottom, left, right] = [H, 0, W, 0];
+    for (let y = 150; y < 515; y++) {
+      for (let x = 400; x < 760; x++) {
+        if (Math.abs(lumAt(bare, x, y) - lumAt(empty, x, y)) > 30) {
+          top = Math.min(top, y);
+          bottom = Math.max(bottom, y);
+          left = Math.min(left, x);
+          right = Math.max(right, x);
+        }
+      }
+    }
+    const [fy0, fy1] = [Math.max(0, top - 12), top - 4];
+    const bn = meanLin(bare, left + 3, right - 3, top, bottom);
+    const bf = meanLin(bare, left + 3, right - 3, fy0, fy1);
+    const wcag = (a: number, b: number) => Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10;
+    const bareRatio = wcag(bn, bf);
+
+    for (const after of [60, 100, 160]) {
+      const hit = renderCase([1], ahead, after);
+      const n = meanLin(hit, left + 3, right - 3, top, bottom);
+      const f = meanLin(hit, left + 3, right - 3, fy0, fy1);
+      out.push({ ahead, after, ratio: wcag(n, f), bareRatio });
+    }
+  }
+  return out;
+}
+
+/**
+ * Verifies WCAG 2.3.1 10-degree field general flash area (`341x256` & `427x240` sliding windows via integral image)
+ * in `reducedFlash: true` mode for both single hits and 4-lane chords across `after = 30/60/100/160ms`.
+ */
+export function runWcagFlashWindowProbe(): WcagFlashWindowRow[] {
+  const mode = keyModes['4K'];
+  const timing = { offsetMs: 0, tempoMap: [{ beat: 0, bpm: 120 }], meter: [{ measure: 0, beatsPerMeasure: 4 }] };
+  const tempo = new TempoMap(timing);
+  const scroll = new ScrollModel({
+    trackLength: cameraConfig.trackLength,
+    visibleMs: 1250,
+    lift: 0,
+    mode: 'time',
+    timing,
+    rate: 1,
+    durationMs: 20_000,
+  });
+  const barTimes = tempo.barLines(20_000);
+
+  const renderRf = (lanes: number[], after: number): Uint8ClampedArray => {
+    const canvas = drawingCanvas();
+    canvas.width = W;
+    canvas.height = H;
+    const tr = new TrackRenderer(canvas, {
+      mode,
+      camera: cameraConfig.presets.SDVX,
+      trackWidth: cameraConfig.trackWidth,
+      trackLength: cameraConfig.trackLength,
+      reducedFlash: true,
+      still: false,
+      fxQuality: 'high',
+      forcePostFx: true,
+      covers: { sudden: 0, hidden: 0, lift: 0 },
+      skin: BASE_SKIN,
+      barLines: false,
+      keyBeamLength: 1,
+      hitEffectSize: 'normal',
+      sideNotes: 'half',
+      laneColors: laneColorsFor(BASE_SKIN, mode),
+    });
+    tr.resize(W, H);
+    const frame = {
+      timeMs: 5000,
+      scroll,
+      notes: [] as SessionNote[],
+      heldNote: () => null,
+      keyDown: () => false,
+      barTimes,
+      fever: { active: false, multiplier: 1, remaining: 0 },
+      post: { state: null, washColor: [0.22, 0.89, 1] as const, moving: false },
+    };
+    tr.render(frame, 1000);
+    for (const l of lanes) tr.hitEffect(l, 0x7cf7ff, 1000, 'max100');
+    for (let t = 1016; t < 1000 + after; t += 16) tr.render(frame, t);
+    tr.render(frame, 1000 + after);
+    const px = drawBlackComposite(canvas);
+    tr.dispose();
+    return px;
+  };
+
+  const out: WcagFlashWindowRow[] = [];
+  const base = renderRf([], 30);
+  for (const [label, lanes] of [
+    ['single rf', [0]],
+    ['chord4 rf', [0, 1, 2, 3]],
+  ] as const) {
+    for (const after of [30, 60, 100, 160]) {
+      const hit = renderRf([...lanes], after);
+      const S = new Int32Array((W + 1) * (H + 1));
+      let total = 0;
+      for (let y = 0; y < H; y++) {
+        let row = 0;
+        for (let x = 0; x < W; x++) {
+          const i = (y * W + x) * 4;
+          const a = relLumAt(base, i);
+          const b = relLumAt(hit, i);
+          const f = b - a >= 0.1 && Math.min(a, b) < 0.8 ? 1 : 0;
+          total += f;
+          row += f;
+          S[(y + 1) * (W + 1) + x + 1] = S[y * (W + 1) + x + 1] + row;
+        }
+      }
+      const maxWin = (ww: number, wh: number): number => {
+        let m = 0;
+        for (let y = 0; y + wh <= H; y += 4) {
+          for (let x = 0; x + ww <= W; x += 4) {
+            const v = S[(y + wh) * (W + 1) + x + ww] - S[y * (W + 1) + x + ww] - S[(y + wh) * (W + 1) + x] + S[y * (W + 1) + x];
+            if (v > m) m = v;
+          }
+        }
+        return m;
+      };
+      out.push({ label, after, total, win341: maxWin(341, 256), win427: maxWin(427, 240) });
+    }
+  }
+  return out;
 }

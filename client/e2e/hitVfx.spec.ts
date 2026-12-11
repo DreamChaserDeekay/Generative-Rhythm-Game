@@ -118,11 +118,53 @@ test('Phase 2 GPU pixel probe: 3D hit VFX grades, 3K chord amplification, 1024+ 
   expect(res.judgeRipple.remoteLaneLift, JSON.stringify(res.judgeRipple)).toBeGreaterThan(3);
   expect(res.judgeRipple.judgeLineVerticalShiftPx, 'judge-line ripple must never shift judge line vertically').toBeLessThan(1.0);
 
-  // 6) hitEffectSize: 'off' & reducedFlash safety
+  // 6) hitEffectSize: 'off' & reducedFlash safety (pillars & flares disabled under reducedFlash)
   expect(res.safety.offEmittedSparks).toBe(0);
   expect(res.safety.offActiveEffects).toBe(0);
   expect(res.safety.offMaxPixelDiff).toBe(0);
   expect(res.safety.reducedImpactLift).toBeLessThan(res.max100.impactLift * 0.9);
+  expect(res.safety.reducedActivePillars).toBe(0);
+  expect(res.safety.reducedActiveFlares).toBe(0);
+});
+
+test('Phase 2 same-lane oncoming note WCAG contrast (>= 4.5:1 @40ms, >= 7.0:1 @60ms/90ms) & reducedFlash WCAG 2.3.1 10-degree flash window', async ({
+  page,
+}) => {
+  const glErrors = watchWebGlErrors(page);
+  await page.goto('/');
+
+  const { contrastRows, flashRows } = await page.evaluate(async () => {
+    const mod = (await import('/e2e/hitVfxProbe.ts' as string)) as typeof import('./hitVfxProbe');
+    return {
+      contrastRows: mod.runSameLaneContrastProbe(),
+      flashRows: mod.runWcagFlashWindowProbe(),
+    };
+  });
+
+  expect(glErrors, glErrors.join('\n')).toEqual([]);
+
+  // P1: Oncoming blue note on the SAME struck lane stays sharply readable after MAX 100% hit
+  expect(contrastRows.length).toBe(9);
+  for (const row of contrastRows) {
+    const minRatio = row.ahead <= 40 ? 4.5 : 7.0;
+    expect(
+      row.ratio,
+      `same-lane contrast ahead=${row.ahead}ms after=${row.after}ms: ratio=${row.ratio}:1 (bare=${row.bareRatio}:1)`,
+    ).toBeGreaterThanOrEqual(minRatio);
+  }
+
+  // P2: reducedFlash 10-degree sliding-window flash area stays at or below Phase 1 baseline (~11,000px vs 21,824px WCAG limit)
+  const singleRf = flashRows.filter((r) => r.label === 'single rf');
+  const chord4Rf = flashRows.filter((r) => r.label === 'chord4 rf');
+  expect(singleRf.length).toBe(4);
+  expect(chord4Rf.length).toBe(4);
+  for (const r of singleRf) {
+    expect(r.win341, `single rf @${r.after}ms win341=${r.win341}`).toBeLessThanOrEqual(4_000);
+  }
+  for (const r of chord4Rf) {
+    expect(r.win341, `chord4 rf @${r.after}ms win341=${r.win341}`).toBeLessThanOrEqual(11_000);
+    expect(r.win427, `chord4 rf @${r.after}ms win427=${r.win427}`).toBeLessThanOrEqual(13_500);
+  }
 });
 
 test('Phase 2 live gameplay E2E: active 3D hit VFX + shader beams + HDR bloom with zero WebGL errors', async ({ page }) => {
