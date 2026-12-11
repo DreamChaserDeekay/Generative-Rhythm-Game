@@ -14,6 +14,14 @@ import type { StageState } from './sample';
  * and the play's colour (the filter on the stage, which holds the backdrop and the lane: drained through a
  * build, burst on a drop, the negative and the colours pulled apart for a moment; the HUD stands outside it). The filter is set only while the look is away from
  * plain (FILTER_REST): most of a song has none.
+ *
+ * The colour is worked out apart from how it is shown (stageLook: three numbers), and the page's filter is only
+ * one way to show it (`look: 'css'`, as it comes). A filter on the element that holds two WebGL canvases has the
+ * browser put them together again each frame it is on, at a drop above all, and its colours pulled apart leave a
+ * band at the left and right edges; a pass of the graphics card's own over the play's picture is to take its
+ * place (the review of 2026-12-11). Whoever draws that pass asks for `look: 'none'` here and reads stageLook
+ * itself: the layers then set no filter and make no SVG for one, and the backdrop is told to show all of the
+ * look's colour (backdrop.ts `stageFilter: false`).
  */
 export interface StageRoots {
   /** What the look's filter is put on: the backdrop and the lane together (the HUD keeps its own colours). */
@@ -64,6 +72,29 @@ export function filterSat(sat: number): number {
   return 1;
 }
 
+/** The play's colour at a moment, however it is shown. */
+export interface StageLook {
+  /** The colour over the backdrop and the lane together (1: as it is, 0 grey): filterSat's, plain within FILTER_REST. */
+  sat: number;
+  /** The picture in negative. */
+  invert: boolean;
+  /** How far the picture's red and blue are pulled apart (px of this screen, in half pixels; 0: not at all). */
+  chroma: number;
+}
+
+/** The look of the stage `s` on a screen `height` px high, into `out` (one object, filled in again each frame). */
+export function stageLook(s: Pick<StageState, 'sat' | 'invert' | 'chroma'>, height: number, out: StageLook = { sat: 1, invert: false, chroma: 0 }): StageLook {
+  const sat = filterSat(s.sat);
+  // (a colour within a hundredth of plain is plain: no filter comes on for it)
+  out.sat = Math.abs(sat - 1) > 0.012 ? sat : 1;
+  out.invert = s.invert;
+  out.chroma = s.chroma > 0.4 ? Math.round(((s.chroma * height) / 1080) * 2) / 2 : 0;
+  return out;
+}
+
+/** Who shows the play's colour: the page's filter on the stage (`css`), or someone else who reads stageLook (`none`). */
+export type LookOwner = 'css' | 'none';
+
 /** The speed lines, drawn once: thin light streaks from a ring round the middle out to the edges. */
 function paintLines(canvas: HTMLCanvasElement): void {
   const g = context2d(canvas);
@@ -106,16 +137,20 @@ export class StageLayers {
   private readonly bottom: HTMLDivElement;
   private readonly flash: HTMLDivElement;
   private readonly flashBack: HTMLDivElement;
-  private readonly svg: SVGSVGElement;
+  /** Who shows the play's colour (see the file's head). */
+  readonly look: LookOwner;
+  private readonly svg: SVGSVGElement | null = null;
   private readonly offsets: SVGFEOffsetElement[] = [];
-  private readonly filterId: string;
+  private readonly filterId: string = '';
+  private readonly lookNow: StageLook = { sat: 1, invert: false, chroma: 0 };
   private colors: StageColors;
   /** What was last written (so that a value that has not changed is not written again). */
   private readonly shown = { wash: -1, vignette: -1, lines: -1, linesTurn: -1, bars: -1, flash: -1, flashTone: -1, filter: '', chroma: -1 };
 
-  constructor(roots: StageRoots, colors: StageColors) {
+  constructor(roots: StageRoots, colors: StageColors, look: LookOwner = 'css') {
     this.roots = roots;
     this.colors = colors;
+    this.look = look;
     const layer = (root: HTMLElement, name: string): HTMLDivElement => {
       const el = document.createElement('div');
       el.className = `stage-layer stage-${name}`;
@@ -137,6 +172,7 @@ export class StageLayers {
     this.bottom = layer(roots.under, 'bar stage-bar-bottom');
     this.flash = layer(roots.over, 'flash');
     this.flashBack = layer(roots.back, 'flash');
+    if (look !== 'css') return;
     // the colours pulled apart: the picture's red moved one way and its blue the other, laid back over its green
     this.filterId = `stage-chroma-${++filterIds}`;
     const NS = 'http://www.w3.org/2000/svg';
@@ -232,12 +268,12 @@ export class StageLayers {
       this.flashBack.style.opacity = Math.min(1, flash * 1.5).toFixed(3);
       this.flash.style.opacity = (flash * FLASH_OVER).toFixed(3);
     }
-    // the play's colour: only away from plain
-    const sat = filterSat(s.sat);
-    const chroma = s.chroma > 0.4 ? Math.round(((s.chroma * height) / 1080) * 2) / 2 : 0;
+    // the play's colour: only away from plain, and only where the page's filter is what shows it
+    if (this.look !== 'css') return;
+    const { sat, invert, chroma } = stageLook(s, height, this.lookNow);
     let filter = '';
-    if (Math.abs(sat - 1) > 0.012) filter += `saturate(${sat.toFixed(2)}) `;
-    if (s.invert) filter += 'invert(1) hue-rotate(180deg) ';
+    if (sat !== 1) filter += `saturate(${sat.toFixed(2)}) `;
+    if (invert) filter += 'invert(1) hue-rotate(180deg) ';
     if (chroma > 0) {
       filter += `url(#${this.filterId})`;
       if (chroma !== shown.chroma) {
@@ -254,7 +290,7 @@ export class StageLayers {
   }
 
   dispose(): void {
-    this.roots.stage.style.filter = '';
-    for (const el of [this.wash, this.vignette, this.lines, this.top, this.bottom, this.flash, this.flashBack, this.svg]) el.remove();
+    if (this.look === 'css') this.roots.stage.style.filter = '';
+    for (const el of [this.wash, this.vignette, this.lines, this.top, this.bottom, this.flash, this.flashBack, this.svg]) el?.remove();
   }
 }

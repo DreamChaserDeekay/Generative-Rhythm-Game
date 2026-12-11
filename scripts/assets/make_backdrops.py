@@ -8,6 +8,10 @@ assets-src/backdrops/<name>.jpg and built into the game's pictures by build_back
     python scripts/assets/make_backdrops.py pick <name> <try number>
     python scripts/assets/make_backdrops.py names
 
+The key is GOOGLE_API_KEY (or GEMINI_API_KEY). Where the request goes is the environment's, never this file's:
+the Gemini API as it comes; Vertex AI with GOOGLE_CLOUD_PROJECT set (that project's number or id; its place is
+GOOGLE_CLOUD_LOCATION, "global" as it comes); or GRG_IMAGE_ENDPOINT, a whole address with {model} in it.
+
 Nothing is sent with the prompts: no picture, no logo, no name of a game, a company or an artist; everything is described
 in words. Each try costs money: it runs only for the names given. Needs Pillow for `pick`.
 """
@@ -30,7 +34,8 @@ OUT = ROOT / "assets-src" / "backdrops"
 TRIES = OUT / "_tries"
 #: the image model (GRG_IMAGE_MODEL: another one)
 MODEL = os.environ.get("GRG_IMAGE_MODEL", "gemini-nano-banana-3")
-URL = "https://aiplatform.googleapis.com/v1/projects/85168768924/locations/global/publishers/google/models/{model}:generateContent"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+VERTEX_URL = "https://aiplatform.googleapis.com/v1/projects/{project}/locations/{location}/publishers/google/models/{model}:generateContent"
 ASPECT = "1:1"
 SIZE = "1K"
 #: the picked pictures are stored with their side this long, as JPEG to keep the repository small
@@ -61,13 +66,32 @@ PICTURES: dict[str, str] = {
 }
 
 
+def endpoint(model: str, env: dict[str, str] | None = None) -> str:
+    """Where a request for `model` goes, by the environment (see the file's head)."""
+    env = os.environ if env is None else env
+    if env.get("GRG_IMAGE_ENDPOINT"):
+        return env["GRG_IMAGE_ENDPOINT"].format(model=model)
+    project = env.get("GOOGLE_CLOUD_PROJECT")
+    if project:
+        return VERTEX_URL.format(project=project, location=env.get("GOOGLE_CLOUD_LOCATION") or "global", model=model)
+    return GEMINI_URL.format(model=model)
+
+
+def api_key(env: dict[str, str] | None = None) -> str:
+    env = os.environ if env is None else env
+    key = env.get("GOOGLE_API_KEY") or env.get("GEMINI_API_KEY")
+    if not key:
+        raise SystemExit("GOOGLE_API_KEY (or GEMINI_API_KEY) is not set: nothing was made")
+    return key
+
+
 def generate(prompt: str, model: str) -> tuple[bytes, dict]:
     body = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": ASPECT, "imageSize": SIZE}, "thinkingConfig": {"thinkingLevel": "MEDIUM"}},
     }
-    req = urllib.request.Request(URL.format(model=model), data=json.dumps(body).encode(), method="POST")
-    req.add_header("x-goog-api-key", os.environ["GOOGLE_API_KEY"])
+    req = urllib.request.Request(endpoint(model), data=json.dumps(body).encode(), method="POST")
+    req.add_header("x-goog-api-key", api_key())
     req.add_header("Content-Type", "application/json")
     try:
         with urllib.request.urlopen(req, timeout=300) as r:
@@ -86,6 +110,7 @@ def load(path: Path) -> dict:
 
 
 def make(names: list[str]) -> None:
+    api_key()  # (said before anything is asked for, once, not as every picture failing)
     TRIES.mkdir(parents=True, exist_ok=True)
     record_file = TRIES / "record.json"
     record = load(record_file)

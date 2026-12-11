@@ -16,6 +16,7 @@ import { leaveLampOrigin } from './jacketFlight';
 import { LoadingCard } from './LoadingCard';
 import { PlayController, type PlayOutcome } from './PlayController';
 import { practicePrerollMs } from './practiceLead';
+import { hintUiSound, playUiSound, setPlayMenuUp } from './uiSound';
 
 interface Props {
   request: PlayRequest;
@@ -154,13 +155,26 @@ export function PlayScreen({ request, settings, onSettingsChange, onFinish, onQu
     } else onQuit();
   }, [onFinish, onQuit]);
 
+  // The pause menu sounds as the other menus do (uiSound.ts) while it is up: it opens with their sheets' sound
+  // (not where the play paused itself because the window was left), and a play started over from it sounds as a
+  // play that starts.
+  useEffect(() => {
+    setPlayMenuUp(paused);
+    if (paused && document.hasFocus() && !document.hidden) playUiSound('open');
+    return () => setPlayMenuUp(false);
+  }, [paused]);
+  const restart = useCallback(() => {
+    hintUiSound('start');
+    controllerRef.current?.restart();
+  }, []);
+
   // The pause menu: R and Q, and ↑↓ between its buttons as in the other menus (a pad's d-pad
   // comes as the same keys; SPEED is not changed while paused).
   const menuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!paused) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'KeyR') controllerRef.current?.restart();
+      if (e.code === 'KeyR') restart();
       if (e.code === 'KeyQ') leave();
       if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
         const buttons = [...(menuRef.current?.querySelectorAll('button') ?? [])];
@@ -173,7 +187,7 @@ export function PlayScreen({ request, settings, onSettingsChange, onFinish, onQu
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [paused, leave]);
+  }, [paused, leave, restart]);
 
   // Loading (the first stem split can take a while) and a load error can be left with Esc.
   const waiting = loading || error !== null;
@@ -245,14 +259,14 @@ export function PlayScreen({ request, settings, onSettingsChange, onFinish, onQu
         </div>
       )}
       {paused && (
-        <div ref={menuRef} className="play-overlay pause-menu" data-testid="pause-menu">
+        <div ref={menuRef} className="play-overlay pause-menu" data-testid="pause-menu" role="dialog" aria-modal="true" aria-label="일시정지">
           <div className="play-sheet">
             <h2>일시정지</h2>
             <div className="play-sheet-rows">
               <button onClick={() => controllerRef.current?.resume()} autoFocus>
                 <span>계속하기</span> <kbd>Esc</kbd>
               </button>
-              <button onClick={() => controllerRef.current?.restart()}>
+              <button onClick={restart}>
                 <span>다시 하기</span> <kbd>R</kbd>
               </button>
               <button onClick={leave}>

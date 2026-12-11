@@ -62,6 +62,39 @@ describe('a chart with the analysis’s sections', () => {
   });
 });
 
+describe('sections that overlap', () => {
+  // an analysis's sections follow one another; an edited or imported chart's may overlap, or lie one inside another
+  const check = (sections: ChartSection[], label: string) => {
+    const notes = fill(0, 24, 2);
+    const s = structureOf({ notes, lanes: keys4, timing, sections, durationMs: 24 * BAR });
+    expect(s.scenes.length, label).toBeGreaterThan(0);
+    expect(s.scenes[0].bar0, label).toBe(0);
+    expect(s.scenes[s.scenes.length - 1].bar1, label).toBe(s.bars.length);
+    for (const scene of s.scenes) expect(scene.bar1, label).toBeGreaterThan(scene.bar0);
+    // every bar in one scene and no other: each scene starts where the one before it ends, in bars and in time
+    for (let i = 1; i < s.scenes.length; i++) {
+      expect(s.scenes[i].bar0, label).toBe(s.scenes[i - 1].bar1);
+      expect(s.scenes[i].t0, label).toBeGreaterThanOrEqual(s.scenes[i - 1].t1 - 1e-6);
+    }
+    return s;
+  };
+
+  it('one inside the one before it is left out, and the next starts where that one ends', () => {
+    // (the verse runs to bar 12; the bridge lies inside it; the chorus starts at bar 12)
+    const s = check([section('intro', 0, 4, 0.1), section('verse', 4, 12, 0.6), section('bridge', 6, 10, 0.2), section('chorus', 12, 20, 1), section('outro', 20, 24, 0.1)], 'inside');
+    expect(s.scenes.some((x) => x.kind === 'break')).toBe(false);
+  });
+
+  it('one that overlaps the one before it keeps the bars past it', () => {
+    check([section('intro', 0, 4, 0.1), section('verse', 4, 12, 0.6), section('chorus', 10, 20, 1), section('outro', 18, 24, 0.1)], 'overlap');
+  });
+
+  it('several inside one another, and a last one inside the one before: the song is still covered once', () => {
+    check([section('verse', 0, 20, 0.6), section('chorus', 2, 8, 1), section('bridge', 4, 6, 0.2), section('chorus', 6, 18, 1), section('outro', 10, 14, 0.1)], 'nested');
+    check([section('verse', 0, 12, 0.6), section('chorus', 12, 24, 1), section('outro', 14, 20, 0.1)], 'last inside');
+  });
+});
+
 describe('a song that goes on after its last note', () => {
   // a chorus to bar 24 and an outro to bar 30, over notes that stop in bar 20
   const sections = [section('intro', 0, 4, 0), section('verse', 4, 12, 0.6), section('chorus', 12, 24, 1), section('outro', 24, 30, 0.2)];

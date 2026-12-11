@@ -13,16 +13,24 @@ interface Rendered {
   step: number;
   /** How alike the output is to itself one slice later, over the retrigger (1: the same). */
   repeat: number;
+  /** The level of the high tone alone over each stretch asked for (0.25 as the song has it). */
+  top: number[];
+}
+
+/** When the cue is caught (s; 0.5 as it comes) and the song's high tone (Hz; 6 kHz as it comes). */
+interface RenderOptions {
+  engageAt?: number;
+  highHz?: number;
 }
 
 /**
  * A song of two tones (300 Hz and 6 kHz, each at 0.25) goes through the rack for 3 s; `kind`'s cue is caught at
  * 0.5 s and let go of at `releaseAt` (s). Measured over `spans` (s).
  */
-async function render(page: import('@playwright/test').Page, kind: 'filter' | 'gate' | 'retrigger', releaseAt: number, spans: [number, number][]): Promise<Rendered> {
+async function render(page: import('@playwright/test').Page, kind: 'filter' | 'gate' | 'retrigger', releaseAt: number, spans: [number, number][], options: RenderOptions = {}): Promise<Rendered> {
   await page.goto('/');
   return page.evaluate(
-    async ({ kind, releaseAt, spans }) => {
+    async ({ kind, releaseAt, spans, engageAt, highHz }) => {
       const { FxRack } = (await import('/src/audio/fxRack.ts' as string)) as typeof import('../src/audio/fxRack');
       // (a slice of 125 ms is a whole number of samples at this rate)
       const RATE = 48_000;
@@ -30,7 +38,7 @@ async function render(page: import('@playwright/test').Page, kind: 'filter' | 'g
       // the song: a buffer of the two tones, played from the context's start (song time 0 at context time 0)
       const buffer = ctx.createBuffer(1, 3 * RATE, RATE);
       const data = buffer.getChannelData(0);
-      for (let i = 0; i < data.length; i++) data[i] = 0.25 * Math.sin((2 * Math.PI * 300 * i) / RATE) + 0.25 * Math.sin((2 * Math.PI * 6000 * i) / RATE);
+      for (let i = 0; i < data.length; i++) data[i] = 0.25 * Math.sin((2 * Math.PI * 300 * i) / RATE) + 0.25 * Math.sin((2 * Math.PI * highHz * i) / RATE);
       const source = ctx.createBufferSource();
       source.buffer = buffer;
       const rack = new FxRack(ctx, { contextTimeForSong: (ms) => ms / 1000, songBuffer: buffer, songPlacement: { originMs: 0, rate: 1 } });
@@ -38,7 +46,7 @@ async function render(page: import('@playwright/test').Page, kind: 'filter' | 'g
       rack.output.connect(ctx.destination);
       source.start(0);
       const cue = { note: 1, kind, t0: 500, t1: 2500, stepMs: kind === 'gate' ? 250 : 125 };
-      void ctx.suspend(0.5).then(() => {
+      void ctx.suspend(engageAt).then(() => {
         rack.engage(cue);
         void ctx.resume();
       });
@@ -66,12 +74,13 @@ async function render(page: import('@playwright/test').Page, kind: 'filter' | 'g
         return Math.sqrt(sum / (b - a));
       });
       const high = spans.map(([from, to]) => {
-        const [lo, hi] = [tone(300, from, to), tone(6000, from, to)];
+        const [lo, hi] = [tone(300, from, to), tone(highHz, from, to)];
         return hi / Math.max(1e-9, lo + hi);
       });
+      const top = spans.map(([from, to]) => tone(highHz, from, to));
       // the largest step from 5 ms before the effect comes on to 50 ms after, and the same about its going
       let step = 0;
-      for (const at of [0.5, releaseAt]) {
+      for (const at of [engageAt, releaseAt]) {
         for (let i = Math.round((at - 0.005) * RATE); i < Math.round((at + 0.05) * RATE); i++) step = Math.max(step, Math.abs(out[i] - out[i - 1]));
       }
       // how alike the output is to itself one slice (125 ms) later, from 0.75 s to 1.75 s
@@ -82,9 +91,9 @@ async function render(page: import('@playwright/test').Page, kind: 'filter' | 'g
         same += out[i] * out[i + lag];
         power += out[i] * out[i];
       }
-      return { rms, high, step, repeat: same / Math.max(1e-9, power) };
+      return { rms, high, step, repeat: same / Math.max(1e-9, power), top };
     },
-    { kind, releaseAt, spans },
+    { kind, releaseAt, spans, engageAt: options.engageAt ?? 0.5, highHz: options.highHz ?? 6000 },
   );
 }
 
@@ -135,6 +144,32 @@ test('a gate chops the song on the note’s grid: sounding for the first half of
   expect(r.rms[4]).toBeCloseTo(DRY_RMS, 2);
   // nor does the gate as it comes on and goes
   expect(r.step).toBeLessThan(DRY_STEP * 1.15);
+});
+
+test('a gate with no filter on chops the song as it is: its very top is not touched by the filter', async ({ page }) => {
+  // a song whose high tone is at 15 kHz, where the filter, open, is not nothing (its resonance at 18 kHz): a gate
+  // alone takes the song past the filter. Whole stretches of the tone's periods, inside the first and third steps' sounding halves.
+  const r = await render(page, 'gate', 2.5, [[0.1, 0.4], [0.54, 0.6], [0.79, 0.85]], { highHz: 15_000 });
+  expect(r.top[0]).toBeCloseTo(0.25, 3);
+  expect(r.top[1]).toBeCloseTo(0.25, 2);
+  expect(r.top[2]).toBeCloseTo(0.25, 2);
+  expect(Math.abs(r.top[2] - r.top[0])).toBeLessThan(0.0025);
+});
+
+test('a filter joined past its note’s middle (held through a pause) is on for the rest of the note', async ({ page }) => {
+  // the note runs from 0.5 s to 2.5 s (its middle at 1.5 s); it is joined at 1.8 s with the filter open, as a
+  // pause leaves it. The song's top is then closed down within a moment, and opens with the note's own sweep.
+  const r = await render(page, 'filter', 2.5, [[1.6, 1.78], [1.9, 2.0], [2.8, 2.98]], { engageAt: 1.8 });
+  expect(r.high[0]).toBeCloseTo(0.5, 1);
+  expect(r.high[1]).toBeLessThan(0.2);
+  expect(r.rms[1]).toBeGreaterThan(0.12);
+  // after the note the song is whole again
+  expect(r.rms[2]).toBeCloseTo(DRY_RMS, 2);
+  expect(r.high[2]).toBeCloseTo(0.5, 1);
+  // and nothing clicks as the filter comes down: its corner goes over the high tone within the moment, and lifts
+  // it by its resonance as it does (2.4 dB at the corner: a peak of 1.42), and by no more than that
+  expect(r.step).toBeGreaterThan(DRY_STEP);
+  expect(r.step).toBeLessThan(DRY_STEP * 1.42 * 1.05);
 });
 
 test('a retrigger repeats the slice at the note’s start, and the song comes back after it', async ({ page }) => {

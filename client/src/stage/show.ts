@@ -27,6 +27,31 @@ export type StageLevel = 'low' | 'standard' | 'high';
 
 export type Ease = 'linear' | 'in' | 'out' | 'inOut' | 'inCubic' | 'outCubic' | 'inExpo' | 'outExpo' | 'step';
 
+/** How far along a move is at `x` of its time (0..1), by its ease. */
+export function eased(ease: Ease | undefined, x: number): number {
+  const t = Math.min(1, Math.max(0, x));
+  switch (ease) {
+    case 'in':
+      return t * t;
+    case 'out':
+      return 1 - (1 - t) * (1 - t);
+    case 'inCubic':
+      return t * t * t;
+    case 'outCubic':
+      return 1 - (1 - t) ** 3;
+    case 'inExpo':
+      return t <= 0 ? 0 : 2 ** (10 * t - 10);
+    case 'outExpo':
+      return t >= 1 ? 1 : 1 - 2 ** (-10 * t);
+    case 'inOut':
+      return t * t * (3 - 2 * t);
+    case 'step':
+      return t >= 1 ? 1 : 0;
+    default:
+      return t;
+  }
+}
+
 /** A track's value from `t` on, come to from the value before by `ease` (step: at once, at `t`). */
 export interface Key {
   t: number;
@@ -233,9 +258,29 @@ class Plan {
     return keys.length > 0 ? keys[keys.length - 1].v : NEUTRAL[track];
   }
 
+  /**
+   * The track as it is at `t`, with whatever it was still to do after `t` taken off: a move under way ends there, at
+   * what it has come to by then (over its shorter time by its own ease).
+   */
+  private cutAt(track: TrackName, t: number): void {
+    const keys = this.tracks[track];
+    let at = keys.length - 1;
+    while (at >= 0 && keys[at].t > t) at--;
+    const from = keys[at];
+    const to = keys[at + 1];
+    keys.length = at + 1;
+    if (!from || !to || to.ease === 'step' || to.ease === undefined || !(to.t > from.t)) return;
+    const v = from.v + (to.v - from.v) * eased(to.ease, (t - from.t) / (to.t - from.t));
+    if (v !== from.v) keys.push({ t, v, ease: to.ease });
+  }
+
   /** From `t` the track moves to `v` over `ms` (0: at once). */
   to(track: TrackName, t: number, v: number, ms: number, ease: Ease = 'inOut'): void {
     const keys = this.tracks[track];
+    // (a jump is at its own moment, whatever the move before it still had to do: a drop's look is there on its
+    // first beat. A move left no room, squeezed to end a moment after `t`, would hold the jump back until then:
+    // the bars of a one-bar intro still closed over the drop's first beat, opening after it.)
+    if (!(ms > 0) && keys.length > 0 && keys[keys.length - 1].t > t) this.cutAt(track, t);
     const from = this.last(track);
     if (from === v && keys.length > 0) return;
     // (a move that starts before the last one has ended starts where that one ends, and ends when it was to;
@@ -606,6 +651,11 @@ function noteHits(plan: Plan, s: Structure, c: { cam: number; light: number; lev
 /**
  * The last note: the view jumps right in on it with a light and a burst, then the colour goes and the view backs
  * away (a song that ends there; one that goes on has its outro's look for that: structure.ts afterNotes).
+ *
+ * A play that ends on a long note has two last moments: the note is struck (what the song does there: the hit
+ * above, on its start) and, a beat or more later, it is let go, which is where the play itself ends. That end has
+ * a close of its own: light out of the lane's far end and a breath of the song's colour as the note is let go,
+ * less than the hit on its start (nothing sounds there), and never a white flash.
  */
 function ending(plan: Plan, s: Structure, c: { cam: number; light: number }): void {
   if (!Number.isFinite(s.lastMs) || s.instants.length === 0) return;
@@ -616,6 +666,14 @@ function ending(plan: Plan, s: Structure, c: { cam: number; light: number }): vo
     plan.hit('flash', t, 0.35 * c.light, 500, { tone: 0 });
     plan.hit('burst', t, 1, 800);
     plan.hit('pulse', t, 1.2, 900);
+  }
+  // the end of a note held past the last one's start by a beat or more (no note begins under it: `t` is the last)
+  const beat = Math.max(1, s.tempo.beatToMs(s.tempo.msToBeat(t) + 1) - s.tempo.beatToMs(s.tempo.msToBeat(t)));
+  if (s.lastMs - t >= beat - 1) {
+    plan.hit('burst', s.lastMs, 0.85, 700);
+    plan.hit('pulse', s.lastMs, 1, 800);
+    plan.hit('bump', s.lastMs, 0.06 * c.cam, 600);
+    plan.hit('flash', s.lastMs, 0.2 * c.light, 420, { tone: 1 });
   }
   // (where the song goes on after its last note, the bars after it are an outro: its look is the close)
   if (s.scenes[s.scenes.length - 1]?.kind === 'outro') return;

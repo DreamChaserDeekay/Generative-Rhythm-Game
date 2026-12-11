@@ -559,7 +559,7 @@ export class PlayController {
           setup.bgRoot.dataset.stage = 'off';
           setup.canvas.dataset.stageBackdrop = 'off';
         };
-        const backdrop = new StageBackdrop({ coverUrl, seed, brightness: settings.bgBrightness, onPalette: colors, onOff: gone });
+        const backdrop = new StageBackdrop({ coverUrl, seed, brightness: settings.bgBrightness, onPalette: colors, onOff: gone, stageFilter: this.layers?.look === 'css' });
         if (backdrop.ok) {
           setup.bgRoot.appendChild(backdrop.canvas);
           setup.bgRoot.dataset.stage = 'on';
@@ -1017,6 +1017,7 @@ export class PlayController {
     // the plate keeps clear of the track at the chart's peak tilt and zoom, not only as it is now
     this.hud.fit(this.renderer.hudPlaneAt(this.director?.moves ? addPose(this.cameraFx.peak(), this.director.heldPose(), { roll: 0, fovScale: 1 }) : this.cameraFx.peak()));
     if (this.backdrop) {
+      // (its middle is the lane's far end, told each frame as it is drawn: here where it rests, for a frame drawn before that)
       const end = this.renderer.trackEndOnScreen();
       this.backdrop.resize(rect.width, rect.height);
       this.backdrop.setCenter(end.x, end.y);
@@ -1149,7 +1150,12 @@ export class PlayController {
         }
         guard('frame:layers', () => {
           if (this.director && this.layers) this.layers.update(this.director.state, perfNow, this.screenHeight);
-          if (this.director && this.backdrop) this.backdrop.draw(this.director.state, perfNow, this.state === 'running' || (this.state === 'ending' && !failed));
+          if (this.director && this.backdrop) {
+            // (round the lane's far end where the camera has it this frame: its light leaves the lane's end as the lane leans, dives and shakes)
+            const end = this.renderer.trackEndNow();
+            this.backdrop.setCenter(end.x, end.y);
+            this.backdrop.draw(this.director.state, perfNow, this.state === 'running' || (this.state === 'ending' && !failed));
+          }
         });
       }
     });

@@ -43,7 +43,9 @@ const HEAT_FALL_MS = 180;
 /**
  * After a miss the lane is levelled, the moment's moves are damped and the colour is drained: all of it in over
  * MISS_IN_MS (never in one frame: the picture does not jump as the lane has to be read) and out over MISS_MS, and
- * what is left of each at its most. The scene's own view (how close, how far down) is not touched.
+ * what is left of each at its most. The scene's own view (how close, how far down) is not touched. A miss while
+ * the one before it is still felt goes on from how much of that is left, up to all of it again: a run of misses
+ * (a stream let go) holds the picture still, and does not throw it back to the full show for a frame at each.
  */
 const MISS_IN_MS = 80;
 const MISS_MS = 420;
@@ -73,6 +75,8 @@ export class StageDirector {
   private combo = 0;
   private feverOn = false;
   private missAt = -Infinity;
+  /** How much of the miss before it was still felt as the last one came (0..1): where its coming in starts from. */
+  private missFrom = 0;
   private lastPerf = NaN;
   private readonly pose: CameraPoseFx = { roll: 0, fovScale: 1, pitch: 0, shiftX: 0, shiftY: 0 };
   private readonly sceneStarts: number[];
@@ -94,7 +98,16 @@ export class StageDirector {
   /** The play's combo as it stands (a hit, a long note's tick), or 0 with `missed` at a miss. */
   onCombo(combo: number, missed: boolean, perfNow: number): void {
     this.combo = missed ? 0 : combo;
-    if (missed) this.missAt = perfNow;
+    if (!missed) return;
+    this.missFrom = this.missFelt(perfNow);
+    this.missAt = perfNow;
+  }
+
+  /** How much of the last miss is felt at `perfNow` (from what was left of the one before, to 1 over MISS_IN_MS, to 0 over MISS_MS). */
+  private missFelt(perfNow: number): number {
+    const since = perfNow - this.missAt;
+    if (since < MISS_IN_MS) return this.missFrom + (1 - this.missFrom) * smooth(clamp(since / MISS_IN_MS, 0, 1));
+    return clamp(1 - (since - MISS_IN_MS) / MISS_MS, 0, 1);
   }
 
   onFever(active: boolean): void {
@@ -108,6 +121,7 @@ export class StageDirector {
     this.fever = 0;
     this.feverOn = false;
     this.missAt = -Infinity;
+    this.missFrom = 0;
     this.lastPerf = NaN;
   }
 
@@ -122,9 +136,8 @@ export class StageDirector {
     const target = live ? clamp(this.combo / HEAT_COMBO, 0, 1) : 0;
     this.heat += (target - this.heat) * (1 - 2 ** (-dt / (target > this.heat ? HEAT_RISE_MS : HEAT_FALL_MS)));
     this.fever = clamp(this.fever + ((live && this.feverOn ? 1 : -1) * dt) / FEVER_MS, 0, 1);
-    // a miss: how much of it is felt (0 .. 1 over MISS_IN_MS .. 0 over MISS_MS)
-    const since = perfNow - this.missAt;
-    const miss = since < MISS_IN_MS ? smooth(clamp(since / MISS_IN_MS, 0, 1)) : clamp(1 - (since - MISS_IN_MS) / MISS_MS, 0, 1);
+    // a miss: how much of it is felt (0 .. 1 over MISS_IN_MS .. 0 over MISS_MS; a miss on a miss from what was left)
+    const miss = this.missFelt(perfNow);
     const warm = Math.max(this.heat, this.fever);
     s.glow = clamp(s.glow + 0.16 * this.heat + 0.2 * this.fever, 0, 1);
     s.sat = Math.max(0, (s.sat + 0.1 * warm) * (1 - (1 - MISS_SAT) * miss));

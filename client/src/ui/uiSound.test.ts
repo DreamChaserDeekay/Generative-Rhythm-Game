@@ -36,6 +36,15 @@ describe('the sound for what a key changed', () => {
     expect(soundOfChange(page(), page({ screen: 'play-screen', marks: '' }), 'Enter')).toBe('start');
     expect(soundOfChange(page({ screen: 'result-screen' }), page({ screen: 'play-screen', marks: '' }), 'KeyR')).toBe('start');
   });
+
+  it('a play’s pause menu is a menu: its buttons tick, it closes as a sheet does, and the play left from it is gone back from', () => {
+    const paused = page({ screen: 'play-screen', layers: 1, focus: 11, marks: '' });
+    expect(soundOfChange(paused, page({ screen: 'play-screen', layers: 1, focus: 12, marks: '' }), 'ArrowDown')).toBe('move');
+    expect(soundOfChange(paused, page({ screen: 'play-screen', layers: 0, focus: 0, marks: '' }), 'Escape')).toBe('back');
+    // left by Q, by Enter on its button or by a click: back, whichever
+    for (const key of ['q', 'Enter', null]) expect(soundOfChange(paused, page(), key)).toBe('back');
+    expect(soundOfChange(paused, page({ screen: 'result-screen' }), 'q')).toBe('back');
+  });
 });
 
 describe('the sounds themselves', () => {

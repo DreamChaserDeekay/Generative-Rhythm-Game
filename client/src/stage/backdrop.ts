@@ -12,7 +12,9 @@ import { BACKDROPS } from './show';
  * leans a little with the lane. A drop throws light out of the lane's far end, along the lane's own lines
  * (the backdrop is drawn round that point, so the light sits with the lane however the camera has it).
  * A song with no jacket has one of the stage's house pictures in its place (housePictures.ts), its colours turned
- * by the song's number: "the jacket" below is that picture then.
+ * by the song's number: "the jacket" below is that picture then. So has one whose jacket does not load. The turn is
+ * the graphics card's (uPicTurn: the picture is handed over as it is, and each reading of it is turned), not a
+ * pass over the picture's pixels as the play starts.
  *
  *   drift    the jacket's colours as a soft field, flowing slowly, two slow lights in the song's colours
  *   kaleido  the jacket folded round the lane's far end, turning
@@ -47,6 +49,12 @@ export interface BackdropOptions {
    * itself (the tests, a capture). A play never asks for this.
    */
   always?: boolean;
+  /**
+   * false: nothing over the backdrop takes the colour up or down (the page's filter on the stage: layers.ts
+   * StageLayers' `look`), so the backdrop shows all of the look's colour itself. As it comes, the filter has its
+   * share (filterSat) and the backdrop the rest.
+   */
+  stageFilter?: boolean;
 }
 
 /** The canvas is this many pixels across at most, and the jacket's picture this many a side. */
@@ -126,7 +134,8 @@ void main() {
   gl_Position = vec4(aPos, 0.0, 1.0);
 }`;
 
-const FRAGMENT = `#version 300 es
+/** The backdrop's fragment shader (told for the tests: its turn is held to readAt, and readAt to the lane's). */
+export const BACKDROP_FRAGMENT = `#version 300 es
 precision highp float;
 in vec2 vUv;
 out vec4 outColor;
@@ -154,12 +163,26 @@ uniform float uSeed;
 uniform float uFever;
 uniform float uBurst;
 uniform float uBurstLight;
+uniform float uPicTurn;
 
 const float PI = 3.14159265;
 
 float hash(float n) { return fract(sin(n * 127.1 + uSeed) * 43758.5453); }
+// a colour of the picture with its hue turned uPicTurn of the way round, as bright and as vivid as it was (a
+// house picture's colours are turned by its song: palette.ts turnHue is the same turn, for the song's colours)
+vec3 turned(vec3 c) {
+  if (uPicTurn == 0.0) return c;
+  vec4 k = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+  vec4 p = mix(vec4(c.bg, k.wz), vec4(c.gb, k.xy), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  float d = q.x - min(q.w, q.y);
+  float h = abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10));
+  float s = d / (q.x + 1e-10);
+  vec3 rgb = clamp(abs(fract(h + uPicTurn + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+  return q.x * mix(vec3(1.0), rgb, s);
+}
 // (the picture is read at a blur given outright: no edge of a fold or of the tunnel's seam is drawn as a line)
-vec3 pic(vec2 uv, float lod) { return textureLod(uTex, uv, lod).rgb; }
+vec3 pic(vec2 uv, float lod) { return turned(textureLod(uTex, uv, lod).rgb); }
 
 vec3 drift(vec2 p, float t) {
   vec2 q = p * 0.28;
@@ -246,9 +269,11 @@ vec3 hueTurn(vec3 c, float a) {
 void main() {
   // from the lane's far end, as wide as high; leaning with the lane, and a little closer on the beat
   vec2 p = (vUv - uCenter) * vec2(uAspect, 1.0);
+  // (uRoll is clockwise on the screen, as the lane's: the picture is read turned the other way, which shows it
+  // turned that way. A mat2 is given by its columns: this one is [cr -sr; sr cr], a turn of +uRoll with y up.)
   float cr = cos(uRoll);
   float sr = sin(uRoll);
-  p = mat2(cr, -sr, sr, cr) * p;
+  p = mat2(cr, sr, -sr, cr) * p;
   p /= 1.0 + 0.5 * uZoom + 0.035 * uPulse;
   vec3 c = scene(uSceneB, p, uFlow, uVariant);
   if (uMix < 0.999) c = mix(scene(uSceneA, p, uFlow, uVariantA), c, uMix);
@@ -285,13 +310,36 @@ void main() {
   outColor = vec4(max(c, 0.0), 1.0);
 }`;
 
-const UNIFORMS = ['uTex', 'uColA', 'uColB', 'uColC', 'uAspect', 'uFlow', 'uPulse', 'uGlow', 'uSat', 'uHue', 'uDim', 'uBright', 'uSceneA', 'uSceneB', 'uMix', 'uVariant', 'uVariantA', 'uCenter', 'uRoll', 'uZoom', 'uSeed', 'uFever', 'uBurst', 'uBurstLight'] as const;
+const UNIFORMS = ['uTex', 'uColA', 'uColB', 'uColC', 'uAspect', 'uFlow', 'uPulse', 'uGlow', 'uSat', 'uHue', 'uDim', 'uBright', 'uSceneA', 'uSceneB', 'uMix', 'uVariant', 'uVariantA', 'uCenter', 'uRoll', 'uZoom', 'uSeed', 'uFever', 'uBurst', 'uBurstLight', 'uPicTurn'] as const;
 type Uniform = (typeof UNIFORMS)[number];
 
 /** How bright the backdrop is for 배경 밝기: nothing at 0, all of it at 1, and more than its share between (a backdrop at a third reads as a third of the jacket's still field did). */
 export function backdropBrightness(setting: number): number {
   return Math.min(1, Math.max(0, setting)) ** 0.4;
 }
+
+/**
+ * How far the backdrop is turned (radians, clockwise on the screen as the lane's lean is: show.ts `roll`) for a
+ * stage whose lane leans `roll` degrees, `spin` of them a spin's: a share of the lean, and the whole of a spin (a
+ * turn is whole or it ends askew).
+ */
+export function backdropRoll(roll: number, spin: number): number {
+  return (((roll - spin) * LEAN_SHARE + spin) * Math.PI) / 180;
+}
+
+/**
+ * Where a point the picture is read at lies once the backdrop is turned `roll` (radians, clockwise on the screen):
+ * the shader's own turn of its reading point, x to the right and y up. A point of the picture then shows turned
+ * the other way round from this, which is clockwise: with the lane.
+ */
+export function readAt(x: number, y: number, roll: number): [number, number] {
+  const c = Math.cos(roll);
+  const s = Math.sin(roll);
+  return [c * x - s * y, s * x + c * y];
+}
+
+/** The lane's far end is taken to be no further off the screen than this (shares of its width and height) either way. */
+const CENTER_REACH = 1.5;
 
 /** A picture for a song without a jacket: soft lights in its colours on a dark ground. */
 function paintColors(picture: PaintCanvas, palette: Palette, seed: number): void {
@@ -333,6 +381,8 @@ export class StageBackdrop {
   private lastPerf = NaN;
   private centerX = 0.5;
   private centerY = 0.9;
+  /** How far round the picture's colours are turned as it is drawn (0..1 of the wheel: a house picture's, by its song). */
+  private pictureTurn = 0;
   private disposed = false;
   /** How it is drawn (an index of QUALITIES; OFF: no more), the frames since it was last drawn, and the frames' pace. */
   private quality = 0;
@@ -407,7 +457,7 @@ export class StageBackdrop {
       return shader;
     };
     const vs = compile(gl.VERTEX_SHADER, VERTEX);
-    const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT);
+    const fs = compile(gl.FRAGMENT_SHADER, BACKDROP_FRAGMENT);
     const program = gl.createProgram();
     if (!vs || !fs || !program) return;
     gl.attachShader(program, vs);
@@ -457,38 +507,48 @@ export class StageBackdrop {
 
   /**
    * The picture the backdrop is made of, read from `url`: the jacket, or a house picture with its colours turned
-   * `turn` degrees round (housePictures.ts). `name`: what data-picture says once it is in.
+   * `turn` degrees round (housePictures.ts). `name`: what data-picture says once it is in. A jacket that does not
+   * load (gone, not a picture, or one the page may not read) leaves the song its house picture.
    */
   private loadPicture(url: string, turn: number, name: string): void {
     const image = new Image();
     image.decoding = 'async';
+    // (asked for as a picture the page may read: one from elsewhere that may not be is refused here, not drawn
+    // and then refused the graphics card, which would leave the backdrop without a picture)
+    image.crossOrigin = 'anonymous';
+    const house = () => {
+      if (this.disposed || name !== 'jacket') return;
+      const picture = housePicture(this.options.seed);
+      this.loadPicture(picture.url, picture.turn, picture.name);
+    };
+    image.onerror = house;
     image.onload = () => {
-      if (this.disposed || image.naturalWidth === 0) return;
+      if (this.disposed) return;
+      if (image.naturalWidth === 0 || image.naturalHeight === 0) return house();
       // the picture's middle square, and its colours off a small copy of it
-      const g = context2d(this.picture);
       const side = Math.min(image.naturalWidth, image.naturalHeight);
       const sx = (image.naturalWidth - side) / 2;
       const sy = (image.naturalHeight - side) / 2;
-      g.globalAlpha = 1;
-      g.drawImage(image, sx, sy, side, side, 0, 0, PICTURE_PX, PICTURE_PX);
       const swatch = paintCanvas();
       swatch.width = SWATCH_PX;
       swatch.height = SWATCH_PX;
       const small = context2d(swatch);
       small.drawImage(image, sx, sy, side, side, 0, 0, SWATCH_PX, SWATCH_PX);
+      let colors: Uint8ClampedArray;
       try {
-        if (turn !== 0) {
-          const whole = g.getImageData(0, 0, PICTURE_PX, PICTURE_PX);
-          turnHue(whole.data, turn);
-          g.putImageData(whole, 0, 0);
-        }
-        const colors = small.getImageData(0, 0, SWATCH_PX, SWATCH_PX).data;
-        turnHue(colors, turn);
-        this.palette = paletteOf(colors, this.options.seed);
-        this.options.onPalette?.(this.palette);
+        colors = small.getImageData(0, 0, SWATCH_PX, SWATCH_PX).data;
       } catch {
-        // (a picture the page may not read: the colours from the song's number stay)
+        // (a picture the page may not read after all: it is not drawn either)
+        return house();
       }
+      const g = context2d(this.picture);
+      g.globalAlpha = 1;
+      g.drawImage(image, sx, sy, side, side, 0, 0, PICTURE_PX, PICTURE_PX);
+      // (the whole picture's colours are turned as it is drawn: uPicTurn. The few of the swatch here, for the song's colours.)
+      this.pictureTurn = (((turn % 360) + 360) % 360) / 360;
+      turnHue(colors, turn);
+      this.palette = paletteOf(colors, this.options.seed);
+      this.options.onPalette?.(this.palette);
       this.canvas.dataset.picture = name;
       this.upload();
     };
@@ -498,8 +558,9 @@ export class StageBackdrop {
   /** Where the lane's far end is on the screen (shares of its width and height, 0 left / top): what the backdrop is drawn round. */
   setCenter(x: number, y: number): void {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    this.centerX = x;
-    this.centerY = 1 - y;
+    // (told every frame as the camera moves: a far end thrown far off the screen, by a turn right round, stays within reach)
+    this.centerX = Math.min(1 + CENTER_REACH, Math.max(-CENTER_REACH, x));
+    this.centerY = 1 - Math.min(1 + CENTER_REACH, Math.max(-CENTER_REACH, y));
   }
 
   /** The canvas as large as its box needs (no more than its quality's pixels across), in the box's shape. */
@@ -562,7 +623,7 @@ export class StageBackdrop {
     gl.uniform1f(at.uPulse, s.pulse);
     gl.uniform1f(at.uGlow, s.glow);
     // (the stage's own filter takes the colour down too: the two together come to the look's)
-    gl.uniform1f(at.uSat, Math.min(2, s.sat / Math.max(0.05, filterSat(s.sat))));
+    gl.uniform1f(at.uSat, Math.min(2, this.options.stageFilter === false ? s.sat : s.sat / Math.max(0.05, filterSat(s.sat))));
     gl.uniform1f(at.uHue, (s.hue * Math.PI) / 180);
     gl.uniform1f(at.uDim, Math.min(1, Math.max(0, s.dim)));
     gl.uniform1f(at.uBright, backdropBrightness(this.options.brightness));
@@ -573,12 +634,13 @@ export class StageBackdrop {
     gl.uniform1f(at.uVariantA, s.backdropFromVariant);
     gl.uniform2f(at.uCenter, this.centerX, this.centerY);
     // (it leans a share of the lane's lean, and turns the whole of a spin with it: a turn is whole or it ends askew)
-    gl.uniform1f(at.uRoll, (((s.roll - s.spin) * LEAN_SHARE + s.spin) * Math.PI) / 180);
+    gl.uniform1f(at.uRoll, backdropRoll(s.roll, s.spin));
     gl.uniform1f(at.uZoom, s.zoom);
     gl.uniform1f(at.uSeed, (this.options.seed % 997) / 997);
     gl.uniform1f(at.uFever, s.fever);
     gl.uniform1f(at.uBurst, s.burst);
     gl.uniform1f(at.uBurstLight, s.burstLight);
+    gl.uniform1f(at.uPicTurn, this.pictureTurn);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 

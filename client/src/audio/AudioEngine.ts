@@ -85,6 +85,12 @@ export class AudioEngine implements SongClock {
   readonly analyser: AnalyserNode;
   /** Note keysounds join the music here (music volume and visualizer), at setKeysoundGain's level. */
   readonly keysoundBus: GainNode;
+  /**
+   * The menus' sounds join the output here (ui/uiSound.ts), at their own level: beside the music and a play's
+   * effects, under the same limiter. One context for all the app's sound: a second one for the menus kept a
+   * second stream to the speakers open for the whole run.
+   */
+  readonly uiBus: GainNode;
   private readonly musicGain: GainNode;
   private readonly sfxGain: GainNode;
   private buffer: AudioBuffer | null = null;
@@ -120,6 +126,8 @@ export class AudioEngine implements SongClock {
     this.musicGain.connect(this.analyser);
     this.analyser.connect(output);
     this.sfxGain.connect(output);
+    this.uiBus = this.ctx.createGain();
+    this.uiBus.connect(output);
   }
 
   /** Must be called from a user gesture before playback (autoplay policy). */

@@ -1,5 +1,8 @@
 import { lastAtOrBefore } from './structure';
-import { LEAN_RELEASE_MS, NEUTRAL, PUSH_RELEASE_MS, reachOf, TRACKS, type BackdropScene, type Ease, type Hit, type Key, type Show, type TrackName } from './show';
+import { eased, LEAN_RELEASE_MS, NEUTRAL, PUSH_RELEASE_MS, reachOf, TRACKS, type BackdropScene, type Hit, type Key, type Show, type TrackName } from './show';
+
+// (a move's ease is the show's own, which cuts moves short by it: handed on from here as before)
+export { eased };
 
 /**
  * A show read at a song time: what the stage is to look like at that moment, from the show alone (no memory
@@ -98,30 +101,6 @@ export function restState(): StageState {
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const outCubic = (x: number) => 1 - (1 - x) ** 3;
-
-export function eased(ease: Ease | undefined, x: number): number {
-  const t = clamp01(x);
-  switch (ease) {
-    case 'in':
-      return t * t;
-    case 'out':
-      return 1 - (1 - t) * (1 - t);
-    case 'inCubic':
-      return t * t * t;
-    case 'outCubic':
-      return outCubic(t);
-    case 'inExpo':
-      return t <= 0 ? 0 : 2 ** (10 * t - 10);
-    case 'outExpo':
-      return t >= 1 ? 1 : 1 - 2 ** (-10 * t);
-    case 'inOut':
-      return t * t * (3 - 2 * t);
-    case 'step':
-      return t >= 1 ? 1 : 0;
-    default:
-      return t;
-  }
-}
 
 /** A track's value at `t`: its first key's before it (the look a song starts in), the last one's after. */
 export function trackAt(keys: readonly Key[], t: number, rest: number): number {

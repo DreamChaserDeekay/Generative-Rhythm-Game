@@ -14,6 +14,21 @@
  * caught a little early starts with its note. The grid is the audio's own: an effect is laid where the context
  * is rendering the song, which is ahead of what is heard by the output's delay.
  *
+ * The effects' path is the song through the filter or past it, then through the gate:
+ *
+ *   input ─ main ─┬─ dry ────────────────────────────┬─ output
+ *                 ├─ filter ─ filtered ─┬─ gate ─ wet ─┤
+ *                 └─ unfiltered ────────┘             │
+ *   a retrigger's slice ──────────────────────────────┘
+ *
+ * A gate with no filter on takes the song past the filter (`unfiltered`): the filter open is not nothing (its
+ * resonance lifts the very top of the song), and a gate is to chop the song as it is.
+ *
+ * Where the song goes (`route`) is worked out from the effects on, whole, each time one comes on or goes: what
+ * was laid for later is taken off and laid again. Each effect's own part of it (a retrigger's song turned down
+ * from its note's start to its end) is then right whatever came on or went in between: one effect caught early
+ * while another is let go leaves nothing behind that comes true later.
+ *
  * A note's end gives the song back whole on the grid too, held on or not: the release of a note held through
  * its end is only known a moment after it (and later still with a slow output), and the beat after the note
  * must not lose its start to that.
@@ -50,6 +65,10 @@ const STEP_MIN_MS = 70;
 export const FILTER_OPEN_HZ = 18000;
 export const FILTER_LOW_HZ = 480;
 const FILTER_Q = 2.4;
+/** A filter joined past its note's middle (held through a pause) comes down to where its sweep is by then over this (s). */
+const FILTER_JOIN_S = 0.06;
+/** The song goes over to the filter and back past it with this time constant (s): the filter's own opening as it is let go. */
+const FILTER_OPEN_S = 0.012;
 /** How much of each of a retrigger's slices and of a gate's steps sounds. */
 const RETRIGGER_ON = 0.7;
 const GATE_ON = 0.5;
@@ -81,6 +100,17 @@ export function planFx(
   return cues;
 }
 
+/**
+ * Where a filter's sweep is at song time `songMs` of its note (Hz): open at its start, down at its middle, open
+ * again at its end, even in pitch on the way (before the note and after it: open).
+ */
+export function sweepHz(cue: Pick<FxCue, 't0' | 't1'>, songMs: number): number {
+  const mid = (cue.t0 + cue.t1) / 2;
+  if (!(cue.t1 > cue.t0) || songMs <= cue.t0 || songMs >= cue.t1) return FILTER_OPEN_HZ;
+  const x = songMs < mid ? (songMs - cue.t0) / (mid - cue.t0) : (cue.t1 - songMs) / (cue.t1 - mid);
+  return FILTER_OPEN_HZ * (FILTER_LOW_HZ / FILTER_OPEN_HZ) ** x;
+}
+
 /** What the rack needs of the song as it plays (audio/AudioEngine.ts). */
 export interface FxSong {
   /** AudioContext time at which song time `songMs` plays. */
@@ -107,6 +137,9 @@ export class FxRack {
   private readonly dry: GainNode;
   private readonly wet: GainNode;
   private readonly filter: BiquadFilterNode;
+  /** The song through the filter, and past it (one of the two at full: see the file's head). */
+  private readonly filtered: GainNode;
+  private readonly unfiltered: GainNode;
   private readonly gate: GainNode;
   private readonly active = new Map<number, Active>();
 
@@ -123,12 +156,18 @@ export class FxRack {
     this.filter.type = 'lowpass';
     this.filter.frequency.value = FILTER_OPEN_HZ;
     this.filter.Q.value = FILTER_Q;
+    this.filtered = ctx.createGain();
+    this.filtered.gain.value = 0;
+    this.unfiltered = ctx.createGain();
     this.gate = ctx.createGain();
     this.input.connect(this.main);
     this.main.connect(this.dry);
     this.dry.connect(this.output);
     this.main.connect(this.filter);
-    this.filter.connect(this.gate);
+    this.filter.connect(this.filtered);
+    this.filtered.connect(this.gate);
+    this.main.connect(this.unfiltered);
+    this.unfiltered.connect(this.gate);
     this.gate.connect(this.wet);
     this.wet.connect(this.output);
   }
@@ -144,13 +183,35 @@ export class FxRack {
     return n;
   }
 
-  /** The song over to the effects' path (a filter or a gate is on) or back to its own, and turned down under a retrigger: from `when` (the context's time). */
-  private route(when: number): void {
-    const wet = this.count('filter') + this.count('gate') > 0;
-    const looped = this.count('retrigger') > 0;
-    this.wet.gain.setTargetAtTime(wet ? 1 : 0, when, FADE_S);
-    this.dry.gain.setTargetAtTime(wet ? 0 : 1, when, FADE_S);
-    this.main.gain.setTargetAtTime(looped ? 0 : 1, when, FADE_S);
+  /**
+   * Where the song goes, from now on, for the effects that are on: over to the effects' path (a filter or a gate)
+   * or back to its own, through the filter or past it, and turned down under each retrigger from its note's start
+   * to its end. All of it is laid anew (what was laid for later is taken off first), so it holds whatever was
+   * caught early or let go since it was last laid.
+   */
+  private route(): void {
+    const now = this.ctx.currentTime;
+    const filter = this.count('filter') > 0;
+    const wet = filter || this.count('gate') > 0;
+    for (const gain of [this.wet, this.dry, this.filtered, this.unfiltered, this.main]) gain.gain.cancelScheduledValues(now);
+    this.wet.gain.setTargetAtTime(wet ? 1 : 0, now, FADE_S);
+    this.dry.gain.setTargetAtTime(wet ? 0 : 1, now, FADE_S);
+    // (past the filter as it opens, at its opening's pace: the two are the same sound by then)
+    this.filtered.gain.setTargetAtTime(filter ? 1 : 0, now, filter ? FADE_S : FILTER_OPEN_S);
+    this.unfiltered.gain.setTargetAtTime(filter ? 0 : 1, now, filter ? FADE_S : FILTER_OPEN_S);
+    // the song itself: down under a retrigger from its note's start (now, where that is past) to its end, held on
+    // or not (a release is only known a moment after the end: the beat after the note keeps its start)
+    const loops = [...this.active.values()].filter((a) => a.loop).map((a) => [Math.max(now, this.song.contextTimeForSong(a.cue.t0)), Math.max(now, this.song.contextTimeForSong(a.cue.t1))] as const);
+    loops.sort((a, b) => a[0] - b[0]);
+    if (!loops.some(([from]) => from <= now)) this.main.gain.setTargetAtTime(1, now, FADE_S);
+    let until = -Infinity;
+    for (const [from, to] of loops) {
+      // (one that starts under another still on has the song down already, and only holds it down for longer)
+      if (from >= until) this.main.gain.setTargetAtTime(0, from, FADE_S);
+      until = Math.max(until, to);
+    }
+    // (up again at each end that no other retrigger is still on over)
+    for (const [, to] of loops) if (!loops.some(([from, end]) => from <= to && end > to)) this.main.gain.setTargetAtTime(1, to, FADE_S);
   }
 
   /**
@@ -170,16 +231,28 @@ export class FxRack {
     const at = (songMs: number) => Math.max(now, song.contextTimeForSong(songMs));
     const end = at(cue.t1);
     const entry: Active = { cue };
-    // when the song's path changes: now, or with the note where it was caught early
-    let from = now;
     if (cue.kind === 'filter') {
       // down to the note's middle and up again to its end (in pitch: an even sweep to the ear)
       const f = this.filter.frequency;
       const mid = (cue.t0 + cue.t1) / 2;
+      // (from where it is: read before what was laid on it is taken off, as release() reads it. With that taken
+      // off first, a browser that works the value out from what is laid gives the one it began from.)
+      const held = Math.max(FILTER_LOW_HZ, f.value);
       f.cancelScheduledValues(now);
-      f.setValueAtTime(Math.max(FILTER_LOW_HZ, f.value), now);
+      f.setValueAtTime(held, now);
+      let open = Math.max(at(cue.t1), at(mid) + 0.01);
       if (songNow < mid) f.exponentialRampToValueAtTime(FILTER_LOW_HZ, at(mid));
-      f.exponentialRampToValueAtTime(FILTER_OPEN_HZ, Math.max(at(cue.t1), at(mid) + 0.01));
+      else {
+        // joined past its middle (a note held through a pause: the pause opened the filter): down, quickly, to
+        // where its sweep is by then, and up with it from there. Without this it would go from open to open:
+        // the rest of the note with no effect at all. (With less of the note left than that takes, it stays open.)
+        const joinMs = songNow + FILTER_JOIN_S * 1000 * song.songPlacement.rate;
+        if (joinMs < cue.t1) {
+          f.exponentialRampToValueAtTime(sweepHz(cue, joinMs), now + FILTER_JOIN_S);
+          open = Math.max(open, now + FILTER_JOIN_S + 0.01);
+        }
+      }
+      f.exponentialRampToValueAtTime(FILTER_OPEN_HZ, open);
     } else if (cue.kind === 'gate') {
       this.steps(this.gate.gain, cue, songNow, GATE_ON, at, 1, EDGE_S);
       // the note's end opens it again, held on or not
@@ -202,10 +275,14 @@ export class FxRack {
       slice.connect(this.output);
       // on the note's own grid: caught a little late, the slice is joined where it would be by now; caught a
       // little early, it starts with the note (and the song plays on until then)
-      from = at(cue.t0);
       const into = songNow > cue.t0 ? (songNow - cue.t0) % cue.stepMs : 0;
-      loop.start(from, first + into / 1000 / placement.rate);
+      loop.start(at(cue.t0), first + into / 1000 / placement.rate);
       loop.stop(end + 0.05);
+      // (once it has stopped, the slice and its envelope are taken off the output: nothing of a retrigger stays connected)
+      loop.onended = () => {
+        loop.disconnect();
+        slice.disconnect();
+      };
       this.steps(slice.gain, cue, songNow, RETRIGGER_ON, at, 0, FADE_S);
       // the note's end is the slice's, held on or not
       slice.gain.setTargetAtTime(0, end, EDGE_S);
@@ -213,9 +290,7 @@ export class FxRack {
       entry.slice = slice;
     }
     this.active.set(cue.note, entry);
-    this.route(from);
-    // (and the song itself is back with the note's end: a retrigger let go of sooner takes this off again)
-    if (entry.loop) this.main.gain.setTargetAtTime(1, end, FADE_S);
+    this.route();
   }
 
   /**
@@ -257,21 +332,20 @@ export class FxRack {
       const held = f.value;
       f.cancelScheduledValues(now);
       f.setValueAtTime(held, now);
-      f.setTargetAtTime(FILTER_OPEN_HZ, now, 0.012);
+      f.setTargetAtTime(FILTER_OPEN_HZ, now, FILTER_OPEN_S);
     } else if (cue.kind === 'gate' && this.count('gate') === 0) {
       this.gate.gain.cancelScheduledValues(now);
       this.gate.gain.setTargetAtTime(1, now, EDGE_S);
     } else if (entry.loop && entry.slice) {
       entry.slice.gain.cancelScheduledValues(now);
       entry.slice.gain.setTargetAtTime(0, now, EDGE_S);
-      this.main.gain.cancelScheduledValues(now);
       try {
         entry.loop.stop(now + 0.03);
       } catch {
         // already stopped
       }
     }
-    this.route(now);
+    this.route();
   }
 
   /** Every effect off (a pause, the play's end). */
@@ -281,6 +355,6 @@ export class FxRack {
 
   dispose(): void {
     this.releaseAll();
-    for (const node of [this.input, this.main, this.dry, this.wet, this.filter, this.gate, this.output]) node.disconnect();
+    for (const node of [this.input, this.main, this.dry, this.wet, this.filter, this.filtered, this.unfiltered, this.gate, this.output]) node.disconnect();
   }
 }

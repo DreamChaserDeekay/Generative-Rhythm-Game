@@ -64,9 +64,45 @@ test('the menus sound for what a key changes, and stay silent for a key that cha
   await expect(page.getByTestId('play-screen')).toBeVisible();
   await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
   await press('d', null);
-  await press('Escape', null);
+  // its pause menu is a menu again: it opens as a sheet does, its buttons tick, and it closes as going back
+  await press('Escape', 'open');
   await expect(page.getByTestId('pause-menu')).toBeVisible();
-  await press('ArrowDown', null);
+  await press('ArrowDown', 'move');
+  await press('F8', null);
+  await press('Escape', 'back');
+  await expect(page.getByTestId('pause-menu')).toHaveCount(0);
+  // (the play is on again: its keys are its own)
+  await press('d', null);
+  // started over from the pause menu, the play sounds as one that starts; left from it, as going back
+  await press('Escape', 'open');
+  await press('r', 'start');
+  await expect(page.getByTestId('pause-menu')).toHaveCount(0);
+  await press('Escape', 'open');
+  await press('q', 'back');
+  await expect(page.locator('.select-screen')).toBeVisible();
+});
+
+test('the menus and a play sound on one audio context: the menus open no second stream to the speakers', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { AudioContext: typeof AudioContext; __contexts: number };
+    const Real = w.AudioContext;
+    w.__contexts = 0;
+    w.AudioContext = class extends Real {
+      constructor(options?: AudioContextOptions) {
+        super(options);
+        w.__contexts++;
+      }
+    };
+  });
+  await openSelect(page);
+  const contexts = () => page.evaluate(() => (window as unknown as { __contexts: number }).__contexts);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => last(page)).toBe('1:move');
+  expect(await contexts()).toBe(1);
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('play-screen')).toBeVisible();
+  await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
+  expect(await contexts()).toBe(1);
 });
 
 test('메뉴 소리 끔, and all sound off: the menus are silent', async ({ page }) => {

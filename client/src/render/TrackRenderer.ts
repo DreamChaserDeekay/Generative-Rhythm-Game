@@ -1362,6 +1362,21 @@ export class TrackRenderer {
     return { x: (end.x + 1) / 2, y: (1 - end.y) / 2 };
   }
 
+  /**
+   * Where the far end of the track stands on the screen as the camera has it now (the frame last framed: a
+   * chart's zoom, roll and dive, a shake, the way in of a start): shares of the width and height (0 left / top).
+   * One object, filled in again each call: what is drawn round the track's far end (the stage's backdrop) asks
+   * each frame.
+   */
+  trackEndNow(): { x: number; y: number } {
+    this.camera.updateMatrixWorld();
+    const end = frameLine.set(0, 0, -this.geometry.length).project(this.camera);
+    this.endNow.x = (end.x + 1) / 2;
+    this.endNow.y = (1 - end.y) / 2;
+    return this.endNow;
+  }
+  private readonly endNow = { x: 0.5, y: 0 };
+
   /** Changes whenever the HUD lying on the track has to move (see hudPlane). */
   get hudVersion(): number {
     return this.planeVersion;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FILTER_LOW_HZ, FILTER_OPEN_HZ, FxRack, planFx, type FxCue, type FxNote, type FxSong } from './fxRack';
+import { FILTER_LOW_HZ, FILTER_OPEN_HZ, FxRack, planFx, sweepHz, type FxCue, type FxNote, type FxSong } from './fxRack';
 
 const fx6 = [{ kind: 'side' as const }, ...Array.from({ length: 4 }, () => ({ kind: 'key' as const })), { kind: 'side' as const }];
 const BEAT = 500;
@@ -50,21 +50,46 @@ describe('the effects of a chart', () => {
   });
 });
 
-/** An AudioParam that writes down what it is asked. */
+/**
+ * An AudioParam that writes down what it is asked (`calls`), and keeps what is still laid on it (`laid`: what a
+ * cancel takes off is gone from there, as it is from the audio's own).
+ */
 class Param {
   readonly calls: [string, ...number[]][] = [];
+  /** What is still to come true, or has: [value, time], in the order laid. */
+  laid: [number, number][] = [];
+  /** What `value` reads as once what was laid has been taken off (null: as it was): a browser that works it out from what is laid. */
+  afterCancel: number | null = null;
   constructor(public value: number) {}
   cancelScheduledValues(t: number) {
     this.calls.push(['cancel', t]);
+    this.laid = this.laid.filter(([, at]) => at < t);
+    if (this.afterCancel !== null) this.value = this.afterCancel;
   }
   setValueAtTime(v: number, t: number) {
     this.calls.push(['set', v, t]);
+    this.laid.push([v, t]);
   }
   setTargetAtTime(v: number, t: number, k: number) {
     this.calls.push(['target', v, t, k]);
+    this.laid.push([v, t]);
   }
   exponentialRampToValueAtTime(v: number, t: number) {
     this.calls.push(['ramp', v, t]);
+    this.laid.push([v, t]);
+  }
+  /** Where the param ends up once all that is still laid on it has come true (the latest; of two at one time, the one laid last). */
+  get settles(): number {
+    let best: [number, number] | null = null;
+    for (const e of this.laid) if (!best || e[1] >= best[1]) best = e;
+    return best ? best[0] : this.value;
+  }
+  /** What is still laid from `t` on: [value, ms after the context's time 10], in time order. */
+  laidFrom(t: number): [number, number][] {
+    return this.laid
+      .filter(([, at]) => at >= t)
+      .map(([v, at]) => [v, Math.round((at - 10) * 1000)] as [number, number])
+      .sort((a, b) => a[1] - b[1]);
   }
   /** Where the param is headed after all it was asked: its last target (or ramp). */
   get heading(): number {
@@ -101,6 +126,7 @@ class Source extends Node {
   loopEnd = 0;
   started: number[] | null = null;
   stopped: number[] = [];
+  onended: (() => void) | null = null;
   start(when: number, offset: number) {
     this.started = [when, offset];
   }
@@ -129,7 +155,7 @@ function rack(buffer: { duration: number } | null = { duration: 120 }) {
   const ctx = new Context();
   const song: FxSong = { contextTimeForSong: (ms) => 10 + ms / 1000, songBuffer: buffer as AudioBuffer | null, songPlacement: { originMs: 0, rate: 1 } };
   const r = new FxRack(ctx as unknown as BaseAudioContext, song);
-  const inner = r as unknown as { main: Gain; dry: Gain; wet: Gain; filter: Filter; gate: Gain };
+  const inner = r as unknown as { main: Gain; dry: Gain; wet: Gain; filter: Filter; filtered: Gain; unfiltered: Gain; gate: Gain; output: Gain };
   return { ctx, r, ...inner };
 }
 const cue = (kind: FxCue['kind'], t0: number, t1: number, stepMs = 250): FxCue => ({ note: t0, kind, t0, t1, stepMs });
@@ -233,6 +259,7 @@ describe('the rack', () => {
     expect(loop.started![0]).toBeCloseTo(14, 9);
     expect(loop.started![1]).toBeCloseTo(4, 9);
     expect(main.gain.targetsFrom(13).map(([v, t]) => [v, Math.round((t - 10) * 1000)])).toEqual([
+      [1, 3960],
       [0, 4000],
       [1, 4500],
     ]);
@@ -285,6 +312,113 @@ describe('the rack', () => {
     r.releaseAll();
     expect(wet.gain.heading).toBe(0);
     expect(r.names).toBe('');
+  });
+
+  it('a filter starts from where the audio has it, read before what was laid on it is taken off', () => {
+    // (a browser that works a param's value out from what is laid on it gives, once that is taken off, the value
+    // it began from: read after, a filter caught as the one before it opens would jump there)
+    const { ctx, r, filter } = rack();
+    ctx.currentTime = 11;
+    filter.frequency.value = 3000;
+    filter.frequency.afterCancel = FILTER_OPEN_HZ;
+    r.engage(cue('filter', 1000, 3000));
+    expect(filter.frequency.calls.slice(0, 2)).toEqual([
+      ['cancel', 11],
+      ['set', 3000, 11],
+    ]);
+  });
+
+  it('a filter joined past its note’s middle (held through a pause) comes down to where its sweep is and opens with it: not open to open', () => {
+    const { ctx, r, filter, wet } = rack();
+    // a note from 1 s to 5 s (its middle at 3 s), joined at 4 s with the filter open (the pause opened it)
+    ctx.currentTime = 14;
+    const note = cue('filter', 1000, 5000);
+    r.engage(note);
+    expect(wet.gain.settles).toBe(1);
+    const ramps = filter.frequency.calls.filter((c) => c[0] === 'ramp');
+    expect(ramps.length).toBe(2);
+    // down within a moment to where the sweep is by then (well under the open top), then open at the note's end
+    expect(ramps[0][2]).toBeCloseTo(14.06, 9);
+    expect(ramps[0][1]).toBeCloseTo(sweepHz(note, 4060), 6);
+    expect(ramps[0][1]).toBeLessThan(4000);
+    expect(ramps[0][1]).toBeGreaterThan(FILTER_LOW_HZ);
+    expect(ramps[1]).toEqual(['ramp', FILTER_OPEN_HZ, 15]);
+    // (joined in its last moment there is no room to come down: it is left open, and the note ends)
+    const late = rack();
+    late.ctx.currentTime = 14.97;
+    late.r.engage(note);
+    expect(late.filter.frequency.calls.filter((c) => c[0] === 'ramp').map((c) => c[1])).toEqual([FILTER_OPEN_HZ]);
+  });
+
+  it('the sweep of a filter: open at the note’s ends, down at its middle, even in pitch between', () => {
+    const note = { t0: 1000, t1: 3000 };
+    expect(sweepHz(note, 1000)).toBe(FILTER_OPEN_HZ);
+    expect(sweepHz(note, 2000)).toBeCloseTo(FILTER_LOW_HZ, 6);
+    expect(sweepHz(note, 3000)).toBe(FILTER_OPEN_HZ);
+    expect(sweepHz(note, 500)).toBe(FILTER_OPEN_HZ);
+    // a quarter of the way: the geometric mean of its ends, both ways
+    expect(sweepHz(note, 1500)).toBeCloseTo(Math.sqrt(FILTER_OPEN_HZ * FILTER_LOW_HZ), 6);
+    expect(sweepHz(note, 2500)).toBeCloseTo(sweepHz(note, 1500), 6);
+  });
+
+  it('a gate alone takes the song past the filter, and through it only while a filter is on too', () => {
+    const { ctx, r, filtered, unfiltered, wet } = rack();
+    expect([filtered.gain.value, unfiltered.gain.value]).toEqual([0, 1]);
+    ctx.currentTime = 11;
+    r.engage(cue('gate', 1000, 5000));
+    expect([wet.gain.settles, filtered.gain.settles, unfiltered.gain.settles]).toEqual([1, 0, 1]);
+    r.engage(cue('filter', 1001, 5000));
+    expect([filtered.gain.settles, unfiltered.gain.settles]).toEqual([1, 0]);
+    ctx.currentTime = 12;
+    r.release(1001);
+    expect([wet.gain.settles, filtered.gain.settles, unfiltered.gain.settles]).toEqual([1, 0, 1]);
+  });
+
+  it('leaves nothing laid for later that comes true after all is let go: a retrigger caught early and let go, then the filter over it', () => {
+    // the filter is held; the retrigger is caught 40 ms before its note (its part of the song's path is laid for
+    // the note's start), let go of at once, and the filter 10 ms later: all before that start
+    const { ctx, r, wet, dry, main, filtered, unfiltered } = rack();
+    ctx.currentTime = 11;
+    r.engage(cue('filter', 1000, 6000));
+    ctx.currentTime = 13.96;
+    r.engage(cue('retrigger', 4000, 4500, 125));
+    ctx.currentTime = 13.97;
+    r.release(4000);
+    ctx.currentTime = 13.98;
+    r.release(1000);
+    expect(r.names).toBe('');
+    // the song on its own path, whole: now, and with nothing left to change that at the note's start or its end
+    expect([wet.gain.settles, dry.gain.settles, main.gain.settles, filtered.gain.settles, unfiltered.gain.settles]).toEqual([0, 1, 1, 0, 1]);
+    for (const gain of [wet, dry, main, filtered, unfiltered]) expect(gain.gain.laidFrom(13.981)).toEqual([]);
+  });
+
+  it('a filter let go of under a retrigger caught early does not turn the song down before the retrigger’s note', () => {
+    const { ctx, r, main } = rack();
+    ctx.currentTime = 11;
+    r.engage(cue('filter', 1000, 6000));
+    ctx.currentTime = 13.96;
+    r.engage(cue('retrigger', 4000, 4500, 125));
+    ctx.currentTime = 13.98;
+    r.release(1000);
+    // up until the note's start, down under it, up again at its end
+    expect(main.gain.laidFrom(13.98)).toEqual([
+      [1, 3980],
+      [0, 4000],
+      [1, 4500],
+    ]);
+  });
+
+  it('a retrigger’s slice is taken off the output once it has stopped', () => {
+    const { ctx, r, output } = rack();
+    ctx.currentTime = 14;
+    r.engage(cue('retrigger', 4000, 4500, 125));
+    const [loop] = ctx.sources;
+    const slice = loop.out[0] as Gain;
+    expect(slice.out).toEqual([output]);
+    r.release(4000);
+    loop.onended?.();
+    expect(loop.out).toEqual([]);
+    expect(slice.out).toEqual([]);
   });
 
   it('does nothing for a note already over, one caught twice, or a retrigger with no audio', () => {

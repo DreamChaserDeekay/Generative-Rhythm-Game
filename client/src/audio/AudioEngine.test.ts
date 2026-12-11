@@ -110,13 +110,18 @@ describe('AudioEngine output', () => {
     expect(bus.out).toHaveLength(1);
     expect(music.out).toEqual([e.analyser as unknown as FakeNode]);
     expect((e.analyser as unknown as FakeNode).out).toEqual([limiter]);
+    // (and the menus' sounds, at their own level: one context for all the app's sound, one limiter)
+    const menus = e.uiBus as unknown as FakeGain;
+    expect(menus.out).toEqual([limiter]);
     const feeds = ctx.nodes.filter((n) => n.out.includes(limiter));
-    expect(feeds).toHaveLength(2);
-    const sfx = feeds.find((n) => n !== (e.analyser as unknown as FakeNode)) as FakeGain;
+    expect(feeds).toHaveLength(3);
+    const sfx = feeds.find((n) => n !== (e.analyser as unknown as FakeNode) && n !== menus) as FakeGain;
     e.setSfxVolume(0.3);
     expect(sfx.gain.value).toBe(0.3);
     e.setMusicVolume(0.7);
     expect(music.gain.value).toBe(0.7);
+    // (neither is the menus' level: that is 메뉴 소리's own)
+    expect(menus.gain.value).toBe(1);
   });
 
   it('plays the note keysounds 1.2 times their own level', () => {

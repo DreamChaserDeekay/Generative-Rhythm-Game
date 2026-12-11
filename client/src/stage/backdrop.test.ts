@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backdropBrightness, PaceWatch, tooSlow } from './backdrop';
+import { BACKDROP_FRAGMENT, backdropBrightness, backdropRoll, PaceWatch, readAt, tooSlow } from './backdrop';
 
 describe('how the backdrop is drawn', () => {
   it('steps down for frames that come slowly, by the screen’s own pace: a screen of 30 pictures a second is not a slow one', () => {
@@ -61,5 +61,46 @@ describe('how the backdrop is drawn', () => {
     }
     expect(backdropBrightness(1)).toBeCloseTo(1, 9);
     expect(backdropBrightness(0)).toBe(0);
+  });
+});
+
+describe('the backdrop turns with the lane', () => {
+  it('by a share of the lane’s lean and the whole of a spin, the same way round', () => {
+    // (show.ts: the lane's lean is in degrees, + clockwise; render/cameraFx.test.ts holds the camera to that)
+    expect(backdropRoll(10, 0)).toBeCloseTo((6 * Math.PI) / 180, 9);
+    expect(backdropRoll(-10, 0)).toBeCloseTo((-6 * Math.PI) / 180, 9);
+    // a spin's turn is not shared out: a turn right round ends where it began
+    expect(backdropRoll(360, 360)).toBeCloseTo(2 * Math.PI, 9);
+    expect(backdropRoll(370, 360)).toBeCloseTo(2 * Math.PI + (6 * Math.PI) / 180, 9);
+  });
+
+  it('shows its picture turned clockwise for a lean of more than nothing: what was to the right of the lane’s far end comes down', () => {
+    // the picture is read at readAt(where on the screen): the point of the picture that stood to the right of the
+    // far end (1, 0) shows where readAt gives (1, 0) back
+    const roll = (20 * Math.PI) / 180;
+    const shown = (x: number, y: number): [number, number] => readAt(x, y, -roll);
+    const [x, y] = shown(1, 0);
+    expect(readAt(x, y, roll)[0]).toBeCloseTo(1, 9);
+    expect(readAt(x, y, roll)[1]).toBeCloseTo(0, 9);
+    // right and down (y is up): clockwise, as the lane's right end goes
+    expect(x).toBeGreaterThan(0.9);
+    expect(y).toBeLessThan(-0.3);
+    // and what was above the far end goes to the right
+    expect(shown(0, 1)[0]).toBeGreaterThan(0.3);
+  });
+
+  it('the shader turns its reading point as readAt does (a mat2 is given by its columns)', () => {
+    // mat2(cr, sr, -sr, cr) is [cr -sr; sr cr]: (x, y) to (cr x - sr y, sr x + cr y), which is readAt
+    expect(BACKDROP_FRAGMENT).toContain('p = mat2(cr, sr, -sr, cr) * p;');
+    expect(BACKDROP_FRAGMENT).not.toContain('mat2(cr, -sr, sr, cr)');
+    const [c, s] = [Math.cos(0.3), Math.sin(0.3)];
+    expect(readAt(2, 5, 0.3)).toEqual([c * 2 - s * 5, s * 2 + c * 5]);
+  });
+
+  it('turns a house picture’s colours as it is drawn: every reading of the picture goes through the turn', () => {
+    expect(BACKDROP_FRAGMENT).toContain('uniform float uPicTurn;');
+    expect(BACKDROP_FRAGMENT).toContain('return turned(textureLod(uTex, uv, lod).rgb);');
+    // (nothing else reads the picture)
+    expect(BACKDROP_FRAGMENT.match(/texture(Lod)?\(uTex/g)).toHaveLength(1);
   });
 });

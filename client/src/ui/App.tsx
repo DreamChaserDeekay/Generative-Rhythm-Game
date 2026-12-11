@@ -159,7 +159,7 @@ export function App() {
   useEffect(() => menuMusic.setVolume(musicLevel(settings) * PREVIEW_VOLUME), [settings.musicVolume, settings.muted]);
 
   // The menus' sounds (uiSound.ts): for what a key, a click or the wheel changes on a menu screen. A play, the
-  // calibration and the editor have their keys to themselves.
+  // calibration and the editor have their keys to themselves (a play's pause menu sounds: PlayScreen says when it is up).
   const menuSounds = screen.name === 'select' || screen.name === 'settings' || screen.name === 'result';
   const soundsOn = useRef(menuSounds);
   soundsOn.current = menuSounds;
