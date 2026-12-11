@@ -15,7 +15,6 @@ import logging
 import os
 import re
 import urllib.error
-import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -75,6 +74,15 @@ def _valid_hex(value: Any, fallback: str) -> str:
     if isinstance(value, str):
         clean = value.strip()
         if HEX_RE.fullmatch(clean):
+            r = int(clean[1:3], 16)
+            g = int(clean[3:5], 16)
+            b = int(clean[5:7], 16)
+            total = r + g + b
+            # WCAG 2.3.1 saturated-red guard: forbid R/(R+G+B) >= 0.78 (ITU-R BT.1702 / WCAG red flash safety)
+            if total > 0 and (r / total) >= 0.78:
+                g = max(g, min(255, round(r * 0.22)))
+                b = max(b, min(255, round(r * 0.36)))
+                return f"#{r:02x}{g:02x}{b:02x}"
             return clean.lower()
     return fallback
 
@@ -244,7 +252,10 @@ def sanitize_stage_script(raw: Any, fallback: dict[str, Any], source: str = "gem
 
 def _resolve_gemini_endpoint(model: str) -> tuple[str, str] | None:
     """Returns `(endpoint_url, api_key)` from env vars without hardcoding any project ID or key."""
-    api_key = os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
+    ai_flag = os.environ.get("GRG_STAGE_AI", "1").strip().lower()
+    if ai_flag in ("0", "false", "off", "no"):
+        return None
+    api_key = (os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY") or "").strip()
     if not api_key:
         return None
     override = os.environ.get("GRG_STAGE_ENDPOINT")
@@ -261,8 +272,7 @@ def _resolve_gemini_endpoint(model: str) -> tuple[str, str] | None:
 
 
 def _build_prompt(song: dict[str, Any], analysis: dict[str, Any] | None) -> str:
-    title = str(song.get("title") or "Untitled")[:80]
-    artist = str(song.get("artist") or "Unknown")[:80]
+    # Send ONLY anonymous musical structure (BPM, duration, analysed sections) — never user library title/artist.
     bpm = round(_clamp(song.get("bpm") or (analysis or {}).get("bpm") or 128.0, 40.0, 320.0, 128.0), 1)
     dur_s = round(_clamp((song.get("durationMs") or 0) / 1000.0, 0.0, 3600.0, 0.0), 1)
     secs = []
@@ -276,7 +286,7 @@ def _build_prompt(song: dict[str, Any], analysis: dict[str, Any] | None) -> str:
                     "energy": round(float(s.get("energy", 0.5)), 2),
                 }
             )
-    summary = {"title": title, "artist": artist, "bpm": bpm, "durationSec": dur_s, "sections": secs}
+    summary = {"bpm": bpm, "durationSec": dur_s, "sections": secs}
     return (
         "You are an arcade rhythm game 3D concert stage lighting director (SOUND VOLTEX / EZ2ON style).\n"
         "Return ONLY valid JSON (no markdown fences) designing the outer-track 3D cyber-arena lighting script "
@@ -330,11 +340,10 @@ def generate_stage_script_with_gemini(
             "maxOutputTokens": 1400,
         },
     }
-    url = f"{endpoint}?key={urllib.parse.quote(api_key)}"
     req = urllib.request.Request(
-        url,
+        endpoint,
         data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
         method="POST",
     )
     try:
@@ -368,15 +377,17 @@ def get_or_create_stage_script(
 
     if not refresh:
         cached = library.load_stage_script(song_id)
-        if isinstance(cached, dict) and cached.get("version") == STAGE_SCRIPT_VERSION:
+        # Only reuse cached Gemini scripts; fallback scripts are deterministic & cheap so they never block future API upgrades
+        if isinstance(cached, dict) and cached.get("version") == STAGE_SCRIPT_VERSION and cached.get("source") == "gemini":
             sanitized = sanitize_stage_script(
                 cached,
                 fallback,
-                source=str(cached.get("source") or "fallback"),
-                model=str(cached.get("model") or fallback["model"]),
+                source="gemini",
+                model=str(cached.get("model") or DEFAULT_GEMINI_MODEL),
             )
             return sanitized, True
 
     script = generate_stage_script_with_gemini(song, analysis, fallback) if allow_gemini else fallback
-    library.save_stage_script(song_id, script)
+    if script.get("source") == "gemini":
+        library.save_stage_script(song_id, script)
     return script, False

@@ -78,6 +78,14 @@ def test_sanitize_stage_script_clamps_out_of_range_and_malformed_llm_values() ->
     assert clean["mood"] == fb["mood"]
     assert clean["palette"]["primary"] == fb["palette"]["primary"]
     assert clean["palette"]["secondary"] == "#aa22ff"
+
+    # WCAG 2.3.1 saturated-red guard: R/(R+G+B) >= 0.78 is neutralized to safe rose-crimson (< 0.80)
+    red_clean = sanitize_stage_script({"palette": {"primary": "#ff0000", "secondary": "#ee1010", "accent": "#37e2ff"}}, fb)
+    for k in ("primary", "secondary"):
+        hx = red_clean["palette"][k]
+        r, g, b = int(hx[1:3], 16), int(hx[3:5], 16), int(hx[5:7], 16)
+        assert r / (r + g + b) < 0.75
+    assert red_clean["palette"]["accent"] == "#37e2ff"
     assert clean["gateDensity"] == 1.0
     assert clean["warpBias"] == 0.0
     assert len(clean["sections"]) == 1
@@ -104,6 +112,11 @@ def test_gemini_endpoint_resolution_has_no_hardcoded_project_and_supports_vertex
     ep2, _ = _resolve_gemini_endpoint("gemini-2.5-flash") or ("", "")
     assert "aiplatform.googleapis.com" in ep2
     assert "/projects/my-custom-proj/" in ep2
+
+    # Explicit opt-out disables Gemini even when API key is configured
+    monkeypatch.setenv("GRG_STAGE_AI", "0")
+    assert _resolve_gemini_endpoint("gemini-2.5-flash") is None
+    monkeypatch.delenv("GRG_STAGE_AI", raising=False)
 
 
 def test_gemini_generation_parses_valid_json_and_falls_back_on_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -135,11 +148,26 @@ def test_gemini_generation_parses_valid_json_and_falls_back_on_error(monkeypatch
         def read(self) -> bytes:
             return json.dumps({"candidates": [{"content": {"parts": [{"text": json.dumps(fake_script)}]}}]}).encode("utf-8")
 
-    with patch("urllib.request.urlopen", return_value=FakeResp()):
+    seen_reqs: list[Any] = []
+
+    def fake_urlopen(req: Any, timeout: float = 0) -> FakeResp:
+        seen_reqs.append(req)
+        return FakeResp()
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
         got = generate_stage_script_with_gemini(SAMPLE_SONG, SAMPLE_ANALYSIS, fb)
     assert got["source"] == "gemini"
     assert got["architecture"] == "orbital-ring"
     assert got["palette"]["primary"] == "#00ffee"
+
+    # Privacy & security invariants: key sent ONLY in x-goog-api-key header (never URL query), and NO title/artist in prompt
+    assert len(seen_reqs) == 1
+    req = seen_reqs[0]
+    assert "key=" not in req.full_url
+    assert req.get_header("X-goog-api-key") == "fake-key"
+    body_text = req.data.decode("utf-8")
+    assert SAMPLE_SONG["title"] not in body_text
+    assert SAMPLE_SONG["artist"] not in body_text
 
     with patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")):
         fell_back = generate_stage_script_with_gemini(SAMPLE_SONG, SAMPLE_ANALYSIS, fb)
@@ -149,6 +177,7 @@ def test_gemini_generation_parses_valid_json_and_falls_back_on_error(monkeypatch
 def test_stage_script_disk_cache_and_fastapi_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GRG_STAGE_AI", raising=False)
 
     lib = Library(tmp_path)
     song_id = SAMPLE_SONG["id"]
@@ -162,13 +191,49 @@ def test_stage_script_disk_cache_and_fastapi_route(tmp_path: Path, monkeypatch: 
         lib._db.commit()
     lib.save_analysis(song_id, SAMPLE_ANALYSIS)
 
+    # Without API key: deterministic fallback is returned, NOT permanently locked on disk
     script1, cached1 = get_or_create_stage_script(lib, song_id)
     assert cached1 is False
-    assert lib.stage_script_path(song_id).exists()
+    assert script1["source"] == "fallback"
+    assert not lib.stage_script_path(song_id).exists()
 
-    script2, cached2 = get_or_create_stage_script(lib, song_id)
-    assert cached2 is True
-    assert script2 == script1
+    # Once API key becomes available, Gemini is called and cached to stage_script.json; subsequent calls hit cache
+    monkeypatch.setenv("GOOGLE_API_KEY", "fake-upgrade-key")
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    fake_ai = {
+        "mood": "neon-euphoria",
+        "architecture": "orbital-ring",
+        "palette": {"primary": "#00ffee", "secondary": "#ff00cc", "accent": "#ffee00"},
+        "laserPattern": "cross",
+        "gateDensity": 0.9,
+        "warpBias": 0.8,
+        "eqSensitivity": 1.0,
+        "sections": [
+            {"startBeat": 0, "endBeat": 64, "label": "drop", "laserIntensity": 0.9, "gateSpeed": 1.4, "warpIntensity": 0.8, "spotlightMood": "rave", "hueShift": 0}
+        ],
+    }
+
+    class FakeResp:
+        def __enter__(self) -> "FakeResp":
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps({"candidates": [{"content": {"parts": [{"text": json.dumps(fake_ai)}]}}]}).encode("utf-8")
+
+    with patch("urllib.request.urlopen", return_value=FakeResp()) as mock_open:
+        script2, cached2 = get_or_create_stage_script(lib, song_id)
+        assert cached2 is False
+        assert script2["source"] == "gemini"
+        assert lib.stage_script_path(song_id).exists()
+        assert mock_open.call_count == 1
+
+        script3, cached3 = get_or_create_stage_script(lib, song_id)
+        assert cached3 is True
+        assert script3 == script2
+        assert mock_open.call_count == 1
 
     app = create_app(root=tmp_path, synchronous_jobs=True)
     with TestClient(app) as client:
@@ -176,5 +241,6 @@ def test_stage_script_disk_cache_and_fastapi_route(tmp_path: Path, monkeypatch: 
         assert res.status_code == 200
         body = res.json()
         assert body["cached"] is True
+        assert body["script"]["source"] == "gemini"
         assert body["script"]["version"] == STAGE_SCRIPT_VERSION
         assert client.get("/api/songs/ffffffffffffffff/stage-script").status_code == 404

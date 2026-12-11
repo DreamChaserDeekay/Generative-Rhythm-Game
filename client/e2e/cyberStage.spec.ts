@@ -89,9 +89,14 @@ test('Phase 3 GPU probe: 3D cyber arena, FFT audio reactivity, 3D warp beams, no
   expect(res.reducedWarpIntensity).toBeLessThanOrEqual(0.25);
   expect(res.reducedLaserIntensity).toBeLessThan(res.peakLaserIntensity * 0.4);
   expect(res.stillWarpIntensity).toBe(0);
+  // Under prefers-reduced-motion (`still`), 250ms apart with contrasting beat/FFT audio keeps outer stage static
+  expect(
+    res.stillFlankChangedPx,
+    `stillFlankChangedPx=${res.stillFlankChangedPx} (bare=${res.bareFlankChangedPx})`,
+  ).toBeLessThanOrEqual(Math.max(200, Math.round(res.bareFlankChangedPx * 1.5)));
 });
 
-test('Phase 3 live gameplay E2E: 3D cyber stage active, legacy 2D .stage-lines retired, cached AI stage-script API & 0 WebGL errors', async ({
+test('Phase 3 live gameplay E2E: 3D cyber stage active, legacy 2D .stage-lines retired, deterministic fallback under E2E & 0 WebGL errors', async ({
   page,
 }) => {
   mkdirSync(SHOTS, { recursive: true });
@@ -100,17 +105,24 @@ test('Phase 3 live gameplay E2E: 3D cyber stage active, legacy 2D .stage-lines r
   await watchSources(page);
   await serveStageCharts(page, song, earlyDrop);
 
-  // Verify server GET /api/songs/:id/stage-script generates & caches stage_script.json cleanly
+  // Under E2E (GOOGLE_API_KEY/GEMINI_API_KEY cleared in playwright.config.ts), server never calls paid Gemini API
+  // and returns a deterministic offline fallback without locking fallback into stage_script.json
   const firstScript = await page.request.get(`/api/songs/${song.id}/stage-script`);
   expect(firstScript.ok()).toBe(true);
-  const firstJson = (await firstScript.json()) as { script: { version: number; architecture: string; sections: unknown[] }; cached: boolean };
+  const firstJson = (await firstScript.json()) as {
+    script: { version: number; source: string; architecture: string; sections: unknown[] };
+    cached: boolean;
+  };
   expect(firstJson.script.version).toBe(1);
+  expect(firstJson.script.source).toBe('fallback');
+  expect(firstJson.cached).toBe(false);
   expect(firstJson.script.sections.length).toBeGreaterThan(0);
 
   const secondScript = await page.request.get(`/api/songs/${song.id}/stage-script`);
   expect(secondScript.ok()).toBe(true);
-  const secondJson = (await secondScript.json()) as { cached: boolean };
-  expect(secondJson.cached).toBe(true);
+  const secondJson = (await secondScript.json()) as { script: unknown; cached: boolean };
+  expect(secondJson.cached).toBe(false);
+  expect(secondJson.script).toEqual(firstJson.script);
 
   await page.addInitScript((v) => localStorage.setItem('grg.settings.v1', JSON.stringify(v)), {
     lastKeyMode: '4K',
@@ -129,7 +141,7 @@ test('Phase 3 live gameplay E2E: 3D cyber stage active, legacy 2D .stage-lines r
   await expect(canvas).toHaveAttribute('data-post-fx', 'hdr');
   await expect(canvas).toHaveAttribute('data-cyber-stage', 'on');
   await expect(canvas).toHaveAttribute('data-stage-arch', /^(cyber-cathedral|neon-tunnel|prism-grid|orbital-ring)$/);
-  await expect(canvas).toHaveAttribute('data-stage-director', /^(gemini|fallback)$/);
+  await expect(canvas).toHaveAttribute('data-stage-director', 'fallback');
   await expect(page.locator('svg.stage-defs')).toHaveCount(0);
   // Legacy 2D CSS/Canvas speedlines are completely retired in favor of 3D Warp Speed Beams
   await expect(page.locator('.stage-lines')).toHaveCount(0);

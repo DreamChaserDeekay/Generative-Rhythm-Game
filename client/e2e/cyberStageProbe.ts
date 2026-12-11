@@ -33,6 +33,8 @@ export interface CyberStageProbeResult {
   reducedLaserIntensity: number;
   peakLaserIntensity: number;
   stillWarpIntensity: number;
+  stillFlankChangedPx: number;
+  bareFlankChangedPx: number;
   groovePng: string;
   peakPng: string;
   buildWarpPng: string;
@@ -363,7 +365,46 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
   rfCtx.tr.dispose();
 
   const stillCtx = makeRenderer({ still: true });
-  const stillSnap = renderState(stillCtx.tr, stillCtx.canvas, buildStage, makeAudio(0.85, 0.7), buildDir, notes, true);
+  const stillStageA = { ...peakStage, pulse: 0.9, lines: 0.95 };
+  const stillStageB = { ...peakStage, pulse: 0.1, lines: 0.95 };
+  const stillSnap = renderState(stillCtx.tr, stillCtx.canvas, stillStageA, makeAudio(0.95, 0.9), peakDir, notes, true);
+  // Render a second frame 250ms later with contrasting beat pulse & FFT audio under `still` (prefers-reduced-motion)
+  const stillFrameB = {
+    timeMs: 5000,
+    scroll,
+    notes,
+    heldNote: () => null,
+    keyDown: () => false,
+    barTimes,
+    fever: { active: true, multiplier: 4, remaining: 1 },
+    post: { state: stillStageB, washColor: [0.22, 0.89, 1] as const, moving: true, audio: makeAudio(0.15, 0), directive: peakDir },
+  };
+  stillCtx.tr.render(stillFrameB, 2490);
+  const stillLater = compositeDark(stillCtx.canvas);
+  // Compare against a bare (stage-off) 250ms interval under the same `still` renderer
+  const bareA = renderState(stillCtx.tr, stillCtx.canvas, null, null, null, notes, true);
+  stillCtx.tr.render(
+    { ...stillFrameB, post: { state: null, washColor: [0.22, 0.89, 1] as const, moving: true, audio: null, directive: null } },
+    2490,
+  );
+  const bareB = compositeDark(stillCtx.canvas);
+  const countOuterChanged = (a: Uint8ClampedArray, b: Uint8ClampedArray): number => {
+    let moved = 0;
+    for (let y = 0; y < H; y++) {
+      for (const [x0, x1] of [
+        [0, 340],
+        [940, W - 1],
+      ] as const) {
+        for (let x = x0; x <= x1; x++) {
+          const i = (y * W + x) * 4;
+          if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 6) moved++;
+        }
+      }
+    }
+    return moved;
+  };
+  const stillFlankChangedPx = countOuterChanged(stillSnap.pixels, stillLater.pixels);
+  const bareFlankChangedPx = countOuterChanged(bareA.pixels, bareB.pixels);
   stillCtx.tr.dispose();
 
   return {
@@ -389,6 +430,8 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     reducedLaserIntensity: rfSnap.stats.laserIntensity,
     peakLaserIntensity: loud.stats.laserIntensity,
     stillWarpIntensity: stillSnap.stats.warpIntensity,
+    stillFlankChangedPx,
+    bareFlankChangedPx,
     groovePng: quiet.png,
     peakPng: loud.png,
     buildWarpPng: build.png,

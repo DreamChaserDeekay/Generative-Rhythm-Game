@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { EQ_BAR_COUNT, type AudioReactorFrame } from '../audio/audioReactor';
 import type { StageDirective } from '../stage/aiDirector';
 import type { StageState } from '../stage/sample';
+import type { FxQuality } from './postFx';
 import type { VfxTextureSet } from './vfxTextures';
 
 /**
@@ -98,9 +99,9 @@ void main() {
   // Subtle segmented tech notches along the rib
   float seg = 0.85 + 0.15 * smoothstep(0.1, 0.2, fract(vUv.y * 24.0));
 
-  // Smooth depth envelope: fades softly out of the horizon (-uTrackLen * 1.15) and before passing camera (+3.0)
+  // Smooth depth envelope: fades softly out of the horizon (-uTrackLen * 1.18) and dissolves cleanly behind the side HUD (-9.0..-16.5)
   float farFade = smoothstep(-uTrackLen * 1.18, -uTrackLen * 0.72, vWorldZ);
-  float nearFade = smoothstep(3.5, -1.5, vWorldZ);
+  float nearFade = smoothstep(-9.0, -16.5, vWorldZ);
   float depthFade = farFade * nearFade;
   if (depthFade <= 0.004) discard;
 
@@ -259,7 +260,7 @@ void main() {
     return;
   }
 
-  float zSpan = uTrackLen * 1.38 + 8.0;
+  float zSpan = uTrackLen * 1.28 - 5.5;
   float phase = fract(aAnchor.z + uScroll * aAnchor.w);
   float zCenter = -uTrackLen * 1.28 + phase * zSpan;
 
@@ -278,7 +279,7 @@ void main() {
 
   gl_Position = projectionMatrix * modelViewMatrix * vec4(worldPos, 1.0);
   vUv = uv;
-  float depthEnv = smoothstep(0.0, 0.14, phase) * smoothstep(1.0, 0.84, phase);
+  float depthEnv = smoothstep(0.0, 0.14, phase) * smoothstep(1.0, 0.74, phase);
   vFade = depthEnv * uIntensity;
   vColorMix = aSpec.z;
 }`;
@@ -372,12 +373,12 @@ void main() {
  */
 function buildCyberArchGeometry(halfW: number): THREE.BufferGeometry {
   const pts: [number, number][] = [
-    [-(halfW + 3.4), -1.3],
-    [-(halfW + 5.0), 3.0],
-    [-(halfW + 1.9), 6.4],
-    [halfW + 1.9, 6.4],
-    [halfW + 5.0, 3.0],
-    [halfW + 3.4, -1.3],
+    [-(halfW + 4.8), -0.8],
+    [-(halfW + 6.4), 3.4],
+    [-(halfW + 2.1), 6.5],
+    [halfW + 2.1, 6.5],
+    [halfW + 6.4, 3.4],
+    [halfW + 4.8, -0.8],
   ];
   const halfThick = 0.25;
   const positions: number[] = [];
@@ -464,10 +465,10 @@ function buildWarpBeamGeometry(halfW: number): THREE.InstancedBufferGeometry {
   const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
 
   for (let i = 0; i < WARP_BEAM_COUNT; i++) {
-    // Symmetrical left & right outer-corridor warp wings strictly clear of the center note highway & spawn horizon
+    // Symmetrical left & right outer-corridor warp wings strictly clear of both note highway and side HUD aisle
     const side = i % 2 === 0 ? -1 : 1;
-    const radX = halfW + 2.8 + rand() * 9.6;
-    const ay = -0.3 + rand() * 8.6;
+    const radX = halfW + 4.4 + rand() * 8.5;
+    const ay = 0.8 + rand() * 8.2;
     const safeX = side * radX;
 
     anchors[i * 4] = safeX;
@@ -617,12 +618,12 @@ export class CyberStage3D {
       this.gates.push({ sceneMesh: sMesh, bloomMesh: bMesh, sceneMat: sMat, bloomMat: bMat });
     }
 
-    // 2A) Volumetric Spotlights (3 pairs = 6)
+    // 2A) Volumetric Spotlights (3 pairs = 6, anchored outside side HUD aisle)
     this.spotGeo = buildBeamConeGeometry(0.32, 3.2);
-    const spotDepths = [-12.0, -23.5, -35.0];
+    const spotDepths = [-16.0, -26.0, -36.0];
     for (let idx = 0; idx < CYBER_SPOTLIGHT_PAIRS; idx++) {
       for (const side of [-1, 1] as const) {
-        const baseX = side * (halfW + 4.9 + idx * 1.4);
+        const baseX = side * (halfW + 6.0 + idx * 1.35);
         const baseZ = spotDepths[idx];
         const seedVal = idx * 0.37 + (side > 0 ? 0.5 : 0);
         const sMat = makeAdditiveMat(BASIC_VERTEX, CYBER_BEAM_FRAGMENT, {
@@ -655,12 +656,12 @@ export class CyberStage3D {
       }
     }
 
-    // 2B) Razor-Sharp Sweeping Concert Lasers (3 pairs = 6)
+    // 2B) Razor-Sharp Sweeping Concert Lasers (3 pairs = 6, elevated outside side HUD aisle)
     this.laserGeo = buildBeamConeGeometry(0.08, 0.34);
-    const laserDepths = [-9.0, -20.0, -31.5];
+    const laserDepths = [-14.0, -23.5, -33.0];
     for (let idx = 0; idx < CYBER_LASER_PAIRS; idx++) {
       for (const side of [-1, 1] as const) {
-        const baseX = side * (halfW + 3.6 + idx * 1.2);
+        const baseX = side * (halfW + 5.2 + idx * 1.25);
         const baseZ = laserDepths[idx];
         const seedVal = idx * 0.61 + (side > 0 ? 0.25 : 0.75);
         const sMat = makeAdditiveMat(BASIC_VERTEX, CYBER_BEAM_FRAGMENT, {
@@ -693,12 +694,12 @@ export class CyberStage3D {
       }
     }
 
-    // 3) 3D Audio-Reactive EQ Pillars (8 pairs = 16 towers flanking both sides; FrontSide avoids double-face additive blowout)
+    // 3) 3D Audio-Reactive EQ Pillars (8 pairs = 16 towers flanking outside side HUD aisle; FrontSide avoids double-face blowout)
     this.eqGeo = buildEqPillarGeometry();
     for (let idx = 0; idx < CYBER_EQ_PAIRS; idx++) {
-      const z = -4.2 - idx * ((options.trackLength * 0.8) / Math.max(1, CYBER_EQ_PAIRS - 1));
+      const z = -8.2 - idx * ((options.trackLength * 0.72) / Math.max(1, CYBER_EQ_PAIRS - 1));
       for (const side of [-1, 1] as const) {
-        const x = side * (halfW + 1.95 + idx * 0.22);
+        const x = side * (halfW + 3.65 + idx * 0.25);
         const sMat = makeAdditiveMat(EQ_VERTEX, CYBER_EQ_FRAGMENT, {
           uPrimary: { value: this.colorPrimary.clone() },
           uSecondary: { value: this.colorSecondary.clone() },
@@ -760,9 +761,9 @@ export class CyberStage3D {
     this.sceneGroup.add(this.warpSceneMesh);
     this.bloomGroup.add(this.warpBloomMesh);
 
-    // 5) Track Rail Underglow (2 continuous outer-rail glow strips, renderOrder 0.5 strictly outside lanes)
+    // 5) Track Rail Underglow (2 narrow outer-rail glow strips, renderOrder 0.5 strictly hugging rail rim & clear of HUD)
     const railLen = options.trackLength + 10;
-    const stripW = 0.72;
+    const stripW = 0.48;
     this.railGeo = new THREE.PlaneGeometry(stripW, railLen).rotateX(-Math.PI / 2);
     for (const side of [-1, 1] as const) {
       const sMat = makeAdditiveMat(BASIC_VERTEX, CYBER_UNDERGLOW_FRAGMENT, {
@@ -828,6 +829,7 @@ export class CyberStage3D {
     moving: boolean,
     hdrActive: boolean,
     emissiveScale: number,
+    quality: FxQuality = 'high',
   ): void {
     const active = stage !== null;
     this.lastActive = active;
@@ -839,6 +841,17 @@ export class CyberStage3D {
     const dtSec = this.lastPerfMs > 0 ? Math.min(0.1, Math.max(0, (perfNow - this.lastPerfMs) / 1000)) : 0.016;
     this.lastPerfMs = perfNow;
     const tSec = perfNow / 1000;
+    // Under prefers-reduced-motion (`still`), freeze all shader time and high-frequency audio/beat animation
+    const animSec = this.still ? 0 : tSec;
+
+    // Quality-tier geometry budget (scales down gracefully on 'low' / 'medium' or PaceWatch step-down)
+    const lowTier = quality === 'low' || !hdrActive;
+    const medTier = quality === 'medium';
+    const maxGates = lowTier ? 4 : medTier ? 6 : CYBER_GATE_COUNT;
+    const maxSpotPairs = lowTier ? 1 : medTier ? 2 : CYBER_SPOTLIGHT_PAIRS;
+    const maxLaserPairs = lowTier ? 1 : medTier ? 2 : CYBER_LASER_PAIRS;
+    const maxWarp = lowTier ? 48 : medTier ? 80 : WARP_BEAM_COUNT;
+    this.warpGeo.instanceCount = maxWarp;
 
     // Resolve palette colors: blend AI Stage Director palette with song hueShift & FEVER lift
     const priHex = directive?.primaryHex ?? 0x37e2ff;
@@ -855,14 +868,14 @@ export class CyberStage3D {
       this.colorAccent.offsetHSL(hShift, 0, 0);
     }
 
-    // Audio signals (blended with subtle beat pulse floor so muted/offline stages still breathe musically)
-    const beatPulse = Math.max(0, Math.min(1, stage.pulse * 0.65));
+    // Audio signals: frozen under `still` so prefers-reduced-motion never vibrates or pulses frame-to-frame
+    const beatPulse = this.still ? 0 : Math.max(0, Math.min(1, stage.pulse * 0.65));
     const eqSens = directive?.eqSensitivity ?? 1.0;
-    const subBass = Math.min(1, Math.max((audio?.subBass ?? 0) * eqSens, beatPulse * 0.26));
-    const bass = Math.min(1, Math.max((audio?.bass ?? 0) * eqSens, beatPulse * 0.3));
-    const mid = Math.min(1, Math.max((audio?.mid ?? 0) * eqSens, stage.glow * 0.22));
-    const high = Math.min(1, Math.max((audio?.high ?? 0) * eqSens, stage.fever * 0.35 + stage.burstLight * 0.4));
-    const onset = this.reducedFlash ? 0 : Math.min(1, Math.max(audio?.onset ?? 0, stage.burstLight * 0.85));
+    const subBass = this.still ? 0 : Math.min(1, Math.max((audio?.subBass ?? 0) * eqSens, beatPulse * 0.26));
+    const bass = this.still ? 0 : Math.min(1, Math.max((audio?.bass ?? 0) * eqSens, beatPulse * 0.3));
+    const mid = this.still ? 0 : Math.min(1, Math.max((audio?.mid ?? 0) * eqSens, stage.glow * 0.22));
+    const high = this.still ? 0 : Math.min(1, Math.max((audio?.high ?? 0) * eqSens, stage.fever * 0.35 + stage.burstLight * 0.4));
+    const onset = this.reducedFlash || this.still ? 0 : Math.min(1, Math.max(audio?.onset ?? 0, stage.burstLight * 0.85));
 
     const dimMask = Math.max(0.14, 1 - stage.dim * 0.82);
     const fever = stage.fever;
@@ -877,9 +890,9 @@ export class CyberStage3D {
       this.warpScroll = (this.warpScroll + dtSec * warpSpeed) % 1;
     }
 
-    // 1) Update 8 Perspective Neon Gate Arches
-    const zMin = -this.trackLength * 1.15;
-    const zSpan = this.trackLength * 1.15 + 3.5;
+    // 1) Update Perspective Neon Gate Arches (zSpan ends behind side HUD at -8.0)
+    const zMin = -this.trackLength * 1.18;
+    const zSpan = this.trackLength * 1.18 - 8.0;
     const archScaleX = arch === 'prism-grid' ? 1.12 : arch === 'neon-tunnel' ? 0.94 : 1.0;
     const archScaleY = arch === 'cyber-cathedral' ? 1.15 : arch === 'orbital-ring' ? 1.05 : 0.95;
     const gateDensity = directive?.gateDensity ?? 0.85;
@@ -890,9 +903,9 @@ export class CyberStage3D {
       const g = this.gates[i];
       const u = (i / this.gates.length + this.gateScroll) % 1;
       const z = zMin + u * zSpan;
-      const showGate = i / this.gates.length <= gateDensity + 0.12;
-      const twist = arch === 'orbital-ring' && !this.still ? Math.sin(tSec * 0.65 + i * 0.7) * 0.08 : 0;
-      const pulseScale = 1 + bass * 0.045 + onset * 0.025;
+      const showGate = i < maxGates && i / this.gates.length <= gateDensity + 0.12;
+      const twist = arch === 'orbital-ring' && !this.still ? Math.sin(animSec * 0.65 + i * 0.7) * 0.08 : 0;
+      const pulseScale = this.still ? 1 : 1 + bass * 0.045 + onset * 0.025;
 
       g.sceneMesh.visible = showGate;
       g.bloomMesh.visible = showGate && bloomMult > 0.005;
@@ -903,7 +916,7 @@ export class CyberStage3D {
       g.sceneMesh.rotation.set(0, 0, twist);
       g.sceneMat.uniforms.uPrimary.value.copy(this.colorPrimary);
       g.sceneMat.uniforms.uSecondary.value.copy(this.colorSecondary);
-      g.sceneMat.uniforms.uTime.value = tSec + i * 0.4;
+      g.sceneMat.uniforms.uTime.value = this.still ? 0 : animSec + i * 0.4;
       g.sceneMat.uniforms.uBass.value = bass;
       g.sceneMat.uniforms.uGain.value = gateSceneGain;
 
@@ -912,7 +925,7 @@ export class CyberStage3D {
       g.bloomMesh.rotation.copy(g.sceneMesh.rotation);
       g.bloomMat.uniforms.uPrimary.value.copy(this.colorPrimary);
       g.bloomMat.uniforms.uSecondary.value.copy(this.colorSecondary);
-      g.bloomMat.uniforms.uTime.value = tSec + i * 0.4;
+      g.bloomMat.uniforms.uTime.value = this.still ? 0 : animSec + i * 0.4;
       g.bloomMat.uniforms.uBass.value = bass;
       g.bloomMat.uniforms.uGain.value = gateBloomGain;
     }
@@ -923,22 +936,27 @@ export class CyberStage3D {
     const spotBloomGain = Math.min(0.42, spotBaseGain * 0.55 * bloomMult);
 
     for (const sp of this.spotlights) {
+      const showSpot = sp.idx < maxSpotPairs;
+      sp.sceneMesh.visible = showSpot;
+      sp.bloomMesh.visible = showSpot && bloomMult > 0.005;
+      if (!showSpot) continue;
+
       let angleZ = sp.side * 0.42;
       if (!this.still && !this.reducedFlash) {
-        if (mood === 'converge') angleZ = sp.side * (0.28 + 0.1 * Math.sin(tSec * 2.1 + sp.idx));
-        else if (mood === 'rave') angleZ = sp.side * (0.34 + 0.34 * Math.sin(tSec * 2.6 + sp.idx * 1.25));
-        else if (mood === 'sweep') angleZ = sp.side * (0.4 + 0.2 * Math.sin(tSec * 1.15 + sp.idx * 1.05));
-        else angleZ = sp.side * (0.46 + 0.08 * Math.sin(tSec * 0.55 + sp.idx));
+        if (mood === 'converge') angleZ = sp.side * (0.28 + 0.1 * Math.sin(animSec * 2.1 + sp.idx));
+        else if (mood === 'rave') angleZ = sp.side * (0.34 + 0.34 * Math.sin(animSec * 2.6 + sp.idx * 1.25));
+        else if (mood === 'sweep') angleZ = sp.side * (0.4 + 0.2 * Math.sin(animSec * 1.15 + sp.idx * 1.05));
+        else angleZ = sp.side * (0.46 + 0.08 * Math.sin(animSec * 0.55 + sp.idx));
       }
-      const len = 18.0 + sp.idx * 4.5 + mid * 4.0;
-      const wid = 0.92 + mid * 0.24 + fever * 0.16;
+      const len = 18.0 + sp.idx * 4.5 + (this.still ? 0 : mid * 4.0);
+      const wid = this.still ? 0.92 : 0.92 + mid * 0.24 + fever * 0.16;
 
-      sp.sceneMesh.position.set(sp.baseX, -1.6, sp.baseZ);
+      sp.sceneMesh.position.set(sp.baseX, 0.2, sp.baseZ);
       sp.sceneMesh.rotation.set(-0.18, 0, angleZ);
       sp.sceneMesh.scale.set(wid, len, 1);
       sp.sceneMat.uniforms.uColor.value.copy(this.colorPrimary);
       sp.sceneMat.uniforms.uAccent.value.copy(this.colorSecondary);
-      sp.sceneMat.uniforms.uTime.value = tSec;
+      sp.sceneMat.uniforms.uTime.value = animSec;
       sp.sceneMat.uniforms.uGain.value = spotBaseGain;
 
       sp.bloomMesh.position.copy(sp.sceneMesh.position);
@@ -946,7 +964,7 @@ export class CyberStage3D {
       sp.bloomMesh.scale.copy(sp.sceneMesh.scale);
       sp.bloomMat.uniforms.uColor.value.copy(this.colorPrimary);
       sp.bloomMat.uniforms.uAccent.value.copy(this.colorSecondary);
-      sp.bloomMat.uniforms.uTime.value = tSec;
+      sp.bloomMat.uniforms.uTime.value = animSec;
       sp.bloomMat.uniforms.uGain.value = spotBloomGain;
     }
 
@@ -961,22 +979,27 @@ export class CyberStage3D {
     const laserBloomGain = this.reducedFlash ? 0 : Math.min(0.82, laserEnergy * 0.62 * bloomMult);
 
     for (const ls of this.lasers) {
+      const showLaser = ls.idx < maxLaserPairs;
+      ls.sceneMesh.visible = showLaser;
+      ls.bloomMesh.visible = showLaser && bloomMult > 0.005 && !this.reducedFlash;
+      if (!showLaser) continue;
+
       let angleZ = ls.side * (0.35 + ls.idx * 0.12);
       if (!this.still && !this.reducedFlash) {
-        if (laserPat === 'cross') angleZ = ls.side * (0.26 + 0.36 * Math.sin(tSec * 3.1 + ls.idx * 1.4));
-        else if (laserPat === 'fan') angleZ = ls.side * (0.18 + ls.idx * 0.18 + 0.14 * Math.sin(tSec * 1.9 + ls.idx));
-        else if (laserPat === 'pulse') angleZ = ls.side * (0.32 + 0.12 * Math.cos(tSec * 4.0 + ls.idx * 0.9));
-        else angleZ = ls.side * (0.38 + 0.26 * Math.sin(tSec * 1.7 + ls.idx * 1.1));
+        if (laserPat === 'cross') angleZ = ls.side * (0.26 + 0.36 * Math.sin(animSec * 3.1 + ls.idx * 1.4));
+        else if (laserPat === 'fan') angleZ = ls.side * (0.18 + ls.idx * 0.18 + 0.14 * Math.sin(animSec * 1.9 + ls.idx));
+        else if (laserPat === 'pulse') angleZ = ls.side * (0.32 + 0.12 * Math.cos(animSec * 4.0 + ls.idx * 0.9));
+        else angleZ = ls.side * (0.38 + 0.26 * Math.sin(animSec * 1.7 + ls.idx * 1.1));
       }
       const len = 21.0 + ls.idx * 4.0;
-      const pulseGain = laserPat === 'pulse' && !this.reducedFlash ? laserEnergy * (0.65 + 0.45 * onset) : laserEnergy;
+      const pulseGain = laserPat === 'pulse' && !this.reducedFlash && !this.still ? laserEnergy * (0.65 + 0.45 * onset) : laserEnergy;
 
-      ls.sceneMesh.position.set(ls.baseX, 0.15, ls.baseZ);
+      ls.sceneMesh.position.set(ls.baseX, 1.4, ls.baseZ);
       ls.sceneMesh.rotation.set(-0.15, 0, angleZ);
-      ls.sceneMesh.scale.set(1.0 + onset * 0.22, len, 1);
+      ls.sceneMesh.scale.set(this.still ? 1.0 : 1.0 + onset * 0.22, len, 1);
       ls.sceneMat.uniforms.uColor.value.copy(this.colorAccent);
       ls.sceneMat.uniforms.uAccent.value.copy(this.colorPrimary);
-      ls.sceneMat.uniforms.uTime.value = tSec;
+      ls.sceneMat.uniforms.uTime.value = animSec;
       ls.sceneMat.uniforms.uGain.value = pulseGain * 0.48;
 
       ls.bloomMesh.position.copy(ls.sceneMesh.position);
@@ -984,26 +1007,32 @@ export class CyberStage3D {
       ls.bloomMesh.scale.copy(ls.sceneMesh.scale);
       ls.bloomMat.uniforms.uColor.value.copy(this.colorAccent);
       ls.bloomMat.uniforms.uAccent.value.copy(this.colorPrimary);
-      ls.bloomMat.uniforms.uTime.value = tSec;
+      ls.bloomMat.uniforms.uTime.value = animSec;
       ls.bloomMat.uniforms.uGain.value = laserBloomGain;
     }
 
-    // 3) Update 16 Audio-Reactive 3D EQ Pillars
+    // 3) Update 16 Audio-Reactive 3D EQ Pillars (frozen architectural heights under `still`)
     let eqSum = 0;
     const eqSceneGain = (0.36 + 0.18 * stage.glow + 0.14 * fever) * dimMask * (this.reducedFlash ? 0.46 : 1);
     const eqBloomGain = Math.min(0.68, eqSceneGain * 0.62 * bloomMult);
     for (const eq of this.eqPillars) {
-      const rawBar = audio ? audio.bars[eq.barIndex] * eqSens : 0;
-      // Gentle musical floor pulse when silent so towers remain architectural; FFT audio drives full dramatic height
-      const waveFloor = (0.14 + 0.16 * beatPulse) * (0.75 + 0.25 * Math.sin(tSec * 3.2 + eq.barIndex * 0.75));
-      const level = Math.min(1, Math.max(rawBar, waveFloor));
+      const depthTaper = 0.65 + 0.45 * (eq.barIndex / Math.max(1, CYBER_EQ_PAIRS - 1));
+      let level: number;
+      let height: number;
+      if (this.still) {
+        level = 0.35;
+        height = 0.6 + 0.85 * depthTaper;
+      } else {
+        const rawBar = audio ? audio.bars[eq.barIndex] * eqSens : 0;
+        // Gentle musical floor pulse when silent so towers remain architectural; FFT audio drives full dramatic height
+        const waveFloor = (0.14 + 0.16 * beatPulse) * (0.75 + 0.25 * Math.sin(animSec * 3.2 + eq.barIndex * 0.75));
+        level = Math.min(1, Math.max(rawBar, waveFloor));
+        const heightScale = this.reducedFlash ? 0.52 : 1.0;
+        height = 0.50 + level * (2.5 + fever * 0.5) * depthTaper * heightScale;
+      }
       eqSum += level;
-      // Sleek stepped architectural profile: shorter near the lower HUD pocket, rising cleanly toward the cathedral depth
-      const depthTaper = 0.68 + 0.44 * (eq.barIndex / Math.max(1, CYBER_EQ_PAIRS - 1));
-      const heightScale = this.reducedFlash ? 0.52 : 1.0;
-      const height = 0.55 + level * (2.65 + fever * 0.55) * depthTaper * heightScale;
 
-      eq.sceneMesh.position.set(eq.baseX, -0.35, eq.baseZ);
+      eq.sceneMesh.position.set(eq.baseX, -0.2, eq.baseZ);
       eq.sceneMesh.scale.set(1, height, 1);
       eq.sceneMat.uniforms.uPrimary.value.copy(this.colorPrimary);
       eq.sceneMat.uniforms.uSecondary.value.copy(this.colorSecondary);
@@ -1023,7 +1052,7 @@ export class CyberStage3D {
     }
     this.lastEqMean = eqSum / Math.max(1, this.eqPillars.length);
 
-    // 4) Update 120 GPU-Instanced 3D Warp Speed Beams (replaces legacy 2D CSS .stage-lines)
+    // 4) Update GPU-Instanced 3D Warp Speed Beams (replaces legacy 2D CSS .stage-lines)
     const dirWarp = directive?.warpIntensity ?? 0.25;
     const rawWarp = Math.max(stage.lines, stage.burstLight * 0.85, fever * 0.58, dirWarp * (0.3 + 0.7 * high));
     const warpIntensity = this.still ? 0 : Math.min(this.reducedFlash ? 0.25 : 1.0, rawWarp * dimMask);
@@ -1056,14 +1085,14 @@ export class CyberStage3D {
     for (const ug of this.underglows) {
       ug.sceneMat.uniforms.uPrimary.value.copy(this.colorScratch);
       ug.sceneMat.uniforms.uAccent.value.copy(this.colorAccent);
-      ug.sceneMat.uniforms.uTime.value = tSec;
+      ug.sceneMat.uniforms.uTime.value = animSec;
       ug.sceneMat.uniforms.uSubBass.value = subBass;
       ug.sceneMat.uniforms.uFever.value = fever;
       ug.sceneMat.uniforms.uGain.value = railGain;
 
       ug.bloomMat.uniforms.uPrimary.value.copy(this.colorScratch);
       ug.bloomMat.uniforms.uAccent.value.copy(this.colorAccent);
-      ug.bloomMat.uniforms.uTime.value = tSec;
+      ug.bloomMat.uniforms.uTime.value = animSec;
       ug.bloomMat.uniforms.uSubBass.value = subBass;
       ug.bloomMat.uniforms.uFever.value = fever;
       ug.bloomMat.uniforms.uGain.value = railBloomGain;

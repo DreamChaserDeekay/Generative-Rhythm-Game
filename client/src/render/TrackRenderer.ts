@@ -2020,6 +2020,7 @@ export class TrackRenderer {
           frame.post?.moving ?? false,
           this.post.active,
           this.post.profile.emissiveScale,
+          this.post.profile.quality,
         );
         const cs = this.cyberStage.stats;
         const csState = cs.active ? 'on' : 'off';

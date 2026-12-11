@@ -91,7 +91,20 @@ function pickEnum<T extends string>(v: unknown, allowed: readonly T[], fallback:
 }
 
 function validHex(v: unknown, fallback: string): string {
-  return typeof v === 'string' && HEX_RE.test(v.trim()) ? v.trim().toLowerCase() : fallback;
+  if (typeof v !== 'string') return fallback;
+  const clean = v.trim();
+  if (!HEX_RE.test(clean)) return fallback;
+  const r = Number.parseInt(clean.slice(1, 3), 16);
+  const g = Number.parseInt(clean.slice(3, 5), 16);
+  const b = Number.parseInt(clean.slice(5, 7), 16);
+  const total = r + g + b;
+  // WCAG 2.3.1 saturated-red guard: forbid R/(R+G+B) >= 0.78
+  if (total > 0 && r / total >= 0.78) {
+    const sg = Math.max(g, Math.min(255, Math.round(r * 0.22)));
+    const sb = Math.max(b, Math.min(255, Math.round(r * 0.36)));
+    return `#${r.toString(16).padStart(2, '0')}${sg.toString(16).padStart(2, '0')}${sb.toString(16).padStart(2, '0')}`;
+  }
+  return clean.toLowerCase();
 }
 
 export function parseHexColor(hex: string, fallback = 0x37e2ff): number {

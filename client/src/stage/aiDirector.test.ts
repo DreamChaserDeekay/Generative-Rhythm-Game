@@ -87,6 +87,16 @@ describe('Phase 3 AI Stage Director schema, offline fallback & WCAG safety sanit
     expect(clean.sections[0].hueShift).toBe(60);
 
     expect(sanitizeStageScript(null, fb)).toEqual(fb);
+
+    // WCAG 2.3.1 saturated-red guard neutralizes pure/saturated red (#ff0000 / #ee1010) to R/(R+G+B) < 0.75
+    const redClean = sanitizeStageScript({ palette: { primary: '#ff0000', secondary: '#ee1010', accent: '#37e2ff' } }, fb);
+    for (const hex of [redClean.palette.primary, redClean.palette.secondary]) {
+      const r = Number.parseInt(hex.slice(1, 3), 16);
+      const g = Number.parseInt(hex.slice(3, 5), 16);
+      const b = Number.parseInt(hex.slice(5, 7), 16);
+      expect(r / (r + g + b)).toBeLessThan(0.75);
+    }
+    expect(redClean.palette.accent).toBe('#37e2ff');
   });
 
   it('samples per-beat lighting directives zero-alloc into the output object', () => {
