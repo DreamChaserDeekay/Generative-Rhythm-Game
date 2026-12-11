@@ -935,27 +935,6 @@ p.hint {
   transform: translate(-50%, -50%);
 }
 
-/* the ring of light running out from under the judge line, behind the lane (StageLayers.setPivot puts it
-   there): a thin bright line in the song's colour with a soft light inside it, as light running over a floor */
-.stage-ring {
-  --ring: #37e2ff;
-  left: 50%;
-  top: 72%;
-  width: 100vmax;
-  height: 100vmax;
-  border-radius: 50%;
-  opacity: 0;
-  background: radial-gradient(
-    closest-side,
-    transparent 70%,
-    color-mix(in srgb, var(--ring) 22%, transparent) 90%,
-    color-mix(in srgb, var(--ring) 70%, #fff) 95.5%,
-    color-mix(in srgb, var(--ring) 30%, transparent) 97%,
-    transparent 99%
-  );
-  transform: translate(-50%, -50%) scale(0);
-}
-
 .stage-bar {
   left: 0;
   right: 0;

@@ -31,9 +31,9 @@ export interface StageState {
   /** Light over the picture (0..1), and how much of it is the song's colour (0 white .. 1). */
   flash: number;
   flashTone: number;
-  /** The ring: how far out it has run (0..1) and how bright it is (0: none). */
-  ring: number;
-  ringLight: number;
+  /** The burst out of the lane's far end: how far out it has run (0..1) and how bright it is (0: none). */
+  burst: number;
+  burstLight: number;
   /** The colours pulled apart (px at 1080 high). */
   chroma: number;
   /** The backdrop's beat (0..). */
@@ -70,8 +70,8 @@ export function restState(): StageState {
     glow: NEUTRAL.glow,
     flash: 0,
     flashTone: 0,
-    ring: 0,
-    ringLight: 0,
+    burst: 0,
+    burstLight: 0,
     chroma: 0,
     pulse: 0,
     invert: false,
@@ -177,8 +177,8 @@ export function sampleShow(show: Show, t: number, out: StageState): StageState {
   let trauma = 0;
   let flash = 0;
   let tone = 0;
-  let ring = 0;
-  let ringLight = 0;
+  let burst = 0;
+  let burstLight = 0;
   let chroma = 0;
   let pulse = 0;
   let invert = false;
@@ -225,11 +225,11 @@ export function sampleShow(show: Show, t: number, out: StageState): StageState {
         }
         break;
       }
-      case 'ring': {
+      case 'burst': {
         const light = h.a * (1 - x);
-        if (light > ringLight) {
-          ringLight = light;
-          ring = outCubic(x);
+        if (light > burstLight) {
+          burstLight = light;
+          burst = outCubic(x);
         }
         break;
       }
@@ -252,8 +252,8 @@ export function sampleShow(show: Show, t: number, out: StageState): StageState {
   out.shake = shake;
   out.flash = Math.min(1, flash);
   out.flashTone = tone;
-  out.ring = ring;
-  out.ringLight = Math.min(1, ringLight);
+  out.burst = burst;
+  out.burstLight = Math.min(1, burstLight);
   out.chroma = chroma;
   out.pulse = Math.min(1.6, pulse);
   out.invert = invert;

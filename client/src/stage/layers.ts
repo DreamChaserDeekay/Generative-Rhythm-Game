@@ -6,9 +6,7 @@ import type { StageState } from './sample';
  * once and then only faded and moved (opacity and transform: the browser's compositor moves them, nothing is
  * painted again while the song plays):
  *
- *   behind the lane the flash at its full light (the backdrop takes it; the lane and its notes stay readable),
- *                   and the ring of light running out from under the judge line, in the song's colour (over the
- *                   lane it read as a hoop laid on the screen, and covered the notes: the user, 2026-12-11)
+ *   behind the lane the flash at its full light (the backdrop takes it; the lane and its notes stay readable)
  *   under the HUD   the song's colour over the picture (wash), the corners darkened (vignette), the speed
  *                   lines, the bars at the top and the bottom
  *   over it         the flash again, at FLASH_OVER of its light
@@ -99,7 +97,6 @@ export class StageLayers {
   private readonly wash: HTMLDivElement;
   private readonly vignette: HTMLDivElement;
   private readonly lines: HTMLCanvasElement;
-  private readonly ring: HTMLDivElement;
   private readonly top: HTMLDivElement;
   private readonly bottom: HTMLDivElement;
   private readonly flash: HTMLDivElement;
@@ -109,7 +106,7 @@ export class StageLayers {
   private readonly filterId: string;
   private colors: StageColors;
   /** What was last written (so that a value that has not changed is not written again). */
-  private readonly shown = { wash: -1, vignette: -1, lines: -1, linesTurn: -1, ring: -1, ringLight: -1, bars: -1, flash: -1, flashTone: -1, filter: '', chroma: -1 };
+  private readonly shown = { wash: -1, vignette: -1, lines: -1, linesTurn: -1, bars: -1, flash: -1, flashTone: -1, filter: '', chroma: -1 };
 
   constructor(roots: StageRoots, colors: StageColors) {
     this.roots = roots;
@@ -131,8 +128,6 @@ export class StageLayers {
     // (drawn again whenever the browser hands the canvas back empty: a lost graphics process)
     whenRestored(this.lines, () => paintLines(this.lines));
     roots.under.appendChild(this.lines);
-    this.ring = layer(roots.back, 'ring');
-    this.ring.style.setProperty('--ring', colors.accent);
     this.top = layer(roots.under, 'bar stage-bar-top');
     this.bottom = layer(roots.under, 'bar stage-bar-bottom');
     this.flash = layer(roots.over, 'flash');
@@ -189,15 +184,7 @@ export class StageLayers {
   setColors(colors: StageColors): void {
     this.colors = colors;
     this.wash.style.background = colors.main;
-    this.ring.style.setProperty('--ring', colors.accent);
     this.shown.flashTone = -1;
-  }
-
-  /** Where the judge line's middle is on the screen (shares of its width and height): the ring runs out from there. */
-  setPivot(x: number, y: number): void {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    this.ring.style.left = `${(x * 100).toFixed(2)}%`;
-    this.ring.style.top = `${(y * 100).toFixed(2)}%`;
   }
 
   /** Shows the stage as `s` has it. `height`: the screen's height (px), for what is measured in pixels. */
@@ -227,18 +214,6 @@ export class StageLayers {
       shown.bars = bars;
       this.top.style.transform = `translateY(${(-100 * (1 - bars)).toFixed(2)}%)`;
       this.bottom.style.transform = `translateY(${(100 * (1 - bars)).toFixed(2)}%)`;
-    }
-    const ringLight = clamp01(s.ringLight);
-    if (Math.abs(ringLight - shown.ringLight) > EPS || (ringLight > 0 && Math.abs(s.ring - shown.ring) > EPS)) {
-      shown.ringLight = ringLight;
-      shown.ring = s.ring;
-      // (it is gone before it is all the way out: its light falls faster than it runs)
-      this.ring.style.opacity = (0.8 * ringLight * ringLight).toFixed(3);
-      if (ringLight > 0) {
-        // (flat on the lane: wider than high)
-        const scale = 0.06 + 1.5 * s.ring;
-        this.ring.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)}, ${(scale * 0.42).toFixed(3)})`;
-      }
     }
     const flash = clamp01(s.flash);
     if (Math.abs(flash - shown.flash) > EPS || (flash > 0 && s.flashTone !== shown.flashTone)) {
@@ -275,6 +250,6 @@ export class StageLayers {
 
   dispose(): void {
     this.roots.stage.style.filter = '';
-    for (const el of [this.wash, this.vignette, this.lines, this.ring, this.top, this.bottom, this.flash, this.flashBack, this.svg]) el.remove();
+    for (const el of [this.wash, this.vignette, this.lines, this.top, this.bottom, this.flash, this.flashBack, this.svg]) el.remove();
   }
 }

@@ -981,8 +981,6 @@ export class PlayController {
     this.redrawPaused = true;
     // the plate keeps clear of the track at the chart's peak tilt and zoom, not only as it is now
     this.hud.fit(this.renderer.hudPlaneAt(this.director?.moves ? addPose(this.cameraFx.peak(), this.director.heldPose(), { roll: 0, fovScale: 1 }) : this.cameraFx.peak()));
-    const line = this.renderer.judgeLineOnScreen();
-    this.layers?.setPivot(line.x, line.y);
     if (this.backdrop) {
       const end = this.renderer.trackEndOnScreen();
       this.backdrop.resize(rect.width, rect.height);

@@ -63,12 +63,13 @@ export type TrackName = (typeof TRACKS)[number];
  *   spin    the lane turns right round over `ms`
  *   shake   the picture shakes, less and less
  *   flash   light over the whole picture, gone in `ms` (tone 0 white, 1 the song's colour)
- *   ring    a ring of light running out from the judge line
+ *   burst   light thrown out of the lane's far end, running out along the lane's own lines to the screen's edges
+ *           (a ring laid flat on the screen did not sit with a lane seen from below: the user, 2026-12-11)
  *   chroma  the colours pulled apart for a moment (px)
  *   pulse   the backdrop's beat
  *   invert  the picture in negative for a moment
  */
-export type HitKind = 'bump' | 'punch' | 'push' | 'kick' | 'lean' | 'spin' | 'shake' | 'flash' | 'ring' | 'chroma' | 'pulse' | 'invert';
+export type HitKind = 'bump' | 'punch' | 'push' | 'kick' | 'lean' | 'spin' | 'shake' | 'flash' | 'burst' | 'chroma' | 'pulse' | 'invert';
 
 export interface Hit {
   t: number;
@@ -377,7 +378,7 @@ export function planShow(s: Structure, options: ShowOptions): Show {
       // one peak straight into the next: a phrase head's hit, a little more
       plan.hit('flash', scene.t0, 0.3 * light, 380, { tone: 1 });
       plan.hit('punch', scene.t0, 0.08 * cam, 520);
-      plan.hit('ring', scene.t0, 0.8, 620);
+      plan.hit('burst', scene.t0, 0.8, 620);
     }
     if (peak) {
       // the colour bursts in and settles
@@ -401,7 +402,7 @@ export function planShow(s: Structure, options: ShowOptions): Show {
         if (peak && p > 0) {
           const strong = p % 2 === 0;
           plan.hit('flash', head.t0, (strong ? 0.3 : 0.2) * light, 340, { tone: 1 });
-          plan.hit('ring', head.t0, strong ? 0.8 : 0.5, 560);
+          plan.hit('burst', head.t0, strong ? 0.8 : 0.5, 560);
           if (strong) plan.hit('shake', head.t0, 0.35 * cam, 320);
         }
       }
@@ -486,7 +487,7 @@ export function planShow(s: Structure, options: ShowOptions): Show {
 }
 
 /** The hits of which only the strongest of a moment is kept. */
-const ONE_AT_A_TIME: ReadonlySet<HitKind> = new Set(['bump', 'pulse', 'ring', 'shake']);
+const ONE_AT_A_TIME: ReadonlySet<HitKind> = new Set(['bump', 'pulse', 'burst', 'shake']);
 
 /** How long after it begins a hit still shows (ms): a push and a lean let go after their time. */
 export function reachOf(h: Hit): number {
@@ -519,7 +520,7 @@ function dropHit(plan: Plan, s: Structure, scene: Scene, theme: Theme, c: DropCo
   const cam = c.cam * c.rise;
   const chroma = c.reducedFlash ? 0 : c.level.chroma;
   plan.hit('pulse', t, 1.4, c.beat);
-  plan.hit('ring', t, 1, 720);
+  plan.hit('burst', t, 1, 720);
   if (kind === 0) {
     plan.hit('flash', t, 0.55 * c.light, 420, { tone: 0 });
     plan.hit('punch', t, 0.16 * cam, 720);
@@ -585,7 +586,7 @@ function noteHits(plan: Plan, s: Structure, c: { cam: number; light: number; lev
   }
 }
 
-/** The last note: the view jumps right in on it with a light and a ring, then the colour goes and the view backs away. */
+/** The last note: the view jumps right in on it with a light and a burst, then the colour goes and the view backs away. */
 function ending(plan: Plan, s: Structure, c: { cam: number; light: number }): void {
   if (!Number.isFinite(s.lastMs) || s.instants.length === 0) return;
   const t = s.instants[s.instants.length - 1].t;
@@ -593,7 +594,7 @@ function ending(plan: Plan, s: Structure, c: { cam: number; light: number }): vo
   if (notesBetween(s.instants, t - 250, t) <= 2) {
     plan.hit('bump', t, 0.12 * c.cam, 900);
     plan.hit('flash', t, 0.35 * c.light, 500, { tone: 0 });
-    plan.hit('ring', t, 1, 800);
+    plan.hit('burst', t, 1, 800);
     plan.hit('pulse', t, 1.2, 900);
   }
   const after = Math.max(s.lastMs, t) + 200;

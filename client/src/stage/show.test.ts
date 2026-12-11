@@ -87,10 +87,10 @@ describe('a build and its drop', () => {
     expect(breath.flash).toBe(0);
   });
 
-  it('hits on the drop’s first beat: light, a ring, the backdrop’s beat, the look thrown open', () => {
+  it('hits on the drop’s first beat: light, a burst, the backdrop’s beat, the look thrown open', () => {
     const hit = at(show, drop + 5);
     expect(hit.flash).toBeGreaterThan(0.3);
-    expect(hit.ringLight).toBeGreaterThan(0.8);
+    expect(hit.burstLight).toBeGreaterThan(0.8);
     expect(hit.pulse).toBeGreaterThan(1);
     expect(hit.dim).toBe(0);
     expect(hit.letterbox).toBe(0);
@@ -136,7 +136,7 @@ describe('the quiet stretches', () => {
   it('ends on the last note, then lets the colour go', () => {
     const { show, bar } = song();
     const last = 50 * bar;
-    expect(hitsOf(show, 'ring').some((h) => h.t === last)).toBe(true);
+    expect(hitsOf(show, 'burst').some((h) => h.t === last)).toBe(true);
     expect(at(show, last + 3000).sat).toBeLessThan(0.7);
   });
 });

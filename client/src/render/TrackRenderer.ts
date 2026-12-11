@@ -1362,22 +1362,6 @@ export class TrackRenderer {
     return { x: (end.x + 1) / 2, y: (1 - end.y) / 2 };
   }
 
-  /**
-   * Where the middle of the judge line stands on the screen in the preset's own framing (shares of the width
-   * and height, 0 left / top): the camera turns and zooms about it, so it is there all through a play. Read
-   * only: the stage's ring runs out from there (stage/layers.ts).
-   */
-  judgeLineOnScreen(): { x: number; y: number } {
-    const camera = poseCamera(this.pose, this.aspect);
-    camera.position.copy(this.basePosition);
-    camera.quaternion.copy(this.baseQuaternion);
-    camera.updateMatrixWorld();
-    const frame = baseFrame(camera, this.baseFov, this.judgeZ, this.pose.lineY);
-    frameCamera(camera, this.baseFov, 1, 0, this.cssWidth, this.cssHeight, this.judgeZ, frame);
-    const line = new THREE.Vector3(0, 0, this.judgeZ).project(camera);
-    return { x: (line.x + 1) / 2, y: (1 - line.y) / 2 };
-  }
-
   /** Changes whenever the HUD lying on the track has to move (see hudPlane). */
   get hudVersion(): number {
     return this.planeVersion;

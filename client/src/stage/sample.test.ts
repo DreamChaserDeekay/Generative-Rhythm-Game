@@ -110,11 +110,11 @@ describe('a hit', () => {
     expect(spinTurn(2)).toBe(1);
   });
 
-  it('a shake moves the picture less and less, and a flash, a ring and the colours pass', () => {
+  it('a shake moves the picture less and less, and a flash, a burst and the colours pass', () => {
     const s = show([
       { t: 0, kind: 'shake', a: 1, ms: 400 },
       { t: 0, kind: 'flash', a: 0.5, ms: 400, tone: 1 },
-      { t: 0, kind: 'ring', a: 1, ms: 400 },
+      { t: 0, kind: 'burst', a: 1, ms: 400 },
       { t: 0, kind: 'chroma', a: 8, ms: 200 },
       { t: 0, kind: 'invert', a: 1, ms: 60 },
     ]);
@@ -126,8 +126,8 @@ describe('a hit', () => {
     expect([a.flash, a.flashTone]).toEqual([0.5, 1]);
     expect(b.flash).toBeCloseTo(0.125, 6);
     expect(c.flash).toBe(0);
-    expect(a.ringLight).toBe(1);
-    expect(b.ring).toBeGreaterThan(a.ring);
+    expect(a.burstLight).toBe(1);
+    expect(b.burst).toBeGreaterThan(a.burst);
     expect(a.chroma).toBe(8);
     expect(at(s, 200).chroma).toBe(0);
     expect([a.invert, at(s, 59).invert, at(s, 60).invert]).toEqual([true, true, false]);

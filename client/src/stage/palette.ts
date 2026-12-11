@@ -2,7 +2,7 @@ import { context2d, paintCanvas } from '../render/paintCanvas';
 
 /**
  * A song's colours, taken from its jacket: the stage's light is in them (the backdrop's, the wash over the
- * picture, the tinted flash, the ring). Three: the jacket's main colour, a second one well apart from it, and
+ * picture, the tinted flash, the burst out of the lane's far end). Three: the jacket's main colour, a second one well apart from it, and
  * an accent (the most vivid). A jacket with next to no colour (a black and white one), and a song without a
  * jacket, get colours from the song's own number instead, so that every song has its own.
  */

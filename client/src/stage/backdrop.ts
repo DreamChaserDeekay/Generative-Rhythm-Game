@@ -8,7 +8,8 @@ import { BACKDROPS } from './show';
  * The stage's backdrop: a moving picture behind the lane, made of the song's own jacket, in the scene the show
  * calls for (show.ts BackdropScene). Every song has its own (its jacket's picture and colours), and it moves
  * with the music: it flows at the pace the show sets, beats with the beat, dims for a breath before a drop,
- * leans a little with the lane.
+ * leans a little with the lane. A drop throws light out of the lane's far end, along the lane's own lines
+ * (the backdrop is drawn round that point, so the light sits with the lane however the camera has it).
  *
  *   drift    the jacket's colours as a soft field, flowing slowly, two slow lights in the song's colours
  *   kaleido  the jacket folded round the lane's far end, turning
@@ -93,6 +94,8 @@ uniform float uRoll;
 uniform float uZoom;
 uniform float uSeed;
 uniform float uFever;
+uniform float uBurst;
+uniform float uBurstLight;
 
 const float PI = 3.14159265;
 
@@ -209,12 +212,22 @@ void main() {
   c *= 1.0 - 0.9 * dot(e, e);
   // darker beside the lane, where the score and the gauge lie on it: the light is at the screen's sides
   c *= 0.55 + 0.45 * smoothstep(0.16, 0.46, abs(vUv.x - uCenter.x));
+  // a burst: light thrown out of the lane's far end, in rays along the lane's own lines, running out to the edges
+  if (uBurstLight > 0.001) {
+    float r = length(p);
+    float slot = atan(p.y, p.x) * 30.0 / PI;
+    float h = hash(floor(slot) + 31.0);
+    float ray = smoothstep(0.5, 0.1, abs(fract(slot) - 0.5)) * step(0.38, h) * (0.35 + 0.65 * h);
+    float front = 0.12 + 2.0 * uBurst;
+    float lit = smoothstep(front, front - 0.7, r) * smoothstep(0.0, 0.12, r);
+    c += mix(uColC, vec3(1.0), 0.5) * uBurstLight * (0.8 * ray * lit + 1.1 * exp(-5.0 * r));
+  }
   c *= uBright;
   c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
   outColor = vec4(max(c, 0.0), 1.0);
 }`;
 
-const UNIFORMS = ['uTex', 'uColA', 'uColB', 'uColC', 'uAspect', 'uFlow', 'uPulse', 'uGlow', 'uSat', 'uHue', 'uDim', 'uBright', 'uSceneA', 'uSceneB', 'uMix', 'uVariant', 'uCenter', 'uRoll', 'uZoom', 'uSeed', 'uFever'] as const;
+const UNIFORMS = ['uTex', 'uColA', 'uColB', 'uColC', 'uAspect', 'uFlow', 'uPulse', 'uGlow', 'uSat', 'uHue', 'uDim', 'uBright', 'uSceneA', 'uSceneB', 'uMix', 'uVariant', 'uCenter', 'uRoll', 'uZoom', 'uSeed', 'uFever', 'uBurst', 'uBurstLight'] as const;
 type Uniform = (typeof UNIFORMS)[number];
 
 /** How bright the backdrop is for 배경 밝기: nothing at 0, all of it at 1, and more than its share between (a backdrop at a third reads as a third of the jacket's still field did). */
@@ -476,6 +489,8 @@ export class StageBackdrop {
     gl.uniform1f(at.uZoom, s.zoom);
     gl.uniform1f(at.uSeed, (this.options.seed % 997) / 997);
     gl.uniform1f(at.uFever, s.fever);
+    gl.uniform1f(at.uBurst, s.burst);
+    gl.uniform1f(at.uBurstLight, s.burstLight);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
