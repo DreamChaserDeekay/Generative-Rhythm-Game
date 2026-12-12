@@ -75,24 +75,49 @@ describe('the sounds themselves', () => {
     expect(UI_SOUNDS.back[1].hz).toBeLessThan(UI_SOUNDS.back[0].hz);
   });
 
-  it('a sound is laid on the audio as its notes: each note and its octave, started on time and stopped once it has died', () => {
-    const made: { hz: number; start: number; stop: number; peak: number }[] = [];
+  it('a sound is laid on the audio as high-tech cyber-glass layers (no plain sine waves), started on time and stopped once it has died', () => {
+    const made: { type: string; hz: number; start: number; stop: number; peak: number }[] = [];
+    const filters: { type: string }[] = [];
     const ctx = {
       createOscillator: () => {
-        const o = { type: 'sine', frequency: { value: 0 }, start: 0, stop: 0, peak: 0 };
-        made.push(o as unknown as (typeof made)[number]);
+        const o = { type: '', hz: 0, start: 0, stop: 0, peak: 0 };
+        made.push(o);
         return {
-          set type(_: string) {},
+          set type(v: string) {
+            o.type = v;
+          },
           frequency: {
             set value(v: number) {
-              (o as unknown as { hz: number }).hz = v;
+              o.hz = v;
             },
           },
-          connect: (g: { peak: () => number }) => {
-            Object.defineProperty(o, 'peak', { get: () => g.peak() });
+          connect: (node: { peak?: () => number; connect?: (next: unknown) => void }) => {
+            if (typeof node.peak === 'function') Object.defineProperty(o, 'peak', { get: () => node.peak!() });
+            return node;
           },
-          start: (t: number) => ((o as unknown as { start: number }).start = t),
-          stop: (t: number) => ((o as unknown as { stop: number }).stop = t),
+          start: (t: number) => (o.start = t),
+          stop: (t: number) => (o.stop = t),
+        };
+      },
+      createBiquadFilter: () => {
+        const f = { type: '' };
+        filters.push(f);
+        let gainNode: { peak?: () => number } | null = null;
+        return {
+          set type(v: string) {
+            f.type = v;
+          },
+          Q: { value: 0 },
+          frequency: {
+            value: 0,
+            setValueAtTime: () => undefined,
+            exponentialRampToValueAtTime: () => undefined,
+          },
+          connect: (g: { peak?: () => number }) => {
+            gainNode = g;
+            return g;
+          },
+          peak: () => gainNode?.peak?.() ?? 0,
         };
       },
       createGain: () => {
@@ -110,15 +135,21 @@ describe('the sounds themselves', () => {
     } as unknown as BaseAudioContext;
     const end = scheduleUiSound(ctx, {} as AudioNode, 'confirm', 10);
     const notes = UI_SOUNDS.confirm;
-    expect(made).toHaveLength(2 * notes.length);
+    // 4 oscillators per note (body + octave shimmer + FM modulator + tactile micro-click) and 2 filters (lowpass + bandpass)
+    expect(made).toHaveLength(4 * notes.length);
+    expect(filters).toHaveLength(2 * notes.length);
+    expect(made.every((m) => m.type !== 'sine')).toBe(true);
     notes.forEach((n, i) => {
-      const [main, octave] = [made[2 * i], made[2 * i + 1]];
-      expect(main.hz).toBeCloseTo(n.hz, 6);
-      expect(octave.hz).toBeCloseTo(2 * n.hz, 6);
-      expect(main.start).toBeCloseTo(10 + n.at / 1000, 9);
-      expect(main.stop).toBeGreaterThan(main.start + 5 * n.decay);
-      expect(main.peak).toBeCloseTo(n.level, 9);
-      expect(octave.peak).toBeLessThan(0.3 * n.level);
+      const [body, shimmer, fmMod, click] = made.slice(4 * i, 4 * i + 4);
+      expect(body.type).toBe('triangle');
+      expect(body.hz).toBeCloseTo(n.hz, 6);
+      expect(shimmer.hz).toBeCloseTo(2 * n.hz, 6);
+      expect(fmMod.hz).toBeCloseTo(3 * n.hz, 6);
+      expect(click.type).toBe('sawtooth');
+      expect(body.start).toBeCloseTo(10 + n.at / 1000, 9);
+      expect(body.stop).toBeGreaterThan(body.start + 5 * n.decay);
+      expect(body.peak).toBeCloseTo(n.level * 0.9, 9);
+      expect(shimmer.peak).toBeLessThan(0.3 * n.level);
     });
     expect(end).toBeCloseTo(Math.max(...made.map((m) => m.stop)), 9);
     // bent: the same notes, higher

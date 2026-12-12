@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { api, EXPORT_LABELS, exportFormats, type ScoreRecord } from '../api/client';
+import { getAudioEngine } from '../audio/AudioEngine';
 import { gaugeRules, judgementConfig, type GaugeRule } from '../engine/config';
 import type { ReplayData } from '../engine/replay';
 import { gradeClass, rulesetConfigs } from '../engine/ruleset';
 import type { SessionResult } from '../engine/session';
 import type { Chart } from '../engine/types';
 import { padCodeOf } from '../input/gamepad';
-import { bindingsFor, padBindingsFor, secondBindingsFor, songOffsetOf, withSongOffset, type Settings } from '../settings/settings';
+import { bindingsFor, padBindingsFor, secondBindingsFor, sfxLevel, songOffsetOf, withSongOffset, type Settings } from '../settings/settings';
 import type { PlayRequest } from './App';
 import { difficultyChip } from './difficultyChip';
 import { loadEndArt, loadedEndArt, type EndArt } from './endArt';
@@ -163,6 +164,31 @@ export function ResultScreen({ request, outcome, settings, onSettingsChange, onR
     const timer = window.setTimeout(() => setSettled(true), REVEAL_MS);
     return () => window.clearTimeout(timer);
   }, [reduced]);
+  // Result screen arcade audio cues: metallic rank stamp as grade lands, sparkle chime on NEW RECORD
+  const stampPlayed = useRef(false);
+  const recordPlayed = useRef(false);
+  useEffect(() => {
+    if (stampPlayed.current) return;
+    const lvl = sfxLevel(settings);
+    if (!(lvl > 0) || typeof window === 'undefined' || typeof window.AudioContext !== 'function') return;
+    const fireStamp = () => {
+      if (stampPlayed.current) return;
+      stampPlayed.current = true;
+      try {
+        const eng = getAudioEngine();
+        eng.setSfxVolume(lvl);
+        if (eng.ctx.state === 'running') eng.playGameSfx('rank_stamp');
+      } catch {
+        // ignore audio failure
+      }
+    };
+    if (settled || reduced) {
+      fireStamp();
+      return;
+    }
+    const timer = window.setTimeout(fireStamp, COUNT_FROM_MS + COUNT_MS);
+    return () => window.clearTimeout(timer);
+  }, [settled, reduced, settings.sfxVolume, settings.muted]);
 
   // Store the play (generated charts only; autoplay, practice and the sync test are not records):
   // as the result shows, and again on 다시 저장 when that failed (the server down). The record it is
@@ -333,6 +359,19 @@ export function ResultScreen({ request, outcome, settings, onSettingsChange, onR
   const modeLabel = judgementConfig.modes[played.judgementMode].label;
   // a better headline than the best before (a better grade comes with it): NEW RECORD on the stamp
   const recordTag = recorded && (recorded.newBest ? 'NEW RECORD' : firstTag(recorded.first, played.judgementMode, rules.label));
+  useEffect(() => {
+    if (recordPlayed.current || !recorded?.newBest) return;
+    const lvl = sfxLevel(settings);
+    if (!(lvl > 0) || typeof window === 'undefined' || typeof window.AudioContext !== 'function') return;
+    recordPlayed.current = true;
+    try {
+      const eng = getAudioEngine();
+      eng.setSfxVolume(lvl);
+      if (eng.ctx.state === 'running') eng.playGameSfx('new_record');
+    } catch {
+      // ignore audio failure
+    }
+  }, [recorded?.newBest, settings.sfxVolume, settings.muted]);
   // RANDOM and its kin: R plays the same lane order again, Shift+R draws a new one. A retry plays
   // on the settings' placement (a replay was played on its recording's).
   const randomPlacement = !request.fromEditor && settings.placement !== 'OFF' && settings.placement !== 'MIRROR';

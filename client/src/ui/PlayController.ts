@@ -2,6 +2,7 @@ import { api } from '../api/client';
 import { getAudioEngine } from '../audio/AudioEngine';
 import type { BufferPlacement } from '../audio/AudioEngine';
 import { AudioReactor } from '../audio/audioReactor';
+import { feverPitch, milestonePitch } from '../audio/sfxBank';
 import { KeysoundVoices, type KeysoundBank } from '../audio/keysounds';
 import { MUFFLED_CUTOFF_HZ } from '../audio/songPreview';
 import { createFxCore } from '../audio/fxCore';
@@ -845,6 +846,7 @@ export class PlayController {
     this.setup.canvas.dataset.fxVisual = '';
     this.engine.setMusicVolume(musicLevel(settings));
     this.engine.setSfxVolume(sfxLevel(settings));
+    void this.engine.sfx.preload();
     if (this.practice) {
       // time to get ready before the first note, and before it comes into sight (silence where the
       // song has no music that early)
@@ -879,6 +881,9 @@ export class PlayController {
     this.intro = planIntro(quiet ? [] : this.lit, lanes, this.runFromMs, this.firstInSight, this.rate, this.tempo);
     this.introOver = introEnd(this.intro, this.rate);
     this.entry = quiet || this.retrying ? 0 : this.cameraStrength * entryShare(room);
+    if (!quiet && !this.retrying && !this.practice && sfxLevel(this.settings) > 0) {
+      this.engine.playAnnouncer('ready', this.settings.announcerVoice);
+    }
     this.retrying = false;
   }
 
@@ -1228,6 +1233,10 @@ export class PlayController {
         track.fever.remaining = session.fever.remaining(judgeNow);
         if (session.fever.active && (!this.lastFeverActive || session.fever.multiplier > this.lastFeverMult)) {
           this.renderer.triggerFeverShock(session.fever.multiplier, perfNow);
+          if (sfxLevel(this.settings) > 0) {
+            this.engine.playGameSfx('fever_start', { pitch: feverPitch(session.fever.multiplier) });
+            this.engine.playAnnouncer('fever', this.settings.announcerVoice);
+          }
         }
         this.lastFeverActive = session.fever.active;
         this.lastFeverMult = session.fever.active ? session.fever.multiplier : 1;
@@ -1401,6 +1410,10 @@ export class PlayController {
       this.stemVoices?.stopAll();
       this.engine.tapeStop(TAPE_MS);
       this.failedLook(true);
+      if (sfxLevel(this.settings) > 0) {
+        this.engine.playGameSfx('crash');
+        this.engine.playAnnouncer('crash', this.settings.announcerVoice);
+      }
     } else {
       // the lanes go out (stageAt) and the song goes out muffled instead of stopping dead
       this.engine.muffleOut(MUFFLE_MS, MUFFLED_CUTOFF_HZ);
@@ -1440,6 +1453,21 @@ export class PlayController {
     e.shown = true;
     this.hud.showLamp(e.text, e.kind, e.failed);
     if (e.kind === 'failed' && !e.failed) this.hud.drainGauge();
+    if (!e.failed && sfxLevel(this.settings) > 0) {
+      if (e.kind === 'perfect') {
+        this.engine.playGameSfx('allperfect');
+        this.engine.playAnnouncer('allperfect', this.settings.announcerVoice);
+      } else if (e.kind === 'maxcombo') {
+        this.engine.playGameSfx('fullcombo');
+        this.engine.playAnnouncer('fullcombo', this.settings.announcerVoice);
+      } else if (e.kind === 'failed') {
+        this.engine.playGameSfx('crash', { gain: 0.85 });
+        this.engine.playAnnouncer('crash', this.settings.announcerVoice);
+      } else if (e.kind !== 'aided') {
+        this.engine.playGameSfx('clear');
+        this.engine.playAnnouncer('clear', this.settings.announcerVoice);
+      }
+    }
   }
 
   /**
@@ -1522,7 +1550,10 @@ export class PlayController {
       } else {
         this.cameraFx.combo(e.combo);
         const ms = comboMilestoneReached(this.lastMilestoneCombo, e.combo);
-        if (ms !== null) this.renderer.triggerComboMilestone(ms, now);
+        if (ms !== null) {
+          this.renderer.triggerComboMilestone(ms, now);
+          if (sfxLevel(this.settings) > 0) this.engine.playGameSfx('milestone', { pitch: milestonePitch(ms) });
+        }
         this.lastMilestoneCombo = e.combo;
       }
       this.director?.onCombo(e.combo, e.isBreak, now);
@@ -1539,7 +1570,10 @@ export class PlayController {
       this.hud.setCombo(e.combo);
       this.cameraFx.combo(e.combo);
       const ms = comboMilestoneReached(this.lastMilestoneCombo, e.combo);
-      if (ms !== null) this.renderer.triggerComboMilestone(ms, now);
+      if (ms !== null) {
+        this.renderer.triggerComboMilestone(ms, now);
+        if (sfxLevel(this.settings) > 0) this.engine.playGameSfx('milestone', { pitch: milestonePitch(ms) });
+      }
       this.lastMilestoneCombo = e.combo;
       this.director?.onCombo(e.combo, false, now);
       this.renderer.holdTick(e.lane, now);
@@ -1550,14 +1584,16 @@ export class PlayController {
         if (e.type === 'holdStart') {
           this.fxHeld.add(e.noteIndex);
           this.fx.engage(cue);
+          if (sfxLevel(this.settings) > 0) this.engine.playGameSfx('fx_engage', { gain: 0.72 });
         } else {
           this.fxHeld.delete(e.noteIndex);
           this.fx.release(e.noteIndex);
+          if (sfxLevel(this.settings) > 0) this.engine.playGameSfx('fx_release', { gain: 0.62 });
         }
         this.setup.canvas.dataset.fx = this.fx.names;
       }
     } else if (e.type === 'key' && e.down && this.settings.hitSound && !this.voices && !this.stemVoices) {
-      this.engine.playHitSound();
+      this.engine.playHitSound(this.settings.hitSoundPack);
     } else if (e.type === 'fail') {
       this.beginEnding(now, true);
     }

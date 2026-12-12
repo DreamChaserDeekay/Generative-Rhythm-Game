@@ -1,4 +1,4 @@
-import { getAudioEngine } from '../audio/AudioEngine';
+import { getAudioEngine, type AudioEngine } from '../audio/AudioEngine';
 
 /**
  * The menus' sounds: a tick as the cursor moves, two notes up for going in, two down for going back, a rising
@@ -9,10 +9,12 @@ import { getAudioEngine } from '../audio/AudioEngine';
  * needs no code of its own to sound: it only has to mark what it shows as the menus do (aria-current,
  * aria-selected, aria-pressed, the focus, role="dialog").
  *
- * The sounds are made here (sine notes with a fast decay, in one scale: D E F# A B), at the level of 효과음, and
- * played on the app's one audio context (audio/AudioEngine.ts `uiBus`), not one of their own. Nothing sounds
- * during a play, the calibration or the editor (their keys are theirs); a play's pause menu is a menu again: it
- * sounds as the others do while it is up (setPlayMenuUp), and nothing of the page is read for a key of the play.
+ * The sounds are high-tech cyber-glass UI cues (mastered WAV buffers via `audio/sfxBank.ts` when decoded,
+ * with a multi-layer triangle/FM + resonant-filter + tactile micro-click Web Audio synthesizer replacing
+ * the legacy pure sine waves), in one scale (D E F# A B), at the level of 효과음, and played on the app's
+ * one audio context (audio/AudioEngine.ts `uiBus`), not one of their own. Nothing sounds during a play,
+ * the calibration or the editor (their keys are theirs); a play's pause menu is a menu again: it sounds
+ * as the others do while it is up (setPlayMenuUp), and nothing of the page is read for a key of the play.
  */
 export type UiSound = 'move' | 'up' | 'down' | 'confirm' | 'open' | 'back' | 'start';
 
@@ -75,40 +77,98 @@ const TICK_GAP_MS = 28;
 const TICK_BEND = 0.015;
 
 /**
- * Lays `sound` on `ctx` into `out` from `when` (the context's time), `bend` times its pitch. Returns when its
- * last note has died (the context's time).
+ * Lays high-tech cyber-glass `sound` on `ctx` into `out` from `when` (the context's time), `bend` times its pitch.
+ * Replaces pure sine oscillators with resonant-filtered triangle body, harmonic FM shimmer, and tactile micro-click
+ * while preserving D-pentatonic pitch cohesion, click-free attack/tail, and tight arcade timing.
+ * Returns when its last note has died (the context's time).
  */
 export function scheduleUiSound(ctx: BaseAudioContext, out: AudioNode, sound: UiSound, when: number, bend = 1): number {
   let end = when;
+  const hasFilter = typeof ctx.createBiquadFilter === 'function';
   for (const note of UI_SOUNDS[sound]) {
     const t = when + note.at / 1000;
     const stop = t + ATTACK_S + TAIL * note.decay;
-    for (const [mult, share, decay] of [
-      [1, 1, note.decay],
-      [2, OCTAVE, note.decay / 2],
-    ] as const) {
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.value = note.hz * bend * mult;
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0, t);
-      gain.gain.linearRampToValueAtTime(note.level * share, t + ATTACK_S);
-      gain.gain.setTargetAtTime(0, t + ATTACK_S, decay);
-      osc.connect(gain);
-      gain.connect(out);
-      osc.start(t);
-      osc.stop(stop);
+    const hz = note.hz * bend;
+
+    // Layer 1: cyber-glass filtered triangle body (zero pure sine oscillators)
+    const body = ctx.createOscillator();
+    body.type = 'triangle';
+    body.frequency.value = hz;
+    const bodyGain = ctx.createGain();
+    bodyGain.gain.setValueAtTime(0, t);
+    bodyGain.gain.linearRampToValueAtTime(note.level * 0.9, t + ATTACK_S);
+    bodyGain.gain.setTargetAtTime(0, t + ATTACK_S, note.decay);
+    if (hasFilter) {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.Q.value = 2.1;
+      lp.frequency.setValueAtTime(Math.min(11000, hz * 4.2), t);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(400, hz * 1.85), t + ATTACK_S + note.decay * 0.85);
+      body.connect(lp);
+      lp.connect(bodyGain);
+    } else {
+      body.connect(bodyGain);
     }
+    bodyGain.connect(out);
+    body.start(t);
+    body.stop(stop);
+
+    // Layer 2: octave metallic FM shimmer (decays twice as fast for crisp glass chime edge)
+    const shimmer = ctx.createOscillator();
+    shimmer.type = 'triangle';
+    shimmer.frequency.value = hz * 2;
+    const fmMod = ctx.createOscillator();
+    fmMod.type = 'triangle';
+    fmMod.frequency.value = hz * 3;
+    const fmDepth = ctx.createGain();
+    fmDepth.gain.setValueAtTime(hz * 0.28, t);
+    fmDepth.gain.setTargetAtTime(0, t + ATTACK_S, note.decay * 0.3);
+    fmMod.connect(fmDepth);
+    fmDepth.connect(shimmer.frequency);
+
+    const shimmerGain = ctx.createGain();
+    shimmerGain.gain.setValueAtTime(0, t);
+    shimmerGain.gain.linearRampToValueAtTime(note.level * OCTAVE, t + ATTACK_S);
+    shimmerGain.gain.setTargetAtTime(0, t + ATTACK_S, note.decay / 2);
+    shimmer.connect(shimmerGain);
+    shimmerGain.connect(out);
+    fmMod.start(t);
+    fmMod.stop(stop);
+    shimmer.start(t);
+    shimmer.stop(stop);
+
+    // Layer 3: ultra-short tactile micro-click transient (bandpass-filtered sawtooth impulse)
+    if (hasFilter) {
+      const click = ctx.createOscillator();
+      click.type = 'sawtooth';
+      click.frequency.value = Math.min(3400, hz * 2.5);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = Math.min(4400, hz * 3.1);
+      bp.Q.value = 2.8;
+      const clickGain = ctx.createGain();
+      clickGain.gain.setValueAtTime(0, t);
+      clickGain.gain.linearRampToValueAtTime(note.level * 0.09, t + 0.0014);
+      clickGain.gain.setTargetAtTime(0, t + 0.0014, 0.0032);
+      click.connect(bp);
+      bp.connect(clickGain);
+      clickGain.connect(out);
+      click.start(t);
+      click.stop(Math.min(stop, t + 0.03));
+    }
+
     end = Math.max(end, stop);
   }
   return end;
 }
 
 let audio: { ctx: AudioContext; out: GainNode } | null = null;
+let boundEngine: AudioEngine | null = null;
 /** For the tests: the audio the sounds are played on, in place of the app's own. */
 export function setUiAudio(ctx: AudioContext | null, destination?: AudioNode): void {
   audio?.out.disconnect();
   audio = null;
+  if (!ctx || boundEngine?.ctx !== ctx) boundEngine = null;
   if (!ctx) return;
   const out = ctx.createGain();
   out.gain.value = level * MASTER;
@@ -137,7 +197,9 @@ function sounded(ctx: AudioContext, out: GainNode, sound: UiSound): void {
     tickSeed = (Math.imul(tickSeed, 1103515245) + 12345) & 0x7fffffff;
     bend = 1 + TICK_BEND * (((tickSeed >>> 16) % 3) - 1);
   }
-  scheduleUiSound(ctx, out, sound, ctx.currentTime + 0.001, bend);
+  const when = ctx.currentTime + 0.001;
+  const playedBuffer = boundEngine?.ctx === ctx && boundEngine.sfx.playUiBuffer(sound, out, bend, when);
+  if (!playedBuffer) scheduleUiSound(ctx, out, sound, when, bend);
   document.documentElement.dataset.uiSound = `${++played}:${sound}`;
 }
 
@@ -152,7 +214,9 @@ export function playUiSound(sound: UiSound): void {
       if (!window.AudioContext) return;
       // (the app's one context, and its output's limiter: the menus have no stream to the speakers of their own)
       const engine = getAudioEngine();
+      boundEngine = engine;
       setUiAudio(engine.ctx, engine.uiBus);
+      void engine.sfx.preload();
     }
     if (!audio) return;
     const { ctx, out } = audio;

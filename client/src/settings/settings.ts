@@ -19,6 +19,7 @@ import { noteColorsFor, presetById, sanitizePresets, SKIN_COLORS, type ColorPres
 import { HUD_TYPE_SOURCES, type HudTypeSource } from '../render/gearHud';
 import { BASE_SKIN, DEFAULT_PARTS, sanitizeParts, withParts, type Skin, type SkinParts } from '../render/skins';
 import { FX_QUALITIES, type FxQuality } from '../render/postFx';
+import { HIT_SOUND_PACKS, type HitSoundPack } from '../audio/sfxBank';
 import type { HitEffectSize } from '../render/TrackRenderer';
 import { DEFAULT_TURNTABLE, isPadCode, MENU_BUTTON_KEYS, MENU_BUTTONS, MENU_PAD_CODE, type MenuButton } from '../input/gamepad';
 import { DEFAULT_PAD_PLAY, PAD_PLAY_BUTTONS, type PadPlayButton } from '../input/padPlay';
@@ -27,6 +28,7 @@ import { cleanPlayKey, DEFAULT_PLAY_KEYS, parseKey, PLAY_ACTIONS, type PlayActio
 export type { ScrollMode } from '../engine/scroll';
 export type { HitEffectSize } from '../render/TrackRenderer';
 export { FX_QUALITIES, type FxQuality } from '../render/postFx';
+export { HIT_SOUND_PACKS, type HitSoundPack } from '../audio/sfxBank';
 export const HIT_EFFECT_SIZES: readonly HitEffectSize[] = ['large', 'normal', 'small', 'off'];
 export type { SideNotes } from '../render/layout';
 export const SIDE_NOTES: readonly SideNotes[] = ['lanes', 'half'];
@@ -82,6 +84,10 @@ export interface Settings {
   /** All sound off (the song select's 음소거, by Esc 메뉴), the volumes kept for when it is on again. */
   muted: boolean;
   hitSound: boolean;
+  /** 타격음 팩: 5 commercial zero-latency hit sound packs (audio/sfxBank.ts). */
+  hitSoundPack: HitSoundPack;
+  /** 아나운서 보이스: READY / FEVER / FULL COMBO / ALL PERFECT / CLEAR / TRACK CRASH callouts (ON/OFF). */
+  announcerVoice: boolean;
   showErrorMs: boolean;
   bindings: Partial<Record<KeyModeId, string[]>>;
   /** A second key per lane (null = none), alongside `bindings`: a side lane for either hand. */
@@ -229,6 +235,8 @@ export const DEFAULT_SETTINGS: Settings = {
   sfxVolume: 0.6,
   muted: false,
   hitSound: false,
+  hitSoundPack: 'arcade',
+  announcerVoice: true,
   showErrorMs: true,
   bindings: {},
   secondBindings: {},
@@ -400,6 +408,8 @@ export function sanitizeSettings(raw: Partial<Settings>): Settings {
   s.fxQuality = pick(s.fxQuality, FX_QUALITIES, d.fxQuality);
   s.fxSound = typeof s.fxSound === 'boolean' ? s.fxSound : d.fxSound;
   s.uiSound = typeof s.uiSound === 'boolean' ? s.uiSound : d.uiSound;
+  s.hitSoundPack = pick(s.hitSoundPack, HIT_SOUND_PACKS, d.hitSoundPack);
+  s.announcerVoice = typeof s.announcerVoice === 'boolean' ? s.announcerVoice : d.announcerVoice;
   s.hitEffectSize = pick(s.hitEffectSize, HIT_EFFECT_SIZES, d.hitEffectSize);
   // side notes are always laid over half the keys (DJMAX's side tracks); lanes of their own are no longer offered
   s.sideNotes = 'half';

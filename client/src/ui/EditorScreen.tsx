@@ -232,7 +232,7 @@ export function EditorScreen({ session, settings, onExit, onTestPlay, onSaved }:
         for (const n of doc.notes) if (n.t > p.scheduledUntil && n.t <= horizon) voices.play(n, engine.contextTimeForSong(n.t));
         p.scheduledUntil = Math.max(p.scheduledUntil, horizon);
       } else if (hitSoundsRef.current && doc.notes.some((n) => n.t > p.lastMs && n.t <= now)) {
-        engine.playHitSound();
+        engine.playHitSound(settings.hitSoundPack);
       }
       p.lastMs = now;
       draw();
@@ -243,7 +243,7 @@ export function EditorScreen({ session, settings, onExit, onTestPlay, onSaved }:
       p.raf = requestAnimationFrame(tick);
     };
     p.raf = requestAnimationFrame(tick);
-  }, [doc, draw, durationMs, session, settings.musicVolume, settings.sfxVolume, settings.muted, stop]);
+  }, [doc, draw, durationMs, session, settings.musicVolume, settings.sfxVolume, settings.muted, settings.hitSoundPack, stop]);
 
   useEffect(() => () => stop(), [stop]);
 

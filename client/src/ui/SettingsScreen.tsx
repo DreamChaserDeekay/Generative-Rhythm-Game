@@ -2,6 +2,8 @@ import mapperJson from '@config/mapper.json';
 import { createPortal } from 'react-dom';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { api, type MapperSettings, type MapperStatus } from '../api/client';
+import { getAudioEngine } from '../audio/AudioEngine';
+import { HIT_SOUND_PACK_LABELS, HIT_SOUND_PACKS, type HitSoundPack } from '../audio/sfxBank';
 import { cameraConfig, enabledKeyModes, keyModes } from '../engine/config';
 import type { KeyModeId } from '../engine/types';
 import { GamepadPoller, isPadCode, MENU_BUTTONS, MENU_PAD_CODE, padCodeLabel, suspendMenuBridges, type MenuButton, type PadEvent } from '../input/gamepad';
@@ -31,6 +33,7 @@ import {
   playKeysOf,
   rebindKey,
   secondBindingsFor,
+  sfxLevel,
   TURNTABLE_RELEASE_MAX,
   TURNTABLE_RELEASE_MIN,
   TURNTABLE_STEPS_MAX,
@@ -883,7 +886,38 @@ export function SettingsScreen({
             onChange={(v) => set('uiSound', v)}
             help="메뉴에서 커서를 옮기거나 값을 바꾸고, 화면에 들어가고 나올 때 짧은 소리를 냅니다. 크기는 효과음을 따릅니다. 플레이 중에는 나지 않습니다."
           />
-          <Toggle {...row} label="타격음" testId="opt-hit-sound" value={settings.hitSound} defaultValue={d.hitSound} onChange={(v) => set('hitSound', v)} help="키를 누를 때 짧은 소리를 냅니다." />
+          <Toggle {...row} label="타격음" testId="opt-hit-sound" value={settings.hitSound} defaultValue={d.hitSound} onChange={(v) => set('hitSound', v)} help="키를 누를 때 0ms 어택의 타격 효과음을 냅니다(키음이 없는 채보)." />
+          <Choice
+            {...row}
+            label="타격음 팩"
+            testId="opt-hit-sound-pack"
+            value={settings.hitSoundPack}
+            defaultValue={d.hitSoundPack}
+            options={HIT_SOUND_PACKS.map((p): [HitSoundPack, string] => [p, HIT_SOUND_PACK_LABELS[p]])}
+            onChange={(v) => {
+              set('hitSoundPack', v);
+              const lvl = sfxLevel(settings);
+              if (lvl > 0 && typeof window !== 'undefined' && typeof window.AudioContext === 'function') {
+                try {
+                  const eng = getAudioEngine();
+                  eng.setSfxVolume(lvl);
+                  if (eng.ctx.state === 'running') eng.playHitSound(v);
+                } catch {
+                  // ignore preview failure in headless contexts
+                }
+              }
+            }}
+            help="타격음의 음색 팩 5종입니다. 아케이드·사이버·메카니컬·크리스털·드럼 중 취향에 맞게 고릅니다."
+          />
+          <Toggle
+            {...row}
+            label="아나운서 보이스"
+            testId="opt-announcer-voice"
+            value={settings.announcerVoice}
+            defaultValue={d.announcerVoice}
+            onChange={(v) => set('announcerVoice', v)}
+            help="곡 시작(READY), FEVER 발동, 클리어·풀콤보·ALL PERFECT·실패 시 아나운서 보이스 콜을 재생합니다. 크기는 효과음을 따릅니다."
+          />
           <Toggle
             {...row}
             label="키음"

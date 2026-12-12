@@ -1,6 +1,7 @@
 import instrumentsJson from '@config/instruments.json';
 import { AudioClock, type SongClock } from './clock';
 import { loadFxCore } from './fxCore';
+import { SfxBank, type AnnouncerCueId, type GameSfxId, type HitSoundPack } from './sfxBank';
 import { scheduleStemCut } from './stemKeysounds';
 
 /** Scheduling margin so `start()` never asks Web Audio to begin in the past. */
@@ -92,6 +93,10 @@ export class AudioEngine implements SongClock {
    * second stream to the speakers open for the whole run.
    */
   readonly uiBus: GainNode;
+  /** Gameplay SFX, hit packs, and announcer voices join here (under sfxVolume & softLimiter, bypassing FxRack). */
+  readonly sfxBus: GainNode;
+  /** Mastered SFX & announcer sound bank sharing this single AudioContext. */
+  readonly sfx: SfxBank;
   private readonly musicGain: GainNode;
   private readonly sfxGain: GainNode;
   private buffer: AudioBuffer | null = null;
@@ -130,6 +135,8 @@ export class AudioEngine implements SongClock {
     this.musicGain.connect(this.analyser);
     this.analyser.connect(output);
     this.sfxGain.connect(output);
+    this.sfxBus = this.sfxGain;
+    this.sfx = new SfxBank(this.ctx, this.sfxGain);
     this.uiBus = this.ctx.createGain();
     this.uiBus.connect(output);
     // FX 사운드's worklet (audio/fxCore.ts), ready by the time a play starts; a play without it uses Web Audio's own nodes
@@ -139,6 +146,7 @@ export class AudioEngine implements SongClock {
   /** Must be called from a user gesture before playback (autoplay policy). */
   async unlock(): Promise<void> {
     if (this.ctx.state !== 'running') await this.ctx.resume();
+    void this.sfx.preload();
   }
 
   async load(url: string): Promise<AudioBuffer> {
@@ -341,20 +349,19 @@ export class AudioEngine implements SongClock {
     this.keysoundBus.gain.value = gain * KEYSOUND_BOOST;
   }
 
-  /** Short percussive tick for optional hit sounds. */
-  playHitSound(): void {
-    const t = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const env = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(1800, t);
-    osc.frequency.exponentialRampToValueAtTime(600, t + 0.03);
-    env.gain.setValueAtTime(0.35, t);
-    env.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
-    osc.connect(env);
-    env.connect(this.sfxGain);
-    osc.start(t);
-    osc.stop(t + 0.06);
+  /** Short 0 ms-attack percussive hit sound from one of the 5 commercial hit sound packs. */
+  playHitSound(pack: HitSoundPack = 'arcade'): void {
+    this.sfx.playHit(pack);
+  }
+
+  /** Play a gameplay, cinematic, or result screen SFX on `sfxBus` (bypasses FxRack). */
+  playGameSfx(id: GameSfxId, opts?: { pitch?: number; gain?: number }): void {
+    this.sfx.playGameSfx(id, opts);
+  }
+
+  /** Play a monophonic announcer cue on `sfxBus` when `enabled` is true. */
+  playAnnouncer(cue: AnnouncerCueId, enabled: boolean): boolean {
+    return this.sfx.playAnnouncer(cue, enabled);
   }
 
   private stopSource(): void {
