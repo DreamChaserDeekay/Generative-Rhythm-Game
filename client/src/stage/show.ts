@@ -1,0 +1,629 @@
+import { notesBetween, PHRASE_BARS, quiet, type Bar, type Scene, type SceneKind, type Structure } from './structure';
+
+/**
+ * A song's show: what the stage does over it, worked out once from what the chart tells of the song
+ * (stage/structure.ts) and the same every time it is played. The direction follows what people who make
+ * such shows by hand do (docs/STAGE_DIRECTION.md: the effect maps of A Dance of Fire and Ice, Sound Voltex's
+ * lane camera, stage lighting to music):
+ *
+ * - a baseline that leaves room: a verse shows the beat lightly, and only a chorus or a drop has it all;
+ * - tension before a peak (the view closes in, the colour drains, the bars close, the backdrop goes dark for
+ *   the last beat) and one hit on its first beat (a flash, the view thrown wide and settling, a shake), each
+ *   peak's its own;
+ * - one slow move through a quiet stretch, never a busy one;
+ * - a phrase's head changes one thing, and its last beats wind up for the next;
+ * - what the notes themselves do is shown: a chord lands harder, a long note draws the view in, a side note
+ *   leans the lane as Sound Voltex's lasers do;
+ * - nothing that costs a note its reading: the judge line never moves (the camera turns about it), the big
+ *   turns come only where no note is on its way, the busier the notes the less the lane leans, the backdrop
+ *   alone goes dark, and no flash follows another within FLASH_GAP_MS.
+ *
+ * The show is two things: tracks, what holds over a stretch and moves from one value to the next (the view's
+ * base, the look), and hits, what happens at a moment and passes (a beat's bump, a drop's flash). Both are
+ * read at any song time by sample.ts with no memory of the time before: a pause, a practice loop or a seek
+ * shows the same picture.
+ */
+export type StageLevel = 'low' | 'standard' | 'high';
+
+export type Ease = 'linear' | 'in' | 'out' | 'inOut' | 'inCubic' | 'outCubic' | 'inExpo' | 'outExpo' | 'step';
+
+/** A track's value from `t` on, come to from the value before by `ease` (step: at once, at `t`). */
+export interface Key {
+  t: number;
+  v: number;
+  ease?: Ease;
+}
+
+/**
+ * What holds over a stretch:
+ *   zoom       how much closer the view is (0 as the camera is set; 0.1 about a tenth closer, -0.1 wider)
+ *   roll       the lane's lean (degrees, + clockwise)
+ *   pitch      the camera down toward the lane (+ degrees) or up over it
+ *   sat        the colour (1 as it is, 0 grey)
+ *   hue        the colour turned (degrees)
+ *   vignette   the corners darkened (0..1)
+ *   letterbox  the bars at the top and bottom (0 open .. 1 closed as far as they go)
+ *   lines      the speed lines at the edges (0..1)
+ *   dim        the backdrop darkened (0 as set .. 1 black)
+ *   wash       the song's colour over the whole picture (0..1)
+ *   speed      how fast the backdrop moves (1 its own pace)
+ *   glow       the backdrop's light (0 its dimmest .. 1)
+ *   tremor     a shake that stays (0..1): tension
+ */
+export const TRACKS = ['zoom', 'roll', 'pitch', 'sat', 'hue', 'vignette', 'letterbox', 'lines', 'dim', 'wash', 'speed', 'glow', 'tremor'] as const;
+export type TrackName = (typeof TRACKS)[number];
+
+/**
+ * What happens at a moment (`a` how much, `ms` how long it takes to pass, `dir` which way):
+ *   bump    the view jumps closer and eases back (a beat)
+ *   punch   the view is thrown wide and settles (a drop)
+ *   push    the view draws in over `ms` and lets go (a long note, a phrase's last beats)
+ *   kick    the lane snaps to a lean and settles level
+ *   lean    the lane leans over `ms` and comes back (a side long note)
+ *   spin    the lane turns right round over `ms`
+ *   shake   the picture shakes, less and less
+ *   flash   light over the whole picture, gone in `ms` (tone 0 white, 1 the song's colour)
+ *   burst   light thrown out of the lane's far end, running out along the lane's own lines to the screen's edges
+ *           (a ring laid flat on the screen did not sit with a lane seen from below: the user, 2026-12-11)
+ *   chroma  the colours pulled apart for a moment (px)
+ *   pulse   the backdrop's beat
+ *   invert  the picture in negative for a moment
+ */
+export type HitKind = 'bump' | 'punch' | 'push' | 'kick' | 'lean' | 'spin' | 'shake' | 'flash' | 'burst' | 'chroma' | 'pulse' | 'invert';
+
+export interface Hit {
+  t: number;
+  kind: HitKind;
+  a: number;
+  ms: number;
+  dir?: number;
+  tone?: number;
+}
+
+/** What the backdrop shows (stage/backdrop.ts draws them from the song's jacket). */
+export const BACKDROPS = ['drift', 'kaleido', 'tunnel', 'prism'] as const;
+export type BackdropScene = (typeof BACKDROPS)[number];
+
+/** The backdrop from `t` on: come to over `fadeMs` (0: cut), drawn in its `variant`. */
+export interface BackdropCue {
+  t: number;
+  scene: BackdropScene;
+  fadeMs: number;
+  variant: number;
+}
+
+/** A song's own way with the show, from its seed: which backdrop its scenes get, which way it leans first, the order of its drops' hits and its choruses' moves. */
+export interface Theme {
+  seed: number;
+  backdrops: Record<SceneKind, BackdropScene>;
+  dir: 1 | -1;
+  drops: number[];
+  moves: number[];
+  /** How far the colour turns in a peak (degrees). */
+  hue: number;
+}
+
+export interface Show {
+  level: StageLevel;
+  theme: Theme;
+  tracks: Record<TrackName, Key[]>;
+  /** In time order. */
+  hits: Hit[];
+  backdrops: BackdropCue[];
+  /** The longest a hit takes to pass (ms): how far back a reader looks for the hits still showing. */
+  reachMs: number;
+  /** The most the view holds for a stretch (not a moment's hit): what the HUD keeps clear of. */
+  held: { roll: number; zoom: number; pitch: number };
+}
+
+export interface ShowOptions {
+  level: StageLevel;
+  /** The chart's own number: the same chart, the same show. */
+  seed: number;
+  /** 번쩍임 줄이기: no flash but the faintest, no negative, no colours pulled apart. */
+  reducedFlash?: boolean;
+  /** false: no spin even at a level that has them (the camera is turned too far down for a whole turn: director.ts). */
+  spins?: boolean;
+}
+
+/** No flash begins within this of another (ms): two a second at the very most (the limit is three). */
+export const FLASH_GAP_MS = 500;
+/** A beat shorter than this (ms; over 180 BPM) is shown on every other beat: nothing of the show's comes more than three times a second. */
+export const BEAT_MIN_MS = 334;
+/** A build's last bar beats on the half beats too where those are this long at least (ms). */
+const HALF_BEAT_MIN_MS = 160;
+/** The values a track rests at. */
+export const NEUTRAL: Record<TrackName, number> = { zoom: 0, roll: 0, pitch: 0, sat: 1, hue: 0, vignette: 0, letterbox: 0, lines: 0, dim: 0, wash: 0, speed: 1, glow: 0.3, tremor: 0 };
+
+/** How much of the camera's moves and of the light a level shows. */
+const LEVELS: Record<StageLevel, { camera: number; light: number; spins: boolean; negative: boolean; chroma: number }> = {
+  low: { camera: 0.55, light: 0.6, spins: false, negative: false, chroma: 0 },
+  standard: { camera: 1, light: 1, spins: false, negative: false, chroma: 1 },
+  high: { camera: 1.5, light: 1.15, spins: true, negative: true, chroma: 1.4 },
+};
+
+/** What each kind of scene holds (the camera's values at the standard level). */
+const LOOKS: Record<SceneKind, Partial<Record<TrackName, number>>> = {
+  intro: { zoom: -0.05, pitch: -2, sat: 0.8, vignette: 0.45, letterbox: 0.7, dim: 0.25, speed: 0.5, glow: 0.05 },
+  calm: { zoom: -0.03, pitch: -1.5, sat: 0.85, vignette: 0.35, dim: 0.15, wash: 0.04, speed: 0.6, glow: 0.12 },
+  groove: { sat: 1, vignette: 0.2, wash: 0.06, speed: 1, glow: 0.32 },
+  build: { sat: 1, vignette: 0.2, wash: 0.06, speed: 1, glow: 0.3 },
+  peak: { zoom: 0.02, pitch: 3, sat: 1.25, vignette: 0.12, lines: 0.12, wash: 0.12, speed: 1.8, glow: 0.75 },
+  break: { zoom: -0.16, pitch: -4, sat: 0.7, vignette: 0.45, letterbox: 0.6, dim: 0.2, wash: 0.08, speed: 0.4, glow: 0.15 },
+  outro: { zoom: -0.06, pitch: -2, sat: 0.75, vignette: 0.4, dim: 0.2, wash: 0.04, speed: 0.5, glow: 0.1 },
+};
+/** Where a build ends up, from the look it starts with. */
+const BUILD_END: Partial<Record<TrackName, number>> = { zoom: 0.14, pitch: 2.5, sat: 0.35, vignette: 0.6, letterbox: 0.8, lines: 0.8, dim: 0.3, wash: 0, speed: 2.6, glow: 0.15, tremor: 0.5 };
+/** The tracks that are the camera's (a level's `camera` share), and the look's that follow its `light`. */
+const CAMERA_TRACKS: ReadonlySet<TrackName> = new Set(['zoom', 'roll', 'pitch', 'tremor']);
+
+/** How far the lane leans in each kind of scene (degrees, standard level). */
+const LEAN: Partial<Record<SceneKind, number>> = { groove: 2.5, peak: 4.5 };
+/** A quiet stretch's one slow move: from this lean to its opposite (degrees), where it is long enough (ms). */
+const DRIFT_DEG = 3;
+const DRIFT_MIN_MS = 6000;
+
+/** A small seeded generator (mulberry32): the same seed, the same numbers. */
+export function seeded(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** A number from a text (a chart's id): FNV-1a. */
+export function seedOf(text: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+function shuffled<T>(items: readonly T[], random: () => number): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+/** A song's theme from its seed. */
+export function themeOf(seed: number): Theme {
+  const random = seeded(seed);
+  const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)];
+  // a verse has the jacket folded or in panes, a peak something else again (the tunnel, most often); the quiet stretches its soft field
+  const groove = pick(['kaleido', 'prism'] as const);
+  const peak = pick((['tunnel', 'tunnel', 'prism', 'kaleido'] as const).filter((s) => s !== groove));
+  return {
+    seed,
+    backdrops: { intro: 'drift', calm: 'drift', groove, build: 'tunnel', peak, break: 'drift', outro: 'drift' },
+    dir: random() < 0.5 ? 1 : -1,
+    drops: shuffled([0, 1, 2, 3], random),
+    moves: shuffled([0, 1, 2], random),
+    hue: pick([10, 14, -12, 18, -16]),
+  };
+}
+
+/** The song ms of every beat of a bar (its first is the bar line). */
+export function beatsOfBar(s: Structure, bar: Bar): number[] {
+  const out: number[] = [];
+  for (let k = 0; k < Math.ceil(bar.beats - 1e-6); k++) out.push(s.tempo.beatToMs(bar.beat + k));
+  return out;
+}
+
+/** A move the one before it has left no room for takes this long at least (ms), or its own time if that is shorter. */
+const SQUEEZED_MS = 160;
+
+/** The plan as it is put together: keys appended in time order per track, hits in any order. */
+class Plan {
+  readonly tracks = Object.fromEntries(TRACKS.map((name) => [name, [] as Key[]])) as Record<TrackName, Key[]>;
+  readonly hits: Hit[] = [];
+  readonly backdrops: BackdropCue[] = [];
+
+  /** The value a track holds as its last key leaves it. */
+  last(track: TrackName): number {
+    const keys = this.tracks[track];
+    return keys.length > 0 ? keys[keys.length - 1].v : NEUTRAL[track];
+  }
+
+  /** From `t` the track moves to `v` over `ms` (0: at once). */
+  to(track: TrackName, t: number, v: number, ms: number, ease: Ease = 'inOut'): void {
+    const keys = this.tracks[track];
+    const from = this.last(track);
+    if (from === v && keys.length > 0) return;
+    // (a move that starts before the last one has ended starts where that one ends, and ends when it was to;
+    // one left no room by the move before it still takes a moment: only a move asked for in no time is a jump)
+    const start = keys.length > 0 ? Math.max(t, keys[keys.length - 1].t) : t;
+    const end = ms > 0 ? Math.max(start + Math.min(ms, SQUEEZED_MS), t + ms) : start;
+    if (end - start <= 0) keys.push({ t: start, v, ease: 'step' });
+    else {
+      keys.push({ t: start, v: from, ease: 'step' });
+      keys.push({ t: end, v, ease });
+    }
+  }
+
+  hit(kind: HitKind, t: number, a: number, ms: number, extra: { dir?: number; tone?: number } = {}): void {
+    if (!(a > 0) || !(ms > 0) || !Number.isFinite(t)) return;
+    this.hits.push({ t, kind, a, ms, ...extra });
+  }
+}
+
+/** How far the busy notes of a bar take the lane's lean down (1: all of it .. 0.45). */
+function calmFor(bar: Bar | undefined): number {
+  if (!bar) return 1;
+  return 1 - 0.55 * Math.min(1, Math.max(0, (bar.density - 2) / 4));
+}
+
+/** Which way a phrase leans: away from the hand that has more of its notes, else the other way from the last. */
+function leanDir(s: Structure, t0: number, t1: number, fallback: number): number {
+  let sum = 0;
+  let count = 0;
+  for (const h of s.holds) {
+    if (h.t0 >= t1) break;
+    if (h.t0 >= t0 && h.side === 0) {
+      sum += h.x;
+      count++;
+    }
+  }
+  if (count < 2 || Math.abs(sum / count) < 0.15) return fallback;
+  return sum > 0 ? -1 : 1;
+}
+
+/**
+ * The show of a chart. Every amount below is the standard level's; a level's share and what it leaves out
+ * (LEVELS) are applied as the plan is put together.
+ */
+export function planShow(s: Structure, options: ShowOptions): Show {
+  const level = options.spins === false ? { ...LEVELS[options.level], spins: false } : LEVELS[options.level];
+  const theme = themeOf(options.seed);
+  const plan = new Plan();
+  const cam = level.camera;
+  const light = level.light * (options.reducedFlash ? 0.35 : 1);
+  const { bars, scenes, tempo } = s;
+  const beatMs = (t: number) => {
+    const beat = tempo.msToBeat(t);
+    return Math.max(1, tempo.beatToMs(beat + 1) - tempo.beatToMs(beat));
+  };
+  /** A camera track's value at this level (the look's as they are). */
+  const amount = (track: TrackName, v: number) => (CAMERA_TRACKS.has(track) ? v * cam : v);
+  let dir: number = theme.dir;
+  let backdropVariant = 0;
+
+  scenes.forEach((scene, index) => {
+    const before: Scene | undefined = scenes[index - 1];
+    const after: Scene | undefined = scenes[index + 1];
+    const beat = beatMs(scene.t0);
+    const bar = bars[scene.bar0];
+    const barMs = bar.t1 - bar.t0;
+    const sceneBars = bars.slice(scene.bar0, scene.bar1);
+    const look = LOOKS[scene.kind];
+    const drop = scene.kind === 'peak' && before?.kind !== 'peak';
+    // ── the look held: a peak's at once on its first beat, the others' come to over a bar (up: half of one)
+    const up = before ? scene.energy > before.energy : true;
+    const fade = scene.kind === 'peak' ? 0 : index === 0 ? 0 : up ? barMs / 2 : barMs;
+    for (const track of TRACKS) {
+      if (track === 'roll' || track === 'tremor') continue;
+      // (a build moves on from the look before it: see below)
+      if (scene.kind === 'build' && BUILD_END[track] !== undefined) continue;
+      const v = amount(track, look[track] ?? NEUTRAL[track]);
+      // (the camera comes to a peak's pose over a beat: its hit is the drop's own)
+      plan.to(track, scene.t0, v, scene.kind === 'peak' && CAMERA_TRACKS.has(track) ? beat : fade, 'outCubic');
+    }
+    plan.to('tremor', scene.t0, 0, 0);
+    if (scene.kind === 'peak') plan.to('hue', scene.t0, scene.peak !== undefined && scene.peak % 2 === 1 ? -theme.hue : theme.hue, 0);
+    // ── the backdrop: cut to on a rise, faded to on a fall; a peak's differs from the one before
+    const scenery = theme.backdrops[scene.kind];
+    if (scene.kind === 'peak') backdropVariant++;
+    plan.backdrops.push({ t: scene.t0, scene: scenery, fadeMs: index === 0 ? 0 : up ? Math.min(200, beat / 2) : barMs, variant: backdropVariant });
+
+    if (scene.kind === 'intro' || scene.kind === 'calm' || scene.kind === 'break' || scene.kind === 'outro') {
+      // one slow move through a quiet stretch, and the backdrop's breath on each bar line
+      if (scene.t1 - scene.t0 >= DRIFT_MIN_MS) {
+        // (over to one side in its first bar, then slowly across to the other: where it has more than that bar)
+        const rest = scene.t1 - scene.t0 - barMs;
+        plan.to('roll', scene.t0, -dir * DRIFT_DEG * cam, barMs, 'inOut');
+        if (rest >= beat) plan.to('roll', scene.t0 + barMs, dir * DRIFT_DEG * cam, rest, 'inOut');
+        dir = -dir;
+      } else plan.to('roll', scene.t0, 0, barMs, 'inOut');
+      for (const b of sceneBars) plan.hit('pulse', b.t0, scene.kind === 'calm' ? 0.4 : 0.3, Math.min(900, (b.t1 - b.t0) * 0.6));
+      if (scene.kind === 'intro' && after) {
+        // the bars open as the song gets under way, and the view comes down to it
+        plan.to('letterbox', Math.max(scene.t0, scene.t1 - 2 * beat), 0, 2 * beat, 'inOut');
+      }
+      if (scene.kind === 'outro') {
+        // the colour slowly goes, and the bars close over its last two bars: where it has the room for them (a
+        // close of a bar or less after a final hit only comes down to its look: nothing snaps shut as the play ends)
+        const room = scene.t1 - scene.t0 - barMs;
+        if (room >= beat) {
+          plan.to('sat', scene.t0 + barMs, 0.6, room, 'linear');
+          plan.to('letterbox', Math.max(scene.t0 + barMs, scene.t1 - 2 * barMs), 0.9, Math.min(2 * barMs, room), 'inOut');
+        }
+      }
+      return;
+    }
+
+    if (scene.kind === 'build') {
+      // tension: level, closing in faster and faster, the colour draining, the bars closing, the backdrop rushing
+      plan.to('roll', scene.t0, 0, Math.min(barMs, scene.t1 - scene.t0), 'inOut');
+      const span = scene.t1 - scene.t0;
+      const hard = options.level === 'high';
+      const lastBeat = beatMs(scene.t1 - 1);
+      for (const track of TRACKS) {
+        const end = BUILD_END[track];
+        if (end === undefined) continue;
+        const v = track === 'sat' && hard ? 0.12 : amount(track, end);
+        // (the backdrop's light is there a beat early: its last beat is the breath's)
+        const over = track === 'dim' || track === 'glow' ? Math.max(0, span - lastBeat) : span;
+        plan.to(track, scene.t0, v, over, track === 'zoom' || track === 'lines' || track === 'tremor' ? 'inCubic' : 'in');
+      }
+      // the backdrop's beat doubles toward the end: on the beats, then the half beats of the last bar
+      sceneBars.forEach((b, i) => {
+        const lastBar = i === sceneBars.length - 1;
+        const share = (i + 1) / sceneBars.length;
+        beatsOfBar(s, b).forEach((t, k) => {
+          const ms = beatMs(t);
+          if (ms < BEAT_MIN_MS && k % 2 === 1) return;
+          plan.hit('pulse', t, 0.35 + 0.4 * share, ms * 0.5);
+          // (the half beats' are small: a breath of the backdrop's light, well under what counts as a flash)
+          if (lastBar && ms / 2 >= HALF_BEAT_MIN_MS) plan.hit('pulse', t + ms / 2, 0.3 + 0.3 * share, ms * 0.3);
+        });
+      });
+      // the last beat holds its breath: the backdrop goes dark (the lane and its notes stay as they are)
+      plan.to('dim', scene.t1 - lastBeat, 1, lastBeat * 0.35, 'out');
+      plan.to('glow', scene.t1 - lastBeat, 0, lastBeat * 0.35, 'out');
+      return;
+    }
+
+    // ── groove and peak: the beat, the phrases, and a peak's first hit
+    const peak = scene.kind === 'peak';
+    const lean = (LEAN[scene.kind] ?? 0) * cam;
+    // (later peaks have more: the first is at four fifths, the last at a fifth over)
+    const rise = peak ? (scene.lastPeak && (scene.peak ?? 0) > 0 ? 1.2 : scene.peak === 0 ? 0.85 : 1) : 1;
+    if (drop) dropHit(plan, s, scene, theme, { cam, light, rise, level, reducedFlash: options.reducedFlash ?? false, beat });
+    else if (peak) {
+      // one peak straight into the next: a phrase head's hit, a little more
+      plan.hit('flash', scene.t0, 0.3 * light, 380, { tone: 1 });
+      plan.hit('punch', scene.t0, 0.08 * cam, 520);
+      plan.hit('burst', scene.t0, 0.8, 620);
+    }
+    if (peak) {
+      // the colour bursts in and settles
+      plan.to('sat', scene.t0, 1.6, 0);
+      plan.to('sat', scene.t0, look.sat ?? 1, 2 * beat, 'out');
+    }
+    const phrases = Math.ceil(sceneBars.length / PHRASE_BARS);
+    for (let p = 0; p < phrases; p++) {
+      const head = sceneBars[p * PHRASE_BARS];
+      const phraseBars = sceneBars.slice(p * PHRASE_BARS, (p + 1) * PHRASE_BARS);
+      const end = phraseBars[phraseBars.length - 1].t1;
+      const move = peak ? theme.moves[p % theme.moves.length] : -1;
+      const calm = calmFor(head);
+      // which way this phrase leans: away from the busier hand, else the other way from the last
+      dir = leanDir(s, head.t0, end, -dir);
+      const headBeat = beatMs(head.t0);
+      if (p > 0 || !drop) {
+        // a phrase's head: the lean changes with a kick; a peak's also flashes in the song's colour, every other one harder
+        plan.hit('kick', head.t0, (peak ? 3.5 : 2) * cam * calm * rise, 380, { dir });
+        plan.hit('pulse', head.t0, 1, headBeat * 0.8);
+        if (peak && p > 0) {
+          const strong = p % 2 === 0;
+          plan.hit('flash', head.t0, (strong ? 0.3 : 0.2) * light, 340, { tone: 1 });
+          plan.hit('burst', head.t0, strong ? 0.8 : 0.5, 560);
+          if (strong) plan.hit('shake', head.t0, 0.35 * cam, 320);
+        }
+      }
+      if (move === 2) {
+        // a chorus that leans: one way for half the phrase, then the other
+        const half = phraseBars[Math.floor(phraseBars.length / 2)] ?? head;
+        plan.to('roll', head.t0, dir * lean * 1.15 * calm, headBeat, 'outCubic');
+        if (half !== head) {
+          plan.to('roll', half.t0, -dir * lean * 1.15 * calm, headBeat, 'outCubic');
+          plan.hit('kick', half.t0, 3 * cam * calm * rise, 360, { dir: -dir });
+        }
+      } else plan.to('roll', head.t0, dir * lean * calm, headBeat, 'outCubic');
+
+      phraseBars.forEach((b, i) => {
+        const times = beatsOfBar(s, b);
+        const still = calmFor(b);
+        times.forEach((t, k) => {
+          const ms = beatMs(t);
+          const strong = k % 2 === 0;
+          // (a tempo too fast to show every beat of: the strong ones)
+          if (ms < BEAT_MIN_MS && !strong) return;
+          if (peak) {
+            // every beat: the view jumps closer and eases back, the backdrop with it (a peak's first beat has its own hit)
+            if (t !== scene.t0) plan.hit('bump', t, (strong ? 0.06 : 0.04) * cam * rise, Math.min(300, ms * 0.55));
+            plan.hit('pulse', t, strong ? 0.85 : 0.6, ms * 0.6);
+            // a chorus that sways: the lane kicks one way and the other on the off beats
+            if (move === 1 && !strong) plan.hit('kick', t, 2.6 * cam * still * rise, Math.min(340, ms * 0.7), { dir: k % 4 === 1 ? dir : -dir });
+          } else {
+            // a verse: the bar line, lightly; the backdrop on every beat
+            if (k === 0) plan.hit('bump', t, 0.028 * cam, Math.min(280, ms * 0.5));
+            plan.hit('pulse', t, k === 0 ? 0.6 : 0.35, ms * 0.55);
+          }
+        });
+        // a phrase's last beats wind up for the next: the view draws in, and lets go on its head
+        const lastOfPhrase = i === phraseBars.length - 1 && phraseBars.length === PHRASE_BARS;
+        const more = p + 1 < phrases || after?.kind === 'peak' || after?.kind === 'groove';
+        if (lastOfPhrase && more && times.length >= 2) {
+          const from = times[Math.max(0, times.length - 2)];
+          const turn = level.spins && peak && p % 2 === 1 && quiet(s.instants, b.t0 + 0.5 * beatMs(b.t0), b.t1 - 1);
+          if (turn) {
+            // a bar with no note on its way: the lane turns right round, out wide and back
+            plan.hit('spin', b.t0, 1, (b.t1 - b.t0) * 0.9, { dir });
+            plan.hit('punch', b.t0, 0.1 * cam, b.t1 - b.t0);
+          } else plan.hit('push', from, (peak ? 0.06 : 0.035) * cam, b.t1 - from);
+        }
+      });
+    }
+  });
+
+  noteHits(plan, s, { cam, light, level: options.level });
+  ending(plan, s, { cam, light });
+
+  // ── the light kept within its bounds: no flash within FLASH_GAP_MS of a stronger one
+  const flashes = plan.hits.filter((h) => h.kind === 'flash' || h.kind === 'invert').sort((a, b) => b.a - a.a || a.t - b.t);
+  const kept: Hit[] = [];
+  // (a negative and the flash of the same moment are one light: the picture in negative, then the flash dying)
+  const together = (a: Hit, b: Hit) => a.kind !== b.kind && Math.abs(a.t - b.t) <= 1;
+  for (const f of flashes) if (!kept.some((k) => Math.abs(k.t - f.t) < FLASH_GAP_MS && !together(k, f))) kept.push(f);
+  const dropped = new Set(flashes.filter((f) => !kept.includes(f)));
+  // and of the hits of one kind at one moment (a beat that is also a phrase's head, a chord on a bar line), the strongest alone
+  const strongest = new Map<string, Hit>();
+  for (const h of plan.hits) {
+    if (!ONE_AT_A_TIME.has(h.kind)) continue;
+    const key = `${h.kind}:${Math.round(h.t)}`;
+    const other = strongest.get(key);
+    if (!other || h.a > other.a) {
+      if (other) dropped.add(other);
+      strongest.set(key, h);
+    } else dropped.add(h);
+  }
+  // and nothing is performed to an empty lane: after the last note only the backdrop still breathes with the song
+  const over = Number.isFinite(s.lastMs) ? s.lastMs + 1 : Infinity;
+  const hits = plan.hits.filter((h) => !dropped.has(h) && (h.t <= over || h.kind === 'pulse')).sort((a, b) => a.t - b.t);
+  for (const track of TRACKS) plan.tracks[track].sort((a, b) => a.t - b.t);
+
+  const most = (track: TrackName) => plan.tracks[track].reduce((m, k) => Math.max(m, Math.abs(k.v)), 0);
+  return {
+    level: options.level,
+    theme,
+    tracks: plan.tracks,
+    hits,
+    backdrops: plan.backdrops,
+    reachMs: hits.reduce((m, h) => Math.max(m, reachOf(h)), 0),
+    held: { roll: most('roll'), zoom: plan.tracks.zoom.reduce((m, k) => Math.max(m, k.v), 0), pitch: plan.tracks.pitch.reduce((m, k) => Math.max(m, k.v), 0) },
+  };
+}
+
+/** The hits of which only the strongest of a moment is kept. */
+const ONE_AT_A_TIME: ReadonlySet<HitKind> = new Set(['bump', 'pulse', 'burst', 'shake']);
+
+/** How long after it begins a hit still shows (ms): a push and a lean let go after their time. */
+export function reachOf(h: Hit): number {
+  return h.kind === 'push' ? h.ms + PUSH_RELEASE_MS : h.kind === 'lean' ? h.ms + LEAN_RELEASE_MS : h.kind === 'spin' ? h.ms * 1.4 : h.ms;
+}
+/** A push lets go over this (ms), a lean comes back over this. */
+export const PUSH_RELEASE_MS = 260;
+export const LEAN_RELEASE_MS = 420;
+
+interface DropContext {
+  cam: number;
+  light: number;
+  rise: number;
+  level: (typeof LEVELS)[StageLevel];
+  reducedFlash: boolean;
+  beat: number;
+}
+
+/**
+ * A peak's first beat. Each of a song's peaks has its own hit, in the order its theme gives:
+ *   0  the impact: white light, the view thrown wide, a kick and a shake
+ *   1  the slam: the view jumps in, the song's colour, the colours pulled apart (the picture in negative for a moment at the high level)
+ *   2  the twist: the lane snaps far over and settles (right round at the high level, where no note is on its way)
+ *   3  the flare: a long white light dying into the colour, a slow wide throw
+ */
+function dropHit(plan: Plan, s: Structure, scene: Scene, theme: Theme, c: DropContext): void {
+  const t = scene.t0;
+  const kind = theme.drops[(scene.peak ?? 0) % theme.drops.length];
+  const dir = (scene.peak ?? 0) % 2 === 0 ? theme.dir : -theme.dir;
+  const cam = c.cam * c.rise;
+  const chroma = c.reducedFlash ? 0 : c.level.chroma;
+  plan.hit('pulse', t, 1.4, c.beat);
+  plan.hit('burst', t, 1, 720);
+  if (kind === 0) {
+    plan.hit('flash', t, 0.55 * c.light, 420, { tone: 0 });
+    plan.hit('punch', t, 0.16 * cam, 720);
+    plan.hit('kick', t, 6 * cam, 460, { dir });
+    plan.hit('shake', t, 0.7 * cam, 460);
+    plan.hit('chroma', t, 7 * chroma, 220);
+  } else if (kind === 1) {
+    plan.hit('flash', t, 0.42 * c.light, 360, { tone: 1 });
+    plan.hit('bump', t, 0.2 * cam, 400);
+    plan.hit('kick', t, 5 * cam, 420, { dir: -dir });
+    plan.hit('shake', t, 0.8 * cam, 420);
+    plan.hit('chroma', t, 10 * chroma, 260);
+    if (c.level.negative && !c.reducedFlash) plan.hit('invert', t, 1, 70);
+  } else if (kind === 2) {
+    const bar = s.bars[scene.bar0];
+    const clear = c.level.spins && quiet(s.instants, t + 0.4 * c.beat, bar.t1 - 1);
+    plan.hit('flash', t, 0.45 * c.light, 400, { tone: 0 });
+    if (clear) plan.hit('spin', t, 1, (bar.t1 - bar.t0) * 0.85, { dir });
+    else plan.hit('kick', t, 12 * cam, 620, { dir });
+    plan.hit('punch', t, 0.12 * cam, 680);
+    plan.hit('shake', t, 0.5 * cam, 380);
+    plan.hit('chroma', t, 6 * chroma, 200);
+  } else {
+    plan.hit('flash', t, 0.7 * c.light, 900, { tone: 0 });
+    plan.hit('punch', t, 0.1 * cam, 900);
+    plan.hit('kick', t, 3 * cam, 500, { dir });
+  }
+}
+
+/**
+ * What the notes themselves do, in the song's going and its peaks: a chord lands harder (a shake, and outside a
+ * peak, whose every beat bumps already, a bump), a long note draws the view in while it is held, a side long
+ * note leans the lane its way as it is held (Sound Voltex's lasers), a side tap kicks it.
+ */
+function noteHits(plan: Plan, s: Structure, c: { cam: number; light: number; level: StageLevel }): void {
+  const sceneAt = (t: number) => s.scenes.find((x) => t >= x.t0 && t < x.t1);
+  // a chord worth a hit: three keys at once where the chart has chords of four and more, else two
+  const largest = s.instants.reduce((m, i) => Math.max(m, i.keys), 0);
+  const chord = largest >= 4 ? 3 : 2;
+  let lastAccent = -Infinity;
+  for (const i of s.instants) {
+    const scene = sceneAt(i.t);
+    if (!scene || (scene.kind !== 'groove' && scene.kind !== 'peak' && scene.kind !== 'build')) continue;
+    const beat = Math.max(1, s.tempo.beatToMs(s.tempo.msToBeat(i.t) + 1) - i.t);
+    if (i.left + i.right > 0 && i.left !== i.right) plan.hit('kick', i.t, 2.2 * c.cam, 300, { dir: i.right > i.left ? 1 : -1 });
+    if (i.keys >= chord && i.t - lastAccent >= 0.75 * beat) {
+      lastAccent = i.t;
+      plan.hit('shake', i.t, Math.min(0.5, 0.13 * i.keys) * c.cam, 260);
+      if (scene.kind !== 'peak') plan.hit('bump', i.t, Math.min(0.05, 0.013 * i.keys) * c.cam, 220);
+    }
+  }
+  for (const h of s.holds) {
+    const scene = sceneAt(h.t0);
+    if (!scene || scene.kind === 'intro' || scene.kind === 'outro') continue;
+    const beat = Math.max(1, s.tempo.beatToMs(s.tempo.msToBeat(h.t0) + 1) - h.t0);
+    const ms = h.t1 - h.t0;
+    if (ms < 2 * beat - 1) continue;
+    if (h.side !== 0) {
+      // (the lean starts half a beat ahead of the note, as the lane tilts ahead of a laser)
+      plan.hit('lean', h.t0 - beat / 2, 4.5 * c.cam, ms + beat / 2, { dir: h.side });
+      plan.hit('push', h.t0, 0.03 * c.cam, ms);
+    } else if (scene.kind === 'groove' || scene.kind === 'peak') plan.hit('push', h.t0, 0.035 * c.cam, ms);
+  }
+}
+
+/**
+ * The last note: the view jumps right in on it with a light and a burst, then the colour goes and the view backs
+ * away (a song that ends there; one that goes on has its outro's look for that: structure.ts afterNotes).
+ */
+function ending(plan: Plan, s: Structure, c: { cam: number; light: number }): void {
+  if (!Number.isFinite(s.lastMs) || s.instants.length === 0) return;
+  const t = s.instants[s.instants.length - 1].t;
+  // (only where it ends on a note that stands alone: a last note among many others is one of a run)
+  if (notesBetween(s.instants, t - 250, t) <= 2) {
+    plan.hit('bump', t, 0.12 * c.cam, 900);
+    plan.hit('flash', t, 0.35 * c.light, 500, { tone: 0 });
+    plan.hit('burst', t, 1, 800);
+    plan.hit('pulse', t, 1.2, 900);
+  }
+  // (where the song goes on after its last note, the bars after it are an outro: its look is the close)
+  if (s.scenes[s.scenes.length - 1]?.kind === 'outro') return;
+  const after = Math.max(s.lastMs, t) + 200;
+  plan.to('sat', after, 0.55, 1500, 'inOut');
+  plan.to('zoom', after, -0.05 * c.cam, 1800, 'inOut');
+  plan.to('roll', after, 0, 900, 'inOut');
+  plan.to('lines', after, 0, 400, 'out');
+  plan.to('glow', after, 0.1, 1500, 'inOut');
+  plan.to('speed', after, 0.4, 1500, 'inOut');
+}

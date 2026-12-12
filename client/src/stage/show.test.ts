@@ -1,0 +1,358 @@
+import { describe, expect, it } from 'vitest';
+import type { ChartSection, ChartTiming } from '../engine/types';
+import { restState, sampleShow } from './sample';
+import { BEAT_MIN_MS, FLASH_GAP_MS, NEUTRAL, planShow, seedOf, seeded, themeOf, TRACKS, type Show, type StageLevel } from './show';
+import { structureOf, type StageNote } from './structure';
+
+const timingAt = (bpm: number): ChartTiming => ({ offsetMs: 0, tempoMap: [{ beat: 0, bpm }], meter: [{ measure: 0, beatsPerMeasure: 4 }] });
+const keys4 = Array.from({ length: 4 }, () => ({ kind: 'key' as const }));
+const fx6 = [{ kind: 'side' as const }, ...Array.from({ length: 4 }, () => ({ kind: 'key' as const })), { kind: 'side' as const }];
+
+function fill(bar0: number, bar1: number, perBeat: number, beatMs: number, lanes = 4, first = 0): StageNote[] {
+  const notes: StageNote[] = [];
+  for (let beat = bar0 * 4; beat < bar1 * 4; beat++) {
+    for (let k = 0; k < perBeat; k++) notes.push({ t: (beat + k / perBeat) * beatMs, lane: first + ((beat + k) % lanes) });
+  }
+  return notes;
+}
+
+const section = (label: string, bar0: number, bar1: number, energy: number): ChartSection => ({ label, startBeat: bar0 * 4, endBeat: bar1 * 4, energy });
+/** A song at `bpm`: intro, verse, pre-chorus, chorus, bridge, chorus, chorus, outro. */
+function song(bpm = 120, level: StageLevel = 'standard', seed = 7, reducedFlash = false) {
+  const beat = 60_000 / bpm;
+  const bar = 4 * beat;
+  const sections = [section('intro', 0, 4, 0), section('verse', 4, 12, 0.6), section('pre-chorus', 12, 16, 0.9), section('chorus', 16, 24, 1), section('bridge', 24, 32, 0.3), section('chorus', 32, 40, 1), section('chorus', 40, 48, 1), section('outro', 48, 52, 0.1)];
+  // (each chorus's last bar has one note on its first beat: nothing on its way after it)
+  const chorus = (bar0: number) => [...fill(bar0, bar0 + 7, 4, beat), { t: (bar0 + 7) * bar, lane: 0 }];
+  const notes = [...fill(2, 4, 1, beat), ...fill(4, 12, 2, beat), ...fill(12, 16, 3, beat), ...chorus(16), ...fill(24, 32, 1, beat), ...chorus(32), ...chorus(40), ...fill(48, 50, 1, beat), { t: 50 * bar, lane: 1 }];
+  const s = structureOf({ notes, lanes: keys4, timing: timingAt(bpm), sections, durationMs: 52 * bar });
+  return { s, show: planShow(s, { level, seed, reducedFlash }), bar, beat };
+}
+
+const hitsOf = (show: Show, kind: string) => show.hits.filter((h) => h.kind === kind);
+const at = (show: Show, t: number) => sampleShow(show, t, restState());
+
+describe('a song’s show', () => {
+  it('is the same every time for the same chart, and another song’s is its own', () => {
+    expect(song().show).toEqual(song().show);
+    expect(themeOf(seedOf('chart-a'))).toEqual(themeOf(seedOf('chart-a')));
+    const themes = new Set(Array.from({ length: 40 }, (_, i) => JSON.stringify(themeOf(seedOf(`chart-${i}`)))));
+    expect(themes.size).toBeGreaterThan(20);
+    const [a, b] = [seeded(5), seeded(5)];
+    expect([a(), a(), a()]).toEqual([b(), b(), b()]);
+  });
+
+  it('keeps its tracks and hits in time order, and knows how far back a hit still shows', () => {
+    const { show } = song();
+    for (const track of TRACKS) {
+      const keys = show.tracks[track];
+      for (let i = 1; i < keys.length; i++) expect(keys[i].t, track).toBeGreaterThanOrEqual(keys[i - 1].t);
+    }
+    for (let i = 1; i < show.hits.length; i++) expect(show.hits[i].t).toBeGreaterThanOrEqual(show.hits[i - 1].t);
+    expect(show.reachMs).toBeGreaterThanOrEqual(900);
+  });
+
+  it('starts in its intro’s look before the song does: the bars closed, the backdrop dim', () => {
+    const { show } = song();
+    const before = at(show, -5000);
+    expect(before.letterbox).toBeGreaterThan(0.5);
+    expect(before.glow).toBeLessThan(NEUTRAL.glow);
+    expect(before.flash).toBe(0);
+  });
+
+  it('opens the bars as the song gets under way', () => {
+    const { show, bar } = song();
+    expect(at(show, 4 * bar + 10).letterbox).toBeCloseTo(0, 5);
+  });
+});
+
+describe('a build and its drop', () => {
+  const { show, bar, beat } = song();
+  const drop = 16 * bar;
+
+  it('closes in through the build: nearer, the colour draining, the bars closing, the lines coming', () => {
+    const [early, late] = [at(show, 12 * bar + 100), at(show, drop - beat - 10)];
+    expect(late.zoom).toBeGreaterThan(early.zoom + 0.05);
+    expect(late.sat).toBeLessThan(0.6);
+    expect(late.letterbox).toBeGreaterThan(early.letterbox + 0.3);
+    expect(late.lines).toBeGreaterThan(early.lines + 0.3);
+    expect(late.shake).toBeGreaterThan(0);
+    // level: a build does not lean
+    expect(Math.abs(at(show, drop - 2 * beat).roll)).toBeLessThan(1);
+  });
+
+  it('holds its breath on the last beat: the backdrop alone goes dark', () => {
+    const breath = at(show, drop - beat / 2);
+    expect(breath.dim).toBeCloseTo(1, 5);
+    expect(breath.flash).toBe(0);
+  });
+
+  it('hits on the drop’s first beat: light, a burst, the backdrop’s beat, the look thrown open', () => {
+    const hit = at(show, drop + 5);
+    expect(hit.flash).toBeGreaterThan(0.3);
+    expect(hit.burstLight).toBeGreaterThan(0.8);
+    expect(hit.pulse).toBeGreaterThan(1);
+    expect(hit.dim).toBe(0);
+    expect(hit.letterbox).toBe(0);
+    expect(hit.sat).toBeGreaterThan(1.3);
+    // the view is thrown out from where the build had it (or jumps in, by the drop's own hit): it moves at once
+    expect(Math.abs(hit.zoom - at(show, drop - 1).zoom)).toBeGreaterThan(0.05);
+    // and the flash is gone within a second
+    expect(at(show, drop + 1000).flash).toBe(0);
+  });
+
+  it('gives each peak a hit of its own', () => {
+    const first = hitsOf(show, 'flash').find((h) => h.t === drop)!;
+    const second = hitsOf(show, 'flash').find((h) => h.t === 32 * bar)!;
+    const moves = (t: number) => show.hits.filter((h) => h.t === t && ['punch', 'bump', 'kick', 'shake', 'chroma'].includes(h.kind)).map((h) => `${h.kind}:${h.a.toFixed(3)}:${h.ms}`).join(' ');
+    expect(first && second).toBeTruthy();
+    expect(moves(drop)).not.toEqual(moves(32 * bar));
+  });
+
+  it('shows every beat of a peak, and a verse’s bar lines only', () => {
+    const bumps = hitsOf(show, 'bump').map((h) => h.t);
+    // (all 32 of its beats but the first, which has the drop's own hit)
+    const inPeak = bumps.filter((t) => t >= drop && t < 24 * bar);
+    expect(inPeak).toHaveLength(31);
+    expect(inPeak[0]).toBe(drop + beat);
+    // a verse: a bump a bar (its chords land between them, none on a peak's own beats)
+    const onBars = bumps.filter((t) => t >= 4 * bar && t < 12 * bar && t % bar === 0);
+    expect(onBars).toHaveLength(8);
+  });
+});
+
+describe('the quiet stretches', () => {
+  it('make one slow move through a break, wide and with space', () => {
+    const { show, bar } = song();
+    const [a, b] = [at(show, 25 * bar + 100), at(show, 31 * bar)];
+    expect(a.zoom).toBeLessThan(-0.05);
+    expect(a.letterbox).toBeGreaterThan(0.3);
+    // from one lean to its opposite, slowly: no kick, no bump on the way
+    expect(Math.sign(a.roll)).not.toBe(Math.sign(b.roll));
+    expect(hitsOf(show, 'kick').some((h) => h.t > 24.5 * bar && h.t < 30 * bar)).toBe(false);
+    expect(hitsOf(show, 'bump').some((h) => h.t > 24.5 * bar && h.t < 30 * bar)).toBe(false);
+  });
+
+  it('ends on the last note, then lets the colour go', () => {
+    const { show, bar } = song();
+    const last = 50 * bar;
+    expect(hitsOf(show, 'burst').some((h) => h.t === last)).toBe(true);
+    expect(at(show, last + 3000).sat).toBeLessThan(0.7);
+  });
+});
+
+describe('what keeps the notes readable and the light safe', () => {
+  it('never starts a flash within half a second of another, at any level', () => {
+    for (const level of ['low', 'standard', 'high'] as const) {
+      for (const bpm of [90, 128, 200]) {
+        const flashes = song(bpm, level).show.hits.filter((h) => h.kind === 'flash' || h.kind === 'invert').map((h) => h.t);
+        for (let i = 1; i < flashes.length; i++) expect(flashes[i] - flashes[i - 1], `${level} ${bpm}`).toBeGreaterThanOrEqual(FLASH_GAP_MS);
+      }
+    }
+  });
+
+  it('shows every other beat of a tempo too fast to show each: nothing comes more than three times a second', () => {
+    const { show, bar, beat } = song(200);
+    expect(beat).toBeLessThan(BEAT_MIN_MS);
+    for (const kind of ['bump', 'pulse'] as const) {
+      const times = hitsOf(show, kind).map((h) => h.t).filter((t) => t >= 16 * bar && t < 23 * bar);
+      for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1], kind).toBeGreaterThanOrEqual(BEAT_MIN_MS);
+    }
+  });
+
+  it('turns the lane right round only at the high level, and only where no note is on its way', () => {
+    expect(hitsOf(song(120, 'low').show, 'spin')).toHaveLength(0);
+    expect(hitsOf(song(120, 'standard').show, 'spin')).toHaveLength(0);
+    const { s, show } = song(120, 'high');
+    const spins = hitsOf(show, 'spin');
+    expect(spins.length).toBeGreaterThan(0);
+    for (const spin of spins) {
+      const coming = s.instants.filter((i) => i.t > spin.t + 300 && i.t < spin.t + spin.ms);
+      expect(coming).toEqual([]);
+    }
+  });
+
+  it('has no spin where the camera is turned too far down for a whole turn: the lower levels’ moves in its place', () => {
+    const beat = 500;
+    const bar = 4 * beat;
+    const sections = [section('intro', 0, 4, 0), section('verse', 4, 12, 0.6), section('pre-chorus', 12, 16, 0.9), section('chorus', 16, 24, 1), section('bridge', 24, 32, 0.3), section('chorus', 32, 40, 1), section('chorus', 40, 48, 1), section('outro', 48, 52, 0.2)];
+    const chorus = (bar0: number) => [...fill(bar0, bar0 + 7, 4, beat), { t: (bar0 + 7) * bar, lane: 0 }];
+    const notes = [...fill(2, 4, 1, beat), ...fill(4, 12, 2, beat), ...fill(12, 16, 3, beat), ...chorus(16), ...fill(24, 32, 1, beat), ...chorus(32), ...chorus(40), ...fill(48, 50, 1, beat), { t: 50 * bar, lane: 1 }];
+    const s = structureOf({ notes, lanes: keys4, timing: timingAt(120), sections, durationMs: 52 * bar });
+    const turning = planShow(s, { level: 'high', seed: 7 });
+    const level = planShow(s, { level: 'high', seed: 7, spins: false });
+    const spins = hitsOf(turning, 'spin');
+    expect(spins.length).toBeGreaterThan(0);
+    expect(hitsOf(level, 'spin')).toHaveLength(0);
+    // where a spin was, the camera still does something there: a push toward the next phrase, or a drop's kick
+    for (const spin of spins) expect(level.hits.some((h) => (h.kind === 'push' || h.kind === 'kick') && h.t >= spin.t && h.t < spin.t + bar)).toBe(true);
+  });
+
+  it('a drop’s negative keeps the flash of its own moment (they are one light), and the gap after them holds', () => {
+    // (a seed whose first drop is the slam: the view jumps in, the song's colour, the picture in negative)
+    let found = 0;
+    for (let seed = 1; seed < 60 && found < 3; seed++) {
+      const { show } = song(120, 'high', seed);
+      for (const negative of hitsOf(show, 'invert')) {
+        found++;
+        const flashes = hitsOf(show, 'flash');
+        expect(flashes.some((f) => Math.abs(f.t - negative.t) <= 1)).toBe(true);
+        // no other light begins within the gap of them
+        expect(flashes.filter((f) => Math.abs(f.t - negative.t) > 1 && Math.abs(f.t - negative.t) < FLASH_GAP_MS)).toEqual([]);
+      }
+    }
+    expect(found).toBeGreaterThan(0);
+  });
+
+  it('has the negative and the colours pulled apart only without 번쩍임 줄이기, and its flashes far fainter with it', () => {
+    const full = song(120, 'high').show;
+    const reduced = song(120, 'high', 7, true).show;
+    expect(hitsOf(reduced, 'invert')).toHaveLength(0);
+    expect(hitsOf(reduced, 'chroma')).toHaveLength(0);
+    const most = (show: Show) => Math.max(...hitsOf(show, 'flash').map((h) => h.a));
+    expect(most(reduced)).toBeLessThan(0.4 * most(full));
+    expect(most(reduced)).toBeLessThan(0.3);
+  });
+
+  it('moves the camera less at a lower level and more at a higher, the look the same', () => {
+    const drop = (level: StageLevel) => {
+      const { show, bar, beat } = song(120, level);
+      return at(show, 16 * bar - beat - 10);
+    };
+    const [low, standard, high] = [drop('low'), drop('standard'), drop('high')];
+    expect(low.zoom).toBeLessThan(standard.zoom);
+    expect(standard.zoom).toBeLessThan(high.zoom);
+    expect(low.letterbox).toBeCloseTo(standard.letterbox, 5);
+    expect(low.lines).toBeCloseTo(high.lines, 5);
+  });
+
+  it('leans the lane less where the notes are busier', () => {
+    const lean = (perBeat: number) => {
+      const beat = 500;
+      const notes = fill(0, 16, perBeat, beat);
+      const s = structureOf({ notes, lanes: keys4, timing: timingAt(120), sections: [section('verse', 0, 8, 0.5), section('verse', 8, 16, 0.5)], durationMs: 32_000 });
+      return Math.abs(sampleShow(planShow(s, { level: 'standard', seed: 3 }), 4000 + 1500, restState()).roll);
+    };
+    expect(lean(8)).toBeLessThan(lean(1));
+    expect(lean(1)).toBeGreaterThan(1);
+  });
+});
+
+describe('what the notes themselves do', () => {
+  it('leans the lane toward a side long note while it is held, as a laser does, and lets go after', () => {
+    const beat = 500;
+    const notes: StageNote[] = [...fill(0, 8, 1, beat, 4, 1), { t: 8000, endT: 10_000, lane: 5 }, { t: 12_000, endT: 14_000, lane: 0 }];
+    const s = structureOf({ notes, lanes: fx6, timing: timingAt(120), sections: [section('verse', 0, 4, 0.5), section('verse', 4, 8, 0.5)], durationMs: 16_000 });
+    const show = planShow(s, { level: 'standard', seed: 3 });
+    const leans = hitsOf(show, 'lean');
+    expect(leans.map((h) => h.dir)).toEqual([1, -1]);
+    // (it starts ahead of the note)
+    expect(leans[0].t).toBeLessThan(8000);
+    const base = (t: number) => sampleShow(planShow(structureOf({ notes: notes.slice(0, -2), lanes: fx6, timing: timingAt(120), sections: [section('verse', 0, 4, 0.5), section('verse', 4, 8, 0.5)], durationMs: 16_000 }), { level: 'standard', seed: 3 }), t, restState()).roll;
+    expect(at(show, 9000).roll - base(9000)).toBeGreaterThan(3);
+    expect(at(show, 13_000).roll - base(13_000)).toBeLessThan(-3);
+    expect(Math.abs(at(show, 11_000).roll - base(11_000))).toBeLessThan(0.01);
+  });
+
+  it('lands a chord harder than a single note', () => {
+    const beat = 500;
+    const single = fill(0, 8, 1, beat);
+    const chords = [...single, { t: 4000, lane: 1 }, { t: 4000, lane: 2 }, { t: 4000, lane: 3 }];
+    const sections = [section('verse', 0, 4, 0.5), section('verse', 4, 8, 0.5)];
+    const plan = (notes: StageNote[]) => planShow(structureOf({ notes, lanes: keys4, timing: timingAt(120), sections, durationMs: 16_000 }), { level: 'standard', seed: 3 });
+    expect(hitsOf(plan(chords), 'shake').some((h) => h.t === 4000)).toBe(true);
+    expect(hitsOf(plan(single), 'shake').some((h) => h.t === 4000)).toBe(false);
+  });
+});
+
+describe('a move the one before it left no room for', () => {
+  /** Whether a track jumps to another value in no time between `t0` and `t1` (a step it was not asked for). */
+  const jumps = (show: Show, track: (typeof TRACKS)[number], t0: number, t1: number): number[] =>
+    show.tracks[track].flatMap((k, i, keys) => (i > 0 && k.ease === 'step' && k.t >= t0 && k.t <= t1 && Math.abs(k.v - keys[i - 1].v) > 1e-9 ? [k.t] : []));
+
+  it('a quiet scene of one long bar leans one way and does not flip at its end', () => {
+    // 40 BPM: a bar is 6 s. A bridge of one bar between two verses.
+    const beat = 1500;
+    const bar = 6000;
+    const sections = [section('verse', 0, 4, 0.6), section('bridge', 4, 5, 0.2), section('verse', 5, 9, 0.6)];
+    const notes = [...fill(0, 4, 2, beat), ...fill(4, 5, 1, beat), ...fill(5, 9, 2, beat)];
+    const s = structureOf({ notes, lanes: keys4, timing: timingAt(40), sections, durationMs: 9 * bar });
+    expect(s.scenes[1]).toMatchObject({ kind: 'break', t0: 4 * bar, t1: 5 * bar });
+    const show = planShow(s, { level: 'high', seed: 7 });
+    expect(jumps(show, 'roll', 4 * bar, 5 * bar + 1)).toEqual([]);
+  });
+
+  it('takes a moment all the same: the bars of an intro of one bar open, they do not snap', () => {
+    // a quiet first phrase read off the notes after a busy pickup makes no such scene; the sections can: a
+    // one-bar intro after a verse (a second "intro" in the song), its look still coming as it ends
+    const beat = 500;
+    const bar = 2000;
+    const sections = [section('verse', 0, 4, 0.8), section('intro', 4, 5, 0.1), section('verse', 5, 9, 0.8)];
+    const notes = [...fill(0, 4, 2, beat), ...fill(5, 9, 2, beat)];
+    const s = structureOf({ notes, lanes: keys4, timing: timingAt(120), sections, durationMs: 9 * bar });
+    const show = planShow(s, { level: 'standard', seed: 7 });
+    expect(jumps(show, 'letterbox', 4 * bar, 9 * bar)).toEqual([]);
+    // (up to the next scene's first beat, which may be a drop with its own burst of colour)
+    for (const track of ['zoom', 'sat', 'glow', 'vignette', 'speed'] as const) expect(jumps(show, track, 4 * bar + 1, 5 * bar - 1), track).toEqual([]);
+  });
+});
+
+describe('a song that goes on after its last note', () => {
+  // a chorus to bar 24 and an outro to bar 30, over notes that stop at the end of bar 19
+  const beat = 500;
+  const bar = 2000;
+  const sections = [section('intro', 0, 4, 0), section('verse', 4, 12, 0.6), section('chorus', 12, 24, 1), section('outro', 24, 30, 0.2)];
+  const notes = [...fill(4, 12, 2, beat), ...fill(12, 20, 4, beat)];
+  const s = structureOf({ notes, lanes: keys4, timing: timingAt(120), sections, durationMs: 30 * bar });
+  const show = planShow(s, { level: 'high', seed: 7 });
+
+  it('performs nothing to an empty lane: after the last note the camera is not hit and no light flashes', () => {
+    const late = show.hits.filter((h) => h.t > s.lastMs + 1);
+    expect(late.length).toBeGreaterThan(0);
+    expect(new Set(late.map((h) => h.kind))).toEqual(new Set(['pulse']));
+    // (while the notes last the chorus has its beat)
+    expect(show.hits.some((h) => h.kind === 'bump' && h.t > 12 * bar && h.t < s.lastMs)).toBe(true);
+  });
+
+  it('a close of less than a bar (the song over soon after a final hit) only comes down: nothing snaps', () => {
+    // the last note on bar 20's line, the song over three beats later
+    const short = structureOf({ notes: [...notes, { t: 20 * bar, lane: 0 }], lanes: keys4, timing: timingAt(120), sections, durationMs: 20 * bar + 3 * beat });
+    expect(short.scenes[short.scenes.length - 1]).toMatchObject({ kind: 'outro', t0: 20 * bar });
+    const closing = planShow(short, { level: 'standard', seed: 7 });
+    for (const track of TRACKS) {
+      // no key after the last note is a step to another value (a jump): each move there takes its time
+      const keys = closing.tracks[track];
+      keys.forEach((k, i) => {
+        if (i === 0 || k.t < 20 * bar || k.ease !== 'step') return;
+        expect(k.v, `${track} at ${k.t}`).toBeCloseTo(keys[i - 1].v, 9);
+      });
+    }
+    // and well after the song (the play's end is still on the screen) the bars are open
+    expect(at(closing, 20 * bar + 10_000).letterbox).toBe(0);
+    expect(at(closing, 20 * bar + 10_000).glow).toBeLessThan(0.2);
+  });
+
+  it('comes down into its close within a bar, stays there, and closes its bars as the song ends', () => {
+    const peak = at(show, 19 * bar);
+    const down = at(show, 21 * bar + 100);
+    expect(peak.glow).toBeGreaterThan(0.6);
+    expect(down.glow).toBeLessThan(0.2);
+    expect(down.sat).toBeLessThan(0.8);
+    expect(down.zoom).toBeLessThan(0);
+    expect(down.backdrop).toBe('drift');
+    expect(down.flash).toBe(0);
+    expect(down.shake).toBe(0);
+    // the same a while on (the song still playing under it), the bars still open
+    const on = at(show, 26 * bar);
+    expect(on.glow).toBeCloseTo(down.glow, 2);
+    expect(on.letterbox).toBe(0);
+    expect(Math.abs(on.roll)).toBeLessThan(3.5);
+    // and the bars close over the last two
+    expect(at(show, 30 * bar - 50).letterbox).toBeGreaterThan(0.8);
+    // every track stays in time order (the close is laid after what came before it, not behind it)
+    for (const track of TRACKS) {
+      const keys = show.tracks[track];
+      for (let i = 1; i < keys.length; i++) expect(keys[i].t, track).toBeGreaterThanOrEqual(keys[i - 1].t);
+    }
+  });
+});

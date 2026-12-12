@@ -22,6 +22,17 @@ export function FilmIcon() {
   );
 }
 
+/** Files put in: an arrow down into a tray. */
+export function DropIcon() {
+  return (
+    <svg className="icon" {...frame}>
+      <path d="M12 3.5v10.5" />
+      <path d="M7.5 9.8L12 14.3l4.5-4.5" />
+      <path d="M4 15.5v4.5h16v-4.5" />
+    </svg>
+  );
+}
+
 /** A favourite: hollow, or filled once it is one. */
 export function StarIcon({ filled = false }: { filled?: boolean }) {
   return (

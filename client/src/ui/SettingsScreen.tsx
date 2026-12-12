@@ -37,6 +37,7 @@ import {
   withCovers,
   withPlayKey,
   type BgaQuality,
+  type StageFx,
   type DisplayMode,
   type HitEffectSize,
   type JudgePosition,
@@ -85,7 +86,7 @@ const TABS: [SettingsTab, string, string][] = [
   ['speed', '속도·커버', '움직이는 미리보기에 바로 보입니다'],
   ['gear', '기어', '움직이는 미리보기에 바로 보입니다'],
   ['notes', '노트', '모양과 레인마다의 색 · 미리보기에 바로 보입니다'],
-  ['fx', '연출·배경', '화면 모드, 카메라 연출, 타격 효과와 플레이 배경'],
+  ['fx', '연출·배경', '화면 모드, 스테이지·카메라 연출, 타격 효과와 플레이 배경'],
   ['sound', '소리', '음악과 효과음'],
   ['keys', '키 설정', '레인의 키와 플레이 중 키'],
   ['pad', '게임패드', '레인, 플레이 중 버튼, 전용 컨트롤러의 메뉴 버튼'],
@@ -707,6 +708,32 @@ export function SettingsScreen({
         <>
           <DisplayModeRow {...row} settings={settings} onSettingsChange={onSettingsChange} />
           <GraphicsModeRows {...row} />
+          <Choice
+            {...row}
+            label="스테이지 연출"
+            testId="opt-stage-fx"
+            value={settings.stageFx}
+            defaultValue={d.stageFx}
+            options={
+              [
+                ['off', '끔'],
+                ['low', '약하게'],
+                ['standard', '보통'],
+                ['high', '강하게'],
+              ] as [StageFx, string][]
+            }
+            onChange={(v) => set('stageFx', v)}
+            help="곡의 구간(후렴·빌드업·브레이크)과 노트를 읽어 카메라와 화면 전체 효과, 배경을 곡마다 자동으로 연출합니다. 판정선은 늘 제자리에 있고, 트랙이 한 바퀴 도는 큰 연출(강하게)은 노트가 없는 틈에만 나옵니다. 끄면 채보에 든 카메라 신호만 씁니다."
+          />
+          <Toggle
+            {...row}
+            label="스테이지 배경"
+            testId="opt-stage-backdrop"
+            value={settings.stageBackdrop}
+            defaultValue={d.stageBackdrop}
+            onChange={(v) => set('stageBackdrop', v)}
+            help="곡 그림으로 만든 움직이는 배경입니다(스테이지 연출이 켜져 있을 때). 박자에 맞춰 뛰고 구간마다 모습이 바뀝니다. 배경 영상이 있는 곡은 영상이 나옵니다. 끄면 곡 그림이 흐리게 깔립니다."
+          />
           <NumberOption
             {...row}
             label="카메라 연출"
@@ -719,7 +746,7 @@ export function SettingsScreen({
             bigStep={0.5}
             format={(v) => (v === 0 ? '끔' : pct(v))}
             onChange={(v) => set('cameraFx', v)}
-            help="드롭·후렴에서 트랙이 기울고 줌합니다 (SDVX식). 판정선은 제자리에 있습니다."
+            help="트랙이 기울고 줌하는 세기입니다(스테이지 연출의 카메라, 끄면 채보의 카메라 신호). 0이면 카메라는 움직이지 않고 빛과 배경만 연출합니다. 판정선은 제자리에 있습니다."
           />
           <Choice
             {...row}
@@ -745,7 +772,7 @@ export function SettingsScreen({
             value={settings.reducedFlash}
             defaultValue={d.reducedFlash}
             onChange={(v) => set('reducedFlash', v)}
-            help="타격 효과·FEVER·카메라 연출을 약하게 하고, 기어의 불빛과 판정선의 일렁임은 깜빡이지 않고 천천히 오르내리게 합니다."
+            help="타격 효과·FEVER·카메라 연출을 약하게 하고, 스테이지 연출의 번쩍임을 아주 옅게 줄이고 색 번짐·반전은 없앱니다. 기어의 불빛과 판정선의 일렁임은 깜빡이지 않고 천천히 오르내리게 합니다."
           />
           <NumberOption
             {...row}
@@ -827,7 +854,16 @@ export function SettingsScreen({
             bigStep={0.25}
             format={pct}
             onChange={(v) => set('sfxVolume', v)}
-            help="타격음의 크기입니다."
+            help="타격음과 메뉴 소리의 크기입니다."
+          />
+          <Toggle
+            {...row}
+            label="메뉴 소리"
+            testId="opt-ui-sound"
+            value={settings.uiSound}
+            defaultValue={d.uiSound}
+            onChange={(v) => set('uiSound', v)}
+            help="메뉴에서 커서를 옮기거나 값을 바꾸고, 화면에 들어가고 나올 때 짧은 소리를 냅니다. 크기는 효과음을 따릅니다. 플레이 중에는 나지 않습니다."
           />
           <Toggle {...row} label="타격음" testId="opt-hit-sound" value={settings.hitSound} defaultValue={d.hitSound} onChange={(v) => set('hitSound', v)} help="키를 누를 때 짧은 소리를 냅니다." />
           <Toggle
@@ -838,6 +874,15 @@ export function SettingsScreen({
             defaultValue={d.keysound}
             onChange={(v) => set('keysound', v)}
             help="생성 채보의 노트마다 그 노트가 따라가는 악기 소리를 붙여, 치면 그 소리가 나고 놓치면 빠집니다 (가져온 BMS·bmson은 항상 원래 키음)."
+          />
+          <Toggle
+            {...row}
+            label="FX 사운드"
+            testId="opt-fx-sound"
+            value={settings.fxSound}
+            defaultValue={d.fxSound}
+            onChange={(v) => set('fxSound', v)}
+            help="4K+FX·6K+FX에서 FX 롱노트를 누르고 있는 동안 곡에 효과가 걸립니다. 왼쪽 FX는 필터(소리가 닫혔다 열림), 오른쪽 FX는 짧으면 리트리거(같은 마디 조각 반복), 길면 게이트(박자에 맞춰 끊김)입니다. 놓치거나 떼면 곧바로 원래 소리로 돌아옵니다."
           />
         </>
       );

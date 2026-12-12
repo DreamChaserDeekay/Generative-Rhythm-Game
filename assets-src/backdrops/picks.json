@@ -1,0 +1,242 @@
+{
+ "bokeh": {
+  "try": 1,
+  "tries": 1,
+  "model": "gemini-nano-banana-3",
+  "aspect": "1:1",
+  "size": "1K",
+  "prompt": "A square abstract picture, used as a texture behind a rhythm game's play field. The game mirrors it, tiles it, bends it into a tunnel and turns its colours, so it must work as a texture:\n- no subject and no single centre of attention: detail of the same richness everywhere, right up to all four edges;\n- shapes at several scales at once: a few large ones, many middle-sized ones, a great many fine ones;\n- about half of the picture dark (near black), the rest glowing with rich, saturated colour; strong contrast between neighbours;\n- crisp and finely detailed, like a photograph taken with a very good lens; no blur over the whole picture, no noise, no film grain.\nNo text, no letters, no numbers, no symbols, no logo, no watermark, no signature, no frame, no border, no vignette. No people, no faces, no hands, no animals, no buildings, no vehicles, no instruments, no recognizable objects of any kind, no horizon, no ground.\n\nWhat it shows: points of light at night far out of focus. Hundreds of glowing discs of light of many sizes: a few very large, faint and translucent ones overlapping one another, many middle-sized ones with a slightly brighter rim, and a great many small sharp bright ones, scattered over the whole picture with no pattern; thin short streaks of light here and there between them. Colours: hot magenta, electric cyan and a little warm amber, on a deep navy black.",
+  "made": "2026-12-11 02:41:33 +0000",
+  "bytes": 714620,
+  "sha256": "0c11b2f856cf4c4d400ca46d14fac30bcf7fc6714908f424f9a4fe6bd91420b6",
+  "usage": {
+   "promptTokenCount": 314,
+   "candidatesTokenCount": 1120,
+   "totalTokenCount": 3165,
+   "trafficType": "ON_DEMAND",
+   "promptTokensDetails": [
+    {
+     "modality": "TEXT",
+     "tokenCount": 314
+    }
+   ],
+   "candidatesTokensDetails": [
+    {
+     "modality": "IMAGE",
+     "tokenCount": 1120
+    }
+   ],
+   "thoughtsTokenCount": 1731
+  }
+ },
+ "aurora": {
+  "try": 1,
+  "tries": 1,
+  "model": "gemini-nano-banana-3",
+  "aspect": "1:1",
+  "size": "1K",
+  "prompt": "A square abstract picture, used as a texture behind a rhythm game's play field. The game mirrors it, tiles it, bends it into a tunnel and turns its colours, so it must work as a texture:\n- no subject and no single centre of attention: detail of the same richness everywhere, right up to all four edges;\n- shapes at several scales at once: a few large ones, many middle-sized ones, a great many fine ones;\n- about half of the picture dark (near black), the rest glowing with rich, saturated colour; strong contrast between neighbours;\n- crisp and finely detailed, like a photograph taken with a very good lens; no blur over the whole picture, no noise, no film grain.\nNo text, no letters, no numbers, no symbols, no logo, no watermark, no signature, no frame, no border, no vignette. No people, no faces, no hands, no animals, no buildings, no vehicles, no instruments, no recognizable objects of any kind, no horizon, no ground.\n\nWhat it shows: curtains of aurora light. Several luminous ribbons fold and flow across the whole picture in long, crossing S-curves, from every edge to every edge; inside each ribbon, fine parallel rays stand close together like the threads of a curtain; between the ribbons, a dark sky with a great many small sharp stars. Colours: emerald green, teal and violet, on a near-black blue.",
+  "made": "2026-12-11 02:42:03 +0000",
+  "bytes": 740234,
+  "sha256": "3301562a142a10d0ce29f25ccc0ce077982739aaa421c2faebe973b8df547b81",
+  "usage": {
+   "promptTokenCount": 300,
+   "candidatesTokenCount": 1120,
+   "totalTokenCount": 2296,
+   "trafficType": "ON_DEMAND",
+   "promptTokensDetails": [
+    {
+     "modality": "TEXT",
+     "tokenCount": 300
+    }
+   ],
+   "candidatesTokensDetails": [
+    {
+     "modality": "IMAGE",
+     "tokenCount": 1120
+    }
+   ],
+   "thoughtsTokenCount": 876
+  }
+ },
+ "liquid": {
+  "try": 1,
+  "tries": 1,
+  "model": "gemini-nano-banana-3",
+  "aspect": "1:1",
+  "size": "1K",
+  "prompt": "A square abstract picture, used as a texture behind a rhythm game's play field. The game mirrors it, tiles it, bends it into a tunnel and turns its colours, so it must work as a texture:\n- no subject and no single centre of attention: detail of the same richness everywhere, right up to all four edges;\n- shapes at several scales at once: a few large ones, many middle-sized ones, a great many fine ones;\n- about half of the picture dark (near black), the rest glowing with rich, saturated colour; strong contrast between neighbours;\n- crisp and finely detailed, like a photograph taken with a very good lens; no blur over the whole picture, no noise, no film grain.\nNo text, no letters, no numbers, no symbols, no logo, no watermark, no signature, no frame, no border, no vignette. No people, no faces, no hands, no animals, no buildings, no vehicles, no instruments, no recognizable objects of any kind, no horizon, no ground.\n\nWhat it shows: iridescent liquid seen from straight above. Thick, glossy, marbled swirls of liquid metal and oil-film colour: tight curls, wide slow bends, thin veins drawn out long, small round cells where two colours meet; sharp bright highlights run along the folds, and the hollows between them fall to near black. Colours: holographic pink, turquoise, deep blue and gold.",
+  "made": "2026-12-11 02:42:05 +0000",
+  "bytes": 1278156,
+  "sha256": "f22a32271bd4c3c59add58b2d206d37aad130d8a30215c744c91e9020454ee7d",
+  "usage": {
+   "promptTokenCount": 296,
+   "candidatesTokenCount": 1120,
+   "totalTokenCount": 2636,
+   "trafficType": "ON_DEMAND",
+   "promptTokensDetails": [
+    {
+     "modality": "TEXT",
+     "tokenCount": 296
+    }
+   ],
+   "candidatesTokensDetails": [
+    {
+     "modality": "IMAGE",
+     "tokenCount": 1120
+    }
+   ],
+   "thoughtsTokenCount": 1220
+  }
+ },
+ "crystal": {
+  "try": 1,
+  "tries": 1,
+  "model": "gemini-nano-banana-3",
+  "aspect": "1:1",
+  "size": "1K",
+  "prompt": "A square abstract picture, used as a texture behind a rhythm game's play field. The game mirrors it, tiles it, bends it into a tunnel and turns its colours, so it must work as a texture:\n- no subject and no single centre of attention: detail of the same richness everywhere, right up to all four edges;\n- shapes at several scales at once: a few large ones, many middle-sized ones, a great many fine ones;\n- about half of the picture dark (near black), the rest glowing with rich, saturated colour; strong contrast between neighbours;\n- crisp and finely detailed, like a photograph taken with a very good lens; no blur over the whole picture, no noise, no film grain.\nNo text, no letters, no numbers, no symbols, no logo, no watermark, no signature, no frame, no border, no vignette. No people, no faces, no hands, no animals, no buildings, no vehicles, no instruments, no recognizable objects of any kind, no horizon, no ground.\n\nWhat it shows: the inside of a cut gemstone seen very close. Hundreds of flat, sharp-edged facets of many sizes at many angles, each catching the light differently: some bright, some deep and dark; thin bright lines along their edges, tiny star-like sparkles at some corners, and narrow rainbow-coloured refractions in a few. Colours: sapphire blue, violet and icy white with small prismatic glints, the deep facets near black.",
+  "made": "2026-12-11 02:42:21 +0000",
+  "bytes": 1071457,
+  "sha256": "db3b48d3c23c389975d80ea41fe9d57844f3c960abc320a3b41519057cd7b6f0",
+  "usage": {
+   "promptTokenCount": 309,
+   "candidatesTokenCount": 1120,
+   "totalTokenCount": 4829,
+   "trafficType": "ON_DEMAND",
+   "promptTokensDetails": [
+    {
+     "modality": "TEXT",
+     "tokenCount": 309
+    }
+   ],
+   "candidatesTokensDetails": [
+    {
+     "modality": "IMAGE",
+     "tokenCount": 1120
+    }
+   ],
+   "thoughtsTokenCount": 3400
+  }
+ },
+ "lasers": {
+  "try": 1,
+  "tries": 1,
+  "model": "gemini-nano-banana-3",
+  "aspect": "1:1",
+  "size": "1K",
+  "prompt": "A square abstract picture, used as a texture behind a rhythm game's play field. The game mirrors it, tiles it, bends it into a tunnel and turns its colours, so it must work as a texture:\n- no subject and no single centre of attention: detail of the same richness everywhere, right up to all four edges;\n- shapes at several scales at once: a few large ones, many middle-sized ones, a great many fine ones;\n- about half of the picture dark (near black), the rest glowing with rich, saturated colour; strong contrast between neighbours;\n- crisp and finely detailed, like a photograph taken with a very good lens; no blur over the whole picture, no noise, no film grain.\nNo text, no letters, no numbers, no symbols, no logo, no watermark, no signature, no frame, no border, no vignette. No people, no faces, no hands, no animals, no buildings, no vehicles, no instruments, no recognizable objects of any kind, no horizon, no ground.\n\nWhat it shows: beams of coloured light in thin haze. Dozens of thin, perfectly straight beams and a few wide, soft shafts of light cross one another at many different angles over the whole picture, some sharp and near, some faint and far; thin smoke drifts through them and shows in the light; small bright points where beams cross. Colours: red, electric blue and white, on black.",
+  "made": "2026-12-11 02:42:21 +0000",
+  "bytes": 815160,
+  "sha256": "a11e8e48ab8d59b5554aea8e81a3ec3b21de402196cc14341775860483ada9b5",
+  "usage": {
+   "promptTokenCount": 299,
+   "candidatesTokenCount": 1120,
+   "totalTokenCount": 2785,
+   "trafficType": "ON_DEMAND",
+   "promptTokensDetails": [
+    {
+     "modality": "TEXT",
+     "tokenCount": 299
+    }
+   ],
+   "candidatesTokensDetails": [
+    {
+     "modality": "IMAGE",
+     "tokenCount": 1120
+    }
+   ],
+   "thoughtsTokenCount": 1366
+  }
+ },
+ "nebula": {
+  "try": 1,
+  "tries": 1,
+  "model": "gemini-nano-banana-3",
+  "aspect": "1:1",
+  "size": "1K",
+  "prompt": "A square abstract picture, used as a texture behind a rhythm game's play field. The game mirrors it, tiles it, bends it into a tunnel and turns its colours, so it must work as a texture:\n- no subject and no single centre of attention: detail of the same richness everywhere, right up to all four edges;\n- shapes at several scales at once: a few large ones, many middle-sized ones, a great many fine ones;\n- about half of the picture dark (near black), the rest glowing with rich, saturated colour; strong contrast between neighbours;\n- crisp and finely detailed, like a photograph taken with a very good lens; no blur over the whole picture, no noise, no film grain.\nNo text, no letters, no numbers, no symbols, no logo, no watermark, no signature, no frame, no border, no vignette. No people, no faces, no hands, no animals, no buildings, no vehicles, no instruments, no recognizable objects of any kind, no horizon, no ground.\n\nWhat it shows: a cloud of glowing gas and dust in space. Billowing luminous clouds with dark lanes of dust winding through them, long filaments, bright knots and hollow bubbles; thousands of tiny sharp stars over all of it and a few brighter ones. Colours: orange, teal and purple, on black.",
+  "made": "2026-12-11 02:42:21 +0000",
+  "bytes": 937077,
+  "sha256": "f7186f8eda93686b8559f8c49d9e396b178871fdd141b2af14442a62d4e16083",
+  "usage": {
+   "promptTokenCount": 280,
+   "candidatesTokenCount": 1120,
+   "totalTokenCount": 2524,
+   "trafficType": "ON_DEMAND",
+   "promptTokensDetails": [
+    {
+     "modality": "TEXT",
+     "tokenCount": 280
+    }
+   ],
+   "candidatesTokensDetails": [
+    {
+     "modality": "IMAGE",
+     "tokenCount": 1120
+    }
+   ],
+   "thoughtsTokenCount": 1124
+  }
+ },
+ "ink": {
+  "try": 1,
+  "tries": 1,
+  "model": "gemini-nano-banana-3",
+  "aspect": "1:1",
+  "size": "1K",
+  "prompt": "A square abstract picture, used as a texture behind a rhythm game's play field. The game mirrors it, tiles it, bends it into a tunnel and turns its colours, so it must work as a texture:\n- no subject and no single centre of attention: detail of the same richness everywhere, right up to all four edges;\n- shapes at several scales at once: a few large ones, many middle-sized ones, a great many fine ones;\n- about half of the picture dark (near black), the rest glowing with rich, saturated colour; strong contrast between neighbours;\n- crisp and finely detailed, like a photograph taken with a very good lens; no blur over the whole picture, no noise, no film grain.\nNo text, no letters, no numbers, no symbols, no logo, no watermark, no signature, no frame, no border, no vignette. No people, no faces, no hands, no animals, no buildings, no vehicles, no instruments, no recognizable objects of any kind, no horizon, no ground.\n\nWhat it shows: coloured ink blooming in dark water. Plumes and curling tendrils of dense pigment unfold in every direction over the whole picture: mushroom-like blooms, thin threads trailing off them, fine feathery edges, soft veils where the ink has thinned; some plumes are lit from behind and glow. Colours: crimson, indigo and gold, in near-black water.",
+  "made": "2026-12-11 02:42:21 +0000",
+  "bytes": 999543,
+  "sha256": "431714b1562b18b61ea5230777a28b332b5dbf81bca91668b874b23695f99f77",
+  "usage": {
+   "promptTokenCount": 296,
+   "candidatesTokenCount": 1120,
+   "totalTokenCount": 2500,
+   "trafficType": "ON_DEMAND",
+   "promptTokensDetails": [
+    {
+     "modality": "TEXT",
+     "tokenCount": 296
+    }
+   ],
+   "candidatesTokensDetails": [
+    {
+     "modality": "IMAGE",
+     "tokenCount": 1120
+    }
+   ],
+   "thoughtsTokenCount": 1084
+  }
+ },
+ "neon": {
+  "try": 1,
+  "tries": 1,
+  "model": "gemini-nano-banana-3",
+  "aspect": "1:1",
+  "size": "1K",
+  "prompt": "A square abstract picture, used as a texture behind a rhythm game's play field. The game mirrors it, tiles it, bends it into a tunnel and turns its colours, so it must work as a texture:\n- no subject and no single centre of attention: detail of the same richness everywhere, right up to all four edges;\n- shapes at several scales at once: a few large ones, many middle-sized ones, a great many fine ones;\n- about half of the picture dark (near black), the rest glowing with rich, saturated colour; strong contrast between neighbours;\n- crisp and finely detailed, like a photograph taken with a very good lens; no blur over the whole picture, no noise, no film grain.\nNo text, no letters, no numbers, no symbols, no logo, no watermark, no signature, no frame, no border, no vignette. No people, no faces, no hands, no animals, no buildings, no vehicles, no instruments, no recognizable objects of any kind, no horizon, no ground.\n\nWhat it shows: trails of neon light. Many glowing lines of light drawn in smooth loops, wide arcs, tight zigzags and bundles of parallel bands that cross one another over the whole picture, from every edge to every edge; each line has a thin white-hot core and a soft coloured glow round it; some are thick and near, many thin and far. Colours: cyan, magenta and yellow, on black.",
+  "made": "2026-12-11 02:43:36 +0000",
+  "bytes": 1381548,
+  "sha256": "6a9d861316d574d987d994149c9a47364902d782b5b6b3fef89011c789ee9d21",
+  "usage": {
+   "promptTokenCount": 304,
+   "candidatesTokenCount": 1120,
+   "totalTokenCount": 3026,
+   "trafficType": "ON_DEMAND",
+   "promptTokensDetails": [
+    {
+     "modality": "TEXT",
+     "tokenCount": 304
+    }
+   ],
+   "candidatesTokensDetails": [
+    {
+     "modality": "IMAGE",
+     "tokenCount": 1120
+    }
+   ],
+   "thoughtsTokenCount": 1602
+  }
+ }
+}

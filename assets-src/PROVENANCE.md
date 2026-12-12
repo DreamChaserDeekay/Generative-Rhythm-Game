@@ -3164,3 +3164,38 @@
   > The attached picture shows the dots of an LED dot-matrix panel, as a commercial PC keyboard rhythm game draws them now in flat code-drawn graphics, for a lane whose colour is a light neutral grey: its side notes are rows of these dots laid over the key lanes. Top row: six LED dots lit (bright). Bottom row: six LED dots dim (unlit, faint).
   >
   > Draw this same sheet again as production game art at the finish level of a top commercial rhythm game: the SAME layout, each dot at the same place and size, perfectly round. Make each a real LED dot seen straight on: a small domed lens with a crisp rim, the lit ones glowing near white in the middle with a tight soft glow just round the lens, the dim ones a dark, faintly visible lens with a small glint. All six of a row alike. Keep how bright each row is: the lit row bright, the dim row faint. Add nothing: no panel, grid lines or housing between the dots; the black between them stays black.
+
+## 재킷 없는 곡의 무대 배경 그림 (`backdrops/`, 2026-12-11)
+
+사용자: "필요에 따라 gemini api를 통한 nano banana 3를 활용해서 에셋 생성을 해도 무방해"(UI/UX 검수와 차별화된 플레이 경험 작업을 두고, 2026-12-11). 플레이 중의 스테이지 배경(`client/src/stage/backdrop.ts`)은 곡의 재킷으로 만드는데, 재킷이 없는 곡은 곡 번호에서 얻은 색의 흐린 빛 얼룩 14개로 만들어 어둡고 밋밋했습니다. 그런 곡이 대신 쓰는 그림 8장입니다. 배경이 그림을 접고(만화경), 터널 벽으로 말고, 유리판으로 잘라 쓰므로 모두 주제가 없는 추상 그림(빛 · 기체 · 액체 · 유리)입니다.
+
+- 모델: Vertex AI `gemini-nano-banana-3`(사용자의 `GOOGLE_API_KEY`), 1:1 · 1K. 사용자가 말한 "nano banana 3"입니다(그 전 에셋은 `gemini-nano-banana-2.1`).
+- 만드는 도구: `scripts/assets/make_backdrops.py make <이름>`(받은 그대로는 `assets-src/backdrops/_tries/`에 두고 저장소에는 넣지 않음) → `pick <이름> <번호>`가 고른 것을 1024×1024 JPEG(품질 92, 색 정보 줄이지 않음)으로 `assets-src/backdrops/`에 저장하고 `picks.json`에 그 생성의 프롬프트 전문 · 사용량 · 받은 파일의 SHA-256을 적음.
+- 게임 그림: `scripts/assets/build_backdrops.py` → `client/public/backdrops/<이름>.webp`(640×640, 품질 82, 8장 합계 약 730KB). 크기만 줄입니다. 이름 목록은 `client/src/stage/housePictures.ts`에 있고, `housePictures.test.ts`가 목록과 파일이 서로 맞는지 봅니다.
+- 게임에서: 곡 번호로 8장 중 하나를 고르고, 색상을 곡 번호에 따라 −60° ~ +60°(30° 단위)로 돌려 씁니다(같은 그림을 쓰는 두 곡이 같아 보이지 않게). 돌린 그림에서 곡의 색(섬광 · 빛줄기 · 물들임)도 읽습니다. 더 멀리 돌리면 짙은 파랑이 어두운 노랑(흙빛)이 되어 ±60°에서 멈췄습니다.
+- 프롬프트에 그림은 하나도 보내지 않았습니다. 게임 · 회사 · 작가 이름 없이 말로만 묘사했습니다(전문은 `make_backdrops.py`와 `backdrops/picks.json`).
+- 생성 8회(8종을 한 번씩), 합계 23,761토큰. 모두 첫 시도를 골랐습니다(글자 · 사물 · 인물 없음, 네 가장자리까지 무늬가 고름). 그 밖에 할당량 초과(429)로 거절된 요청이 2회 있었고(`neon`), 그림은 오지 않았습니다.
+
+| 파일 | 무엇 | 고른 것 / 시도 | 요청 → 저장 | 토큰 | 받은 파일 SHA-256 |
+|---|---|---|---|---|---|
+| `backdrops/aurora.jpg` | 오로라의 빛 띠와 별 | 1 / 1 | 1:1 · 1K → 1024×1024 | 2296 | `3301562a142a10d0…` |
+| `backdrops/bokeh.jpg` | 초점이 나간 밤의 불빛(크고 작은 빛망울) | 1 / 1 | 1:1 · 1K → 1024×1024 | 3165 | `0c11b2f856cf4c4d…` |
+| `backdrops/crystal.jpg` | 깎은 보석의 안쪽(크고 작은 면) | 1 / 1 | 1:1 · 1K → 1024×1024 | 4829 | `db3b48d3c23c3899…` |
+| `backdrops/ink.jpg` | 어두운 물속에 피어나는 잉크 | 1 / 1 | 1:1 · 1K → 1024×1024 | 2500 | `431714b1562b18b6…` |
+| `backdrops/lasers.jpg` | 옅은 연기 속을 가로지르는 빛줄기 | 1 / 1 | 1:1 · 1K → 1024×1024 | 2785 | `a11e8e48ab8d59b5…` |
+| `backdrops/liquid.jpg` | 무지갯빛 액체 금속의 마블링 | 1 / 1 | 1:1 · 1K → 1024×1024 | 2636 | `f22a32271bd4c3c5…` |
+| `backdrops/nebula.jpg` | 빛나는 성운과 먼지 띠, 별 | 1 / 1 | 1:1 · 1K → 1024×1024 | 2524 | `f7186f8eda93686b…` |
+| `backdrops/neon.jpg` | 네온 빛의 궤적(고리 · 호 · 지그재그) | 1 / 1 | 1:1 · 1K → 1024×1024 | 3026 | `6a9d861316d574d9…` |
+
+### 공통 프롬프트
+
+각 그림의 설명 앞에 붙습니다:
+
+  > A square abstract picture, used as a texture behind a rhythm game's play field. The game mirrors it, tiles it, bends it into a tunnel and turns its colours, so it must work as a texture:
+  > - no subject and no single centre of attention: detail of the same richness everywhere, right up to all four edges;
+  > - shapes at several scales at once: a few large ones, many middle-sized ones, a great many fine ones;
+  > - about half of the picture dark (near black), the rest glowing with rich, saturated colour; strong contrast between neighbours;
+  > - crisp and finely detailed, like a photograph taken with a very good lens; no blur over the whole picture, no noise, no film grain.
+  > No text, no letters, no numbers, no symbols, no logo, no watermark, no signature, no frame, no border, no vignette. No people, no faces, no hands, no animals, no buildings, no vehicles, no instruments, no recognizable objects of any kind, no horizon, no ground.
+  >
+  > What it shows: (그림마다 다른 설명, `make_backdrops.py`의 `PICTURES`)

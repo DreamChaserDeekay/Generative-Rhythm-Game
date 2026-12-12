@@ -127,7 +127,7 @@ describe('the sources', () => {
   it('paint a canvas of the page again when it is handed back empty', () => {
     // every file that puts a painted canvas in the page watches for it (keepPainted or whenRestored);
     // PlayBackground's spectrum and the editor's view are named above
-    const shown = ['ui/Hud.ts', 'ui/songArt.tsx', 'ui/PlayBackground.ts', 'ui/ChartMinimap.tsx', 'ui/AnalysisView.tsx', 'ui/EditorScreen.tsx'];
+    const shown = ['ui/Hud.ts', 'ui/songArt.tsx', 'ui/PlayBackground.ts', 'ui/ChartMinimap.tsx', 'ui/AnalysisView.tsx', 'ui/EditorScreen.tsx', 'stage/layers.ts'];
     for (const path of shown) {
       const file = all.find((f) => f.path === path);
       expect(file, path).toBeDefined();
@@ -136,8 +136,12 @@ describe('the sources', () => {
     // the other canvases of the page are the track's (WebGL: the renderer's own, which three.js sets up
     // again when its context is given back); a file that comes with a canvas must be put in one of the two lists
     const tracks = ['ui/CalibrationScreen.tsx', 'ui/ChartStage.tsx', 'ui/GearPreview.tsx', 'ui/PlayScreen.tsx'];
+    // and the stage's backdrop: WebGL of its own, drawn afresh every frame, which sets itself up again when its
+    // context is given back (its picture is kept on a canvas off the page: paintCanvas)
+    const own = ['stage/backdrop.ts'];
+    for (const path of own) expect(all.find((f) => f.path === path)!.text, path).toMatch(/webglcontextrestored/);
     const withCanvas = all.filter(({ path, text }) => !path.startsWith('render/') && (/<canvas\b/.test(text) || /createElement\(\s*['"]canvas['"]/.test(text))).map(({ path }) => path);
-    expect(withCanvas.sort()).toEqual([...shown, ...tracks].sort());
+    expect(withCanvas.sort()).toEqual([...shown, ...tracks, ...own].sort());
     for (const path of tracks) expect(all.find((f) => f.path === path)!.text, path).toMatch(/new TrackRenderer\(|canvas: canvasRef\.current/);
   });
 });

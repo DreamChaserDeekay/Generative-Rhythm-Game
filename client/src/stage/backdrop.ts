@@ -1,0 +1,597 @@
+import { context2d, paintCanvas, type PaintCanvas } from '../render/paintCanvas';
+import { filterSat } from './layers';
+import { housePicture } from './housePictures';
+import { cssColor, paletteOf, seededPalette, turnHue, type Palette } from './palette';
+import type { StageState } from './sample';
+import { BACKDROPS } from './show';
+
+/**
+ * The stage's backdrop: a moving picture behind the lane, made of the song's own jacket, in the scene the show
+ * calls for (show.ts BackdropScene). Every song has its own (its jacket's picture and colours), and it moves
+ * with the music: it flows at the pace the show sets, beats with the beat, dims for a breath before a drop,
+ * leans a little with the lane. A drop throws light out of the lane's far end, along the lane's own lines
+ * (the backdrop is drawn round that point, so the light sits with the lane however the camera has it).
+ * A song with no jacket has one of the stage's house pictures in its place (housePictures.ts), its colours turned
+ * by the song's number: "the jacket" below is that picture then.
+ *
+ *   drift    the jacket's colours as a soft field, flowing slowly, two slow lights in the song's colours
+ *   kaleido  the jacket folded round the lane's far end, turning
+ *   tunnel   the jacket as the walls of a tunnel the lane flies through, rings of light coming up it
+ *   prism    the jacket in slanted panes of glass, sliding past each other, their colours apart on the beat
+ *
+ * Drawn with WebGL on a small canvas of its own, stretched over the screen (a backdrop is soft: it needs no
+ * more than BACKDROP_PX across, and costs the graphics card a fraction of what the lane does). One program,
+ * one picture, one triangle a frame. A browser without WebGL 2 has no backdrop (`ok` false): the jacket's
+ * still field stays, as before. After a loss of the graphics the canvas sets itself up again when its context
+ * is given back.
+ *
+ * It never costs the lane its frames. Where the frames come slowly (PaceWatch) it is drawn smaller and less often
+ * (QUALITIES), and where its smallest is still too much it goes: the jacket's still field is the background again
+ * for the rest of the play (`onOff`). The next play of this run of the app begins a step better than the last one
+ * ended, not at its best again. Where the browser draws without a graphics card there is none at all (a second
+ * picture drawn by the processor halves the lane's frames however small it is): `ok` is false from the start.
+ */
+export interface BackdropOptions {
+  /** The jacket (null: the song has none: one of the stage's house pictures stands in, by the song's number). */
+  coverUrl: string | null;
+  /** The song's number: its colours where the jacket gives none, and where its backdrop starts. */
+  seed: number;
+  /** 배경 밝기 (0..1). */
+  brightness: number;
+  /** Told the song's colours once its jacket is read (and at once, from its number, before that). */
+  onPalette?: (palette: Palette) => void;
+  /** Told when it has had to go (the frames stayed slow at its smallest, or there is no graphics card): it draws no more. */
+  onOff?: () => void;
+  /**
+   * Drawn whatever the frames' pace, and without a graphics card too (at its smallest there): for a look at it by
+   * itself (the tests, a capture). A play never asks for this.
+   */
+  always?: boolean;
+}
+
+/** The canvas is this many pixels across at most, and the jacket's picture this many a side. */
+export const BACKDROP_PX = 960;
+const PICTURE_PX = 512;
+/** The palette is read off a copy of the jacket this small. */
+const SWATCH_PX = 24;
+/** How much of the lane's lean the backdrop takes. */
+const LEAN_SHARE = 0.6;
+/** How the backdrop is drawn, from its best down: how many pixels across at most, and every how many frames. */
+export const QUALITIES = [
+  { px: BACKDROP_PX, every: 1 },
+  { px: 640, every: 2 },
+  { px: 384, every: 3 },
+] as const;
+/** Frames this far apart (ms, on average) for this long (ms) take the backdrop down a step. */
+const SLOW_GAP_MS = 28;
+const SLOW_FOR_MS = 2000;
+/** A renderer by one of these names draws without a graphics card. */
+const SOFTWARE = /swiftshader|llvmpipe|software|basic render/i;
+
+/**
+ * Whether frames `gapMs` apart on average are too slow for the backdrop as it is drawn. `paceMs`: the shortest
+ * gap between two frames the play has had, which is the screen's own pace (a screen of 30 pictures a second gives
+ * no frame sooner than 33 ms: frames at its pace are not slow ones, and a smaller backdrop would not bring more).
+ */
+export function tooSlow(gapMs: number, paceMs = 0): boolean {
+  return gapMs > Math.max(SLOW_GAP_MS, PACE_SHARE * paceMs);
+}
+/** Frames count as slow from this many times the screen's own pace. */
+const PACE_SHARE = 1.5;
+/** A gap shorter than this (ms) is two frames handed over together, not the screen's pace. */
+const PACE_MIN_MS = 4;
+
+/** The frames' pace as a play goes: their mean gap, the screen's own pace, and since when they have been slow. */
+export class PaceWatch {
+  private gap = 16;
+  private pace = Infinity;
+  private slowSince = NaN;
+
+  /**
+   * A frame `sinceMs` after the one before it, at `perfNow`. True once the frames have been too slow for
+   * SLOW_FOR_MS: the backdrop is to step down (and the watch starts over for the step it is at then).
+   */
+  frame(sinceMs: number, perfNow: number): boolean {
+    this.gap += (sinceMs - this.gap) * 0.05;
+    if (sinceMs >= PACE_MIN_MS && sinceMs < this.pace) this.pace = sinceMs;
+    if (!tooSlow(this.gap, Number.isFinite(this.pace) ? this.pace : 0)) this.slowSince = NaN;
+    else if (Number.isNaN(this.slowSince)) this.slowSince = perfNow;
+    else if (perfNow - this.slowSince >= SLOW_FOR_MS) {
+      this.slowSince = NaN;
+      return true;
+    }
+    return false;
+  }
+
+  /** The watch starts over (the backdrop is drawn another way from here). */
+  again(): void {
+    this.slowSince = NaN;
+  }
+}
+
+/** Not drawn at all: one past the last of QUALITIES. */
+const OFF = QUALITIES.length;
+/** How the last backdrop of this run of the app was drawn as it ended (an index of QUALITIES, or OFF). */
+let ended = 0;
+/** For the tests: as a run of the app that has drawn no backdrop yet. */
+export function forgetBackdropPace(): void {
+  ended = 0;
+}
+
+const VERTEX = `#version 300 es
+in vec2 aPos;
+out vec2 vUv;
+void main() {
+  vUv = aPos * 0.5 + 0.5;
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}`;
+
+const FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+uniform sampler2D uTex;
+uniform vec3 uColA;
+uniform vec3 uColB;
+uniform vec3 uColC;
+uniform float uAspect;
+uniform float uFlow;
+uniform float uPulse;
+uniform float uGlow;
+uniform float uSat;
+uniform float uHue;
+uniform float uDim;
+uniform float uBright;
+uniform int uSceneA;
+uniform int uSceneB;
+uniform float uMix;
+uniform float uVariant;
+uniform float uVariantA;
+uniform vec2 uCenter;
+uniform float uRoll;
+uniform float uZoom;
+uniform float uSeed;
+uniform float uFever;
+uniform float uBurst;
+uniform float uBurstLight;
+
+const float PI = 3.14159265;
+
+float hash(float n) { return fract(sin(n * 127.1 + uSeed) * 43758.5453); }
+// (the picture is read at a blur given outright: no edge of a fold or of the tunnel's seam is drawn as a line)
+vec3 pic(vec2 uv, float lod) { return textureLod(uTex, uv, lod).rgb; }
+
+vec3 drift(vec2 p, float t) {
+  vec2 q = p * 0.28;
+  q += 0.16 * vec2(sin(q.y * 2.3 + t * 0.21), cos(q.x * 2.1 - t * 0.17));
+  q += 0.07 * vec2(sin(q.y * 5.1 - t * 0.13 + 1.7), cos(q.x * 4.7 + t * 0.19 + 0.4));
+  vec3 c = pic(q + 0.5 + vec2(t * 0.008, 0.0), 4.6);
+  vec2 a = vec2(0.9 * sin(t * 0.11 + 1.0), 0.45 * cos(t * 0.13));
+  vec2 b = vec2(0.9 * sin(t * 0.09 + 3.0), 0.45 * cos(t * 0.07 + 2.0));
+  c += uColA * 0.22 * exp(-2.2 * dot(p - a, p - a));
+  c += uColB * 0.18 * exp(-2.6 * dot(p - b, p - b));
+  return c;
+}
+
+vec3 kaleido(vec2 p, float t, float v) {
+  float n = 5.0 + 2.0 * mod(v, 3.0);
+  float r = length(p);
+  float a = atan(p.y, p.x) + t * 0.045 * (mod(v, 2.0) < 0.5 ? 1.0 : -1.0);
+  float seg = PI / n;
+  a = abs(mod(a, 2.0 * seg) - seg);
+  vec2 q = r * vec2(cos(a), sin(a));
+  q = q * (0.42 + 0.03 * sin(t * 0.23)) + vec2(0.37 + t * 0.012, 0.21 + t * 0.008);
+  vec3 c = pic(q, 1.4 + 1.6 * smoothstep(0.2, 1.4, r));
+  // the folds catch the light
+  c += uColC * 0.16 * (smoothstep(0.035, 0.0, a) + smoothstep(seg - 0.035, seg, a)) * smoothstep(1.6, 0.2, r);
+  c *= 0.5 + 0.5 * smoothstep(0.0, 0.25, r);
+  return c;
+}
+
+vec3 tunnel(vec2 p, float t, float v) {
+  float kind = mod(v, 3.0);
+  float sides = kind < 0.5 ? 0.0 : (kind < 1.5 ? 6.0 : 4.0);
+  float a = atan(p.y, p.x);
+  float r = length(p);
+  if (sides > 0.5) {
+    float seg = 2.0 * PI / sides;
+    float k = mod(a + t * 0.03, seg) - seg * 0.5;
+    r *= cos(k) / cos(seg * 0.5);
+  }
+  r = max(r, 1e-3);
+  float depth = 0.3 / r;
+  vec2 uv = vec2(a / PI, depth * 0.35 + t * 0.22);
+  vec3 c = pic(uv, 1.0 + 1.3 * log2(1.0 + depth));
+  float fog = smoothstep(0.03, 0.6, r);
+  c *= fog;
+  // rings of light coming up the tunnel, and the light at its far end
+  float ring = pow(0.5 + 0.5 * sin(depth * 7.0 - t * 4.2), 8.0);
+  c += uColC * ring * 0.3 * fog * (0.5 + uPulse);
+  c += mix(uColA, vec3(1.0), 0.45) * exp(-r * 8.0) * (0.5 + 0.8 * uPulse);
+  return c;
+}
+
+vec3 prism(vec2 p, float t, float v) {
+  float slant = mod(v, 2.0) < 0.5 ? 0.42 : -0.42;
+  float x = p.x + p.y * slant;
+  float w = 0.26;
+  float id = floor(x / w);
+  float f = fract(x / w);
+  float h = hash(id);
+  float dir = mod(id, 2.0) < 0.5 ? 1.0 : -1.0;
+  vec2 uv = vec2(p.x * 0.42 + h * 3.7, p.y * 0.42 + dir * t * (0.035 + 0.05 * h)) * (0.8 + 0.5 * h);
+  float split = 0.002 + 0.006 * uPulse;
+  vec3 c = vec3(pic(uv + vec2(split, 0.0), 2.2).r, pic(uv, 2.2).g, pic(uv - vec2(split, 0.0), 2.2).b);
+  float edge = smoothstep(0.0, 0.05, f) * smoothstep(1.0, 0.95, f);
+  c *= 0.5 + 0.5 * edge;
+  c += uColC * (1.0 - edge) * 0.22;
+  c *= 0.65 + 0.55 * h;
+  return c;
+}
+
+vec3 scene(int s, vec2 p, float t, float v) {
+  if (s == 1) return kaleido(p, t, v);
+  if (s == 2) return tunnel(p, t, v);
+  if (s == 3) return prism(p, t, v);
+  return drift(p, t);
+}
+
+vec3 hueTurn(vec3 c, float a) {
+  const vec3 k = vec3(0.57735);
+  float ca = cos(a);
+  float sa = sin(a);
+  return c * ca + cross(k, c) * sa + k * dot(k, c) * (1.0 - ca);
+}
+
+void main() {
+  // from the lane's far end, as wide as high; leaning with the lane, and a little closer on the beat
+  vec2 p = (vUv - uCenter) * vec2(uAspect, 1.0);
+  float cr = cos(uRoll);
+  float sr = sin(uRoll);
+  p = mat2(cr, -sr, sr, cr) * p;
+  p /= 1.0 + 0.5 * uZoom + 0.035 * uPulse;
+  vec3 c = scene(uSceneB, p, uFlow, uVariant);
+  if (uMix < 0.999) c = mix(scene(uSceneA, p, uFlow, uVariantA), c, uMix);
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = mix(vec3(l), c, uSat);
+  c = hueTurn(c, uHue);
+  c *= (0.42 + 0.95 * uGlow) * (1.0 + 0.2 * uPulse) * (1.0 - uDim);
+  // FEVER: streaks of light going up at the screen's sides
+  if (uFever > 0.001) {
+    float col = floor(vUv.x * 46.0);
+    float h = hash(col + 11.0);
+    float y = fract(vUv.y * (0.5 + 0.7 * h) - uFlow * (0.12 + 0.3 * h) + h * 7.0);
+    float streak = smoothstep(0.82, 1.0, 1.0 - abs(fract(vUv.x * 46.0) - 0.5) * 2.0) * smoothstep(0.0, 0.25, y) * smoothstep(1.0, 0.55, y) * step(0.55, h);
+    c += mix(uColC, vec3(1.0), 0.35) * streak * 0.5 * uFever * smoothstep(0.12, 0.42, abs(vUv.x - uCenter.x));
+  }
+  // a bright jacket does not glare: what is light is brought down, its colour kept
+  c /= 1.0 + 0.7 * max(c.r, max(c.g, c.b));
+  vec2 e = vUv - 0.5;
+  c *= 1.0 - 0.9 * dot(e, e);
+  // darker beside the lane, where the score and the gauge lie on it: the light is at the screen's sides
+  c *= 0.55 + 0.45 * smoothstep(0.16, 0.46, abs(vUv.x - uCenter.x));
+  // a burst: light thrown out of the lane's far end, in rays along the lane's own lines, running out to the edges
+  if (uBurstLight > 0.001) {
+    float r = length(p);
+    float slot = atan(p.y, p.x) * 30.0 / PI;
+    float h = hash(floor(slot) + 31.0);
+    float ray = smoothstep(0.5, 0.1, abs(fract(slot) - 0.5)) * step(0.38, h) * (0.35 + 0.65 * h);
+    float front = 0.12 + 2.0 * uBurst;
+    float lit = smoothstep(front, front - 0.7, r) * smoothstep(0.0, 0.12, r);
+    c += mix(uColC, vec3(1.0), 0.5) * uBurstLight * (0.8 * ray * lit + 1.1 * exp(-5.0 * r));
+  }
+  c *= uBright;
+  c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+  outColor = vec4(max(c, 0.0), 1.0);
+}`;
+
+const UNIFORMS = ['uTex', 'uColA', 'uColB', 'uColC', 'uAspect', 'uFlow', 'uPulse', 'uGlow', 'uSat', 'uHue', 'uDim', 'uBright', 'uSceneA', 'uSceneB', 'uMix', 'uVariant', 'uVariantA', 'uCenter', 'uRoll', 'uZoom', 'uSeed', 'uFever', 'uBurst', 'uBurstLight'] as const;
+type Uniform = (typeof UNIFORMS)[number];
+
+/** How bright the backdrop is for 배경 밝기: nothing at 0, all of it at 1, and more than its share between (a backdrop at a third reads as a third of the jacket's still field did). */
+export function backdropBrightness(setting: number): number {
+  return Math.min(1, Math.max(0, setting)) ** 0.4;
+}
+
+/** A picture for a song without a jacket: soft lights in its colours on a dark ground. */
+function paintColors(picture: PaintCanvas, palette: Palette, seed: number): void {
+  const g = context2d(picture);
+  const n = picture.width;
+  g.fillStyle = '#0b0c12';
+  g.fillRect(0, 0, n, n);
+  let s = seed >>> 0 || 1;
+  const random = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const colors = [palette.main, palette.second, palette.accent];
+  for (let i = 0; i < 14; i++) {
+    const x = random() * n;
+    const y = random() * n;
+    const r = n * (0.12 + 0.25 * random());
+    const light = g.createRadialGradient(x, y, 0, x, y, r);
+    const c = cssColor(colors[i % 3]);
+    light.addColorStop(0, c);
+    light.addColorStop(1, 'rgba(0,0,0,0)');
+    g.globalAlpha = 0.35 + 0.4 * random();
+    g.fillStyle = light;
+    g.fillRect(x - r, y - r, 2 * r, 2 * r);
+  }
+  g.globalAlpha = 1;
+}
+
+export class StageBackdrop {
+  readonly canvas: HTMLCanvasElement;
+  private gl: WebGL2RenderingContext | null = null;
+  private program: WebGLProgram | null = null;
+  private texture: WebGLTexture | null = null;
+  private buffer: WebGLBuffer | null = null;
+  private vao: WebGLVertexArrayObject | null = null;
+  private readonly at = {} as Record<Uniform, WebGLUniformLocation | null>;
+  /** The jacket (or the house picture) as the backdrop reads it (kept: it is handed to the graphics card again after a loss). */
+  private readonly picture: PaintCanvas;
+  private palette: Palette;
+  private readonly options: BackdropOptions;
+  private flow: number;
+  private lastPerf = NaN;
+  private centerX = 0.5;
+  private centerY = 0.9;
+  private disposed = false;
+  /** How it is drawn (an index of QUALITIES; OFF: no more), the frames since it was last drawn, and the frames' pace. */
+  private quality = 0;
+  private skipped = 0;
+  private readonly watch = new PaceWatch();
+  /** Whether the browser draws without a graphics card. */
+  private software = false;
+  private boxWidth = 0;
+  private boxHeight = 0;
+
+  constructor(options: BackdropOptions) {
+    this.options = options;
+    this.canvas = document.createElement('canvas');
+    this.canvas.className = 'bg-stage';
+    this.canvas.width = BACKDROP_PX;
+    this.canvas.height = Math.round((BACKDROP_PX * 9) / 16);
+    this.picture = paintCanvas();
+    this.picture.width = PICTURE_PX;
+    this.picture.height = PICTURE_PX;
+    this.palette = seededPalette(options.seed);
+    paintColors(this.picture, this.palette, options.seed);
+    options.onPalette?.(this.palette);
+    // (each song's backdrop starts somewhere of its own)
+    this.flow = (options.seed % 1000) / 10;
+    this.canvas.addEventListener('webglcontextlost', this.onLost);
+    this.canvas.addEventListener('webglcontextrestored', this.onRestored);
+    this.setUp();
+    // which picture it is made of (data-picture): the song's colours until one is read, then the jacket or the
+    // house picture's name
+    this.canvas.dataset.picture = 'colors';
+    if (options.coverUrl) this.loadPicture(options.coverUrl, 0, 'jacket');
+    else {
+      const house = housePicture(options.seed);
+      this.loadPicture(house.url, house.turn, house.name);
+    }
+  }
+
+  /** Whether there is a backdrop to draw (WebGL 2, its program built, and not one that has had to go). */
+  get ok(): boolean {
+    return this.gl !== null && this.program !== null && this.quality < OFF;
+  }
+
+  /** The song's colours (its picture's once that is read). */
+  get colors(): Palette {
+    return this.palette;
+  }
+
+  private readonly onLost = (e: Event): void => {
+    e.preventDefault();
+    this.gl = null;
+    this.program = null;
+    this.texture = null;
+  };
+
+  private readonly onRestored = (): void => {
+    if (!this.disposed) this.setUp();
+  };
+
+  private setUp(): void {
+    const gl = this.canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+    if (!gl) return;
+    const compile = (type: number, source: string): WebGLShader | null => {
+      const shader = gl.createShader(type);
+      if (!shader) return null;
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        console.warn(`stage backdrop: ${gl.getShaderInfoLog(shader) ?? 'shader failed'}`);
+        gl.deleteShader(shader);
+        return null;
+      }
+      return shader;
+    };
+    const vs = compile(gl.VERTEX_SHADER, VERTEX);
+    const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT);
+    const program = gl.createProgram();
+    if (!vs || !fs || !program) return;
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.bindAttribLocation(program, 0, 'aPos');
+    gl.linkProgram(program);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      console.warn(`stage backdrop: ${gl.getProgramInfoLog(program) ?? 'program failed'}`);
+      return;
+    }
+    for (const name of UNIFORMS) this.at[name] = gl.getUniformLocation(program, name);
+    // one triangle over the whole canvas
+    this.vao = gl.createVertexArray();
+    gl.bindVertexArray(this.vao);
+    this.buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    this.texture = gl.createTexture();
+    this.gl = gl;
+    this.program = program;
+    // a step better than the last play's ended; none where the browser draws without a graphics card
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    const renderer = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+    this.software = SOFTWARE.test(renderer);
+    const { always } = this.options;
+    if (this.quality < OFF) this.setQuality(this.software ? (always ? QUALITIES.length - 1 : OFF) : always ? 0 : Math.max(0, Math.min(QUALITIES.length - 1, ended - 1)));
+    this.upload();
+  }
+
+  /** The picture handed to the graphics card (again when the jacket has loaded, and after a loss). */
+  private upload(): void {
+    const gl = this.gl;
+    if (!gl || !this.texture) return;
+    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.picture as TexImageSource);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT);
+  }
+
+  /**
+   * The picture the backdrop is made of, read from `url`: the jacket, or a house picture with its colours turned
+   * `turn` degrees round (housePictures.ts). `name`: what data-picture says once it is in.
+   */
+  private loadPicture(url: string, turn: number, name: string): void {
+    const image = new Image();
+    image.decoding = 'async';
+    image.onload = () => {
+      if (this.disposed || image.naturalWidth === 0) return;
+      // the picture's middle square, and its colours off a small copy of it
+      const g = context2d(this.picture);
+      const side = Math.min(image.naturalWidth, image.naturalHeight);
+      const sx = (image.naturalWidth - side) / 2;
+      const sy = (image.naturalHeight - side) / 2;
+      g.globalAlpha = 1;
+      g.drawImage(image, sx, sy, side, side, 0, 0, PICTURE_PX, PICTURE_PX);
+      const swatch = paintCanvas();
+      swatch.width = SWATCH_PX;
+      swatch.height = SWATCH_PX;
+      const small = context2d(swatch);
+      small.drawImage(image, sx, sy, side, side, 0, 0, SWATCH_PX, SWATCH_PX);
+      try {
+        if (turn !== 0) {
+          const whole = g.getImageData(0, 0, PICTURE_PX, PICTURE_PX);
+          turnHue(whole.data, turn);
+          g.putImageData(whole, 0, 0);
+        }
+        const colors = small.getImageData(0, 0, SWATCH_PX, SWATCH_PX).data;
+        turnHue(colors, turn);
+        this.palette = paletteOf(colors, this.options.seed);
+        this.options.onPalette?.(this.palette);
+      } catch {
+        // (a picture the page may not read: the colours from the song's number stay)
+      }
+      this.canvas.dataset.picture = name;
+      this.upload();
+    };
+    image.src = url;
+  }
+
+  /** Where the lane's far end is on the screen (shares of its width and height, 0 left / top): what the backdrop is drawn round. */
+  setCenter(x: number, y: number): void {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    this.centerX = x;
+    this.centerY = 1 - y;
+  }
+
+  /** The canvas as large as its box needs (no more than its quality's pixels across), in the box's shape. */
+  resize(cssWidth: number, cssHeight: number): void {
+    if (!(cssWidth > 0) || !(cssHeight > 0)) return;
+    this.boxWidth = cssWidth;
+    this.boxHeight = cssHeight;
+    if (this.quality >= OFF) return;
+    const width = Math.round(Math.min(QUALITIES[this.quality].px, cssWidth));
+    const height = Math.max(1, Math.round((width * cssHeight) / cssWidth));
+    if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width;
+      this.canvas.height = height;
+      // (a canvas given a new size is empty: it is drawn on the very next frame, whatever its turn)
+      this.skipped = Number.MAX_SAFE_INTEGER - 1;
+    }
+  }
+
+  private setQuality(quality: number): void {
+    const was = this.quality;
+    this.quality = Math.min(OFF, Math.max(0, quality));
+    this.canvas.dataset.quality = this.quality >= OFF ? 'off' : String(this.quality);
+    this.watch.again();
+    if (this.quality >= OFF) {
+      // it goes: nothing more is drawn, and the jacket's still field shows in its place
+      this.canvas.style.display = 'none';
+      if (was < OFF) this.options.onOff?.();
+    } else if (this.boxWidth > 0) this.resize(this.boxWidth, this.boxHeight);
+  }
+
+  /** Draws the backdrop as the stage has it; `moving`: whether the song goes on (it stands still with a pause). */
+  draw(s: StageState, perfNow: number, moving: boolean): void {
+    const gl = this.gl;
+    if (!gl || !this.program || this.quality >= OFF) return;
+    const since = Number.isNaN(this.lastPerf) ? 0 : Math.max(0, perfNow - this.lastPerf);
+    const dt = Math.min(100, since);
+    this.lastPerf = perfNow;
+    if (moving) this.flow += (dt / 1000) * s.speed;
+    // the frames' pace while the song goes on: slow for long enough, the backdrop steps down (and from its smallest, goes)
+    if (!this.options.always && moving && since > 0 && since < 1000 && this.watch.frame(since, perfNow)) {
+      this.setQuality(this.quality + 1);
+      if (this.quality >= OFF) return;
+    }
+    // (drawn every so many frames: between them the picture last drawn stays)
+    if (++this.skipped < QUALITIES[this.quality].every) return;
+    this.skipped = 0;
+    const at = this.at;
+    const { main, second, accent } = this.palette;
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    gl.uniform1i(at.uTex, 0);
+    gl.uniform3f(at.uColA, main[0], main[1], main[2]);
+    gl.uniform3f(at.uColB, second[0], second[1], second[2]);
+    gl.uniform3f(at.uColC, accent[0], accent[1], accent[2]);
+    gl.uniform1f(at.uAspect, this.canvas.width / this.canvas.height);
+    gl.uniform1f(at.uFlow, this.flow);
+    gl.uniform1f(at.uPulse, s.pulse);
+    gl.uniform1f(at.uGlow, s.glow);
+    // (the stage's own filter takes the colour down too: the two together come to the look's)
+    gl.uniform1f(at.uSat, Math.min(2, s.sat / Math.max(0.05, filterSat(s.sat))));
+    gl.uniform1f(at.uHue, (s.hue * Math.PI) / 180);
+    gl.uniform1f(at.uDim, Math.min(1, Math.max(0, s.dim)));
+    gl.uniform1f(at.uBright, backdropBrightness(this.options.brightness));
+    gl.uniform1i(at.uSceneA, BACKDROPS.indexOf(s.backdropFrom));
+    gl.uniform1i(at.uSceneB, BACKDROPS.indexOf(s.backdrop));
+    gl.uniform1f(at.uMix, s.backdropMix);
+    gl.uniform1f(at.uVariant, s.backdropVariant);
+    gl.uniform1f(at.uVariantA, s.backdropFromVariant);
+    gl.uniform2f(at.uCenter, this.centerX, this.centerY);
+    // (it leans a share of the lane's lean, and turns the whole of a spin with it: a turn is whole or it ends askew)
+    gl.uniform1f(at.uRoll, (((s.roll - s.spin) * LEAN_SHARE + s.spin) * Math.PI) / 180);
+    gl.uniform1f(at.uZoom, s.zoom);
+    gl.uniform1f(at.uSeed, (this.options.seed % 997) / 997);
+    gl.uniform1f(at.uFever, s.fever);
+    gl.uniform1f(at.uBurst, s.burst);
+    gl.uniform1f(at.uBurstLight, s.burstLight);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  dispose(): void {
+    // (how it ended is where the next begins from: a graphics card's, in a play)
+    if (!this.disposed && this.gl && !this.software && !this.options.always) ended = this.quality;
+    this.disposed = true;
+    this.canvas.removeEventListener('webglcontextlost', this.onLost);
+    this.canvas.removeEventListener('webglcontextrestored', this.onRestored);
+    // the graphics card's share is given back at once, not when the page's memory is next swept
+    this.gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    this.gl = null;
+    this.program = null;
+    this.canvas.remove();
+  }
+}

@@ -1,0 +1,286 @@
+/**
+ * The menus' sounds: a tick as the cursor moves, two notes up for going in, two down for going back, a rising
+ * run as a play starts. They follow what the screen did, not what was pressed: after a key, a click or the wheel
+ * the page is looked at again (watchUi), and a sound is played for what changed (soundOfChange): another screen,
+ * a sheet or a panel opened or closed, the cursor or the focus somewhere else, a value changed where the focus
+ * is. A key that changes nothing makes no sound (the end of a list, a key that does nothing here), and a screen
+ * needs no code of its own to sound: it only has to mark what it shows as the menus do (aria-current,
+ * aria-selected, aria-pressed, the focus, role="dialog").
+ *
+ * The sounds are made here (sine notes with a fast decay, in one scale: D E F# A B), at the level of 효과음.
+ * Nothing sounds during a play, the calibration or the editor (their keys are theirs).
+ */
+export type UiSound = 'move' | 'up' | 'down' | 'confirm' | 'open' | 'back' | 'start';
+
+/** One note of a sound: when it starts (ms), its pitch (Hz), how loud (0..1) and how fast it dies (s: its time constant). */
+export interface UiNote {
+  at: number;
+  hz: number;
+  level: number;
+  decay: number;
+}
+
+const D5 = 587.33;
+const E5 = 659.26;
+const A5 = 880;
+const B5 = 987.77;
+const D6 = 1174.66;
+const E6 = 1318.51;
+const A6 = 1760;
+
+export const UI_SOUNDS: Readonly<Record<UiSound, readonly UiNote[]>> = {
+  // the cursor on another line: one short tick
+  move: [{ at: 0, hz: D6, level: 0.5, decay: 0.014 }],
+  // a value up or down where the focus is: the tick higher or lower
+  up: [{ at: 0, hz: E6, level: 0.5, decay: 0.02 }],
+  down: [{ at: 0, hz: A5, level: 0.5, decay: 0.02 }],
+  // into another screen: a fifth up
+  confirm: [
+    { at: 0, hz: A5, level: 0.55, decay: 0.03 },
+    { at: 70, hz: E6, level: 0.6, decay: 0.055 },
+  ],
+  // a sheet or a panel opens: a third up, softer
+  open: [
+    { at: 0, hz: B5, level: 0.42, decay: 0.03 },
+    { at: 55, hz: D6, level: 0.45, decay: 0.045 },
+  ],
+  // back out: a fifth down
+  back: [
+    { at: 0, hz: B5, level: 0.5, decay: 0.03 },
+    { at: 70, hz: E5, level: 0.5, decay: 0.055 },
+  ],
+  // a play starts: fifths rising over two octaves
+  start: [
+    { at: 0, hz: D5, level: 0.42, decay: 0.05 },
+    { at: 60, hz: A5, level: 0.42, decay: 0.05 },
+    { at: 120, hz: D6, level: 0.46, decay: 0.06 },
+    { at: 180, hz: A6, level: 0.5, decay: 0.13 },
+  ],
+};
+
+/** A note comes in over this (s: no click), and its octave above sounds this much of it, dying twice as fast. */
+const ATTACK_S = 0.002;
+const OCTAVE = 0.2;
+/** A note is stopped once it has died to nothing: this many of its time constants. */
+const TAIL = 7;
+/** The sounds' level under 효과음 (the loudest note at full 효과음 is well under the song). */
+const MASTER = 0.5;
+/** Ticks no closer than this (ms: a held key moves the cursor many times a second). */
+const TICK_GAP_MS = 28;
+/** A run of ticks is not one pitch: each is a little under, on or a little over it (this share), in no order. */
+const TICK_BEND = 0.015;
+
+/**
+ * Lays `sound` on `ctx` into `out` from `when` (the context's time), `bend` times its pitch. Returns when its
+ * last note has died (the context's time).
+ */
+export function scheduleUiSound(ctx: BaseAudioContext, out: AudioNode, sound: UiSound, when: number, bend = 1): number {
+  let end = when;
+  for (const note of UI_SOUNDS[sound]) {
+    const t = when + note.at / 1000;
+    const stop = t + ATTACK_S + TAIL * note.decay;
+    for (const [mult, share, decay] of [
+      [1, 1, note.decay],
+      [2, OCTAVE, note.decay / 2],
+    ] as const) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = note.hz * bend * mult;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(note.level * share, t + ATTACK_S);
+      gain.gain.setTargetAtTime(0, t + ATTACK_S, decay);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(t);
+      osc.stop(stop);
+    }
+    end = Math.max(end, stop);
+  }
+  return end;
+}
+
+let audio: { ctx: AudioContext; out: GainNode } | null = null;
+let level = 0;
+let lastTickAt = -Infinity;
+let tickSeed = 20261211;
+let played = 0;
+
+/** How loud the menus' sounds are (0: none): 효과음's level, 0 where 메뉴 소리 is off or all sound is. */
+export function setUiSoundLevel(value: number): void {
+  level = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+  if (audio) audio.out.gain.value = level * MASTER;
+}
+
+/** A sound asked for while the audio was not running yet is played once it runs, if that is this soon (ms). */
+const LATE_MS = 150;
+let waiting: { sound: UiSound; at: number } | null = null;
+
+/** Lays `sound` on the running audio, and says so on the page (what was played last and how many so far: the tests read it). */
+function sounded(ctx: AudioContext, out: GainNode, sound: UiSound): void {
+  let bend = 1;
+  if (sound === 'move') {
+    tickSeed = (Math.imul(tickSeed, 1103515245) + 12345) & 0x7fffffff;
+    bend = 1 + TICK_BEND * (((tickSeed >>> 16) % 3) - 1);
+  }
+  scheduleUiSound(ctx, out, sound, ctx.currentTime + 0.001, bend);
+  document.documentElement.dataset.uiSound = `${++played}:${sound}`;
+}
+
+/** Plays `sound` now (nothing where the level is 0, or the page has no audio). */
+export function playUiSound(sound: UiSound): void {
+  if (!(level > 0) || typeof window === 'undefined') return;
+  const now = performance.now();
+  const tick = sound === 'move' || sound === 'up' || sound === 'down';
+  if (tick && now - lastTickAt < TICK_GAP_MS) return;
+  try {
+    if (!audio) {
+      const Ctx = window.AudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx({ latencyHint: 'interactive' });
+      const out = ctx.createGain();
+      out.gain.value = level * MASTER;
+      out.connect(ctx.destination);
+      audio = { ctx, out };
+    }
+    const { ctx, out } = audio;
+    if (tick) lastTickAt = now;
+    if (ctx.state === 'running') {
+      sounded(ctx, out, sound);
+      return;
+    }
+    // Not running (just made, or the page may not make sound before it is pressed or clicked: a wheel and a pad
+    // are neither): its clock stands still, so what is laid on it now would all sound at once when it starts.
+    // The last one asked for is played if it starts at once; the others are let go.
+    waiting = { sound, at: now };
+    void ctx
+      .resume()
+      .then(() => {
+        const w = waiting;
+        waiting = null;
+        if (w && ctx.state === 'running' && performance.now() - w.at <= LATE_MS && level > 0) sounded(ctx, out, w.sound);
+      })
+      .catch(() => undefined);
+  } catch {
+    // (no audio device, or the page may not make sound yet: the menus are silent)
+  }
+}
+
+/** What of a page a sound can follow. */
+export interface UiMark {
+  /** The screens up (their names). */
+  screen: string;
+  /** How many layers are open over the screen (sheets, a panel of the song select), and which panel. */
+  layers: number;
+  panel: string;
+  /** Where the focus is (a number of its own for each element; 0: nowhere), and what that element says of its value. */
+  focus: number;
+  state: string;
+  /** What is marked as chosen (the cursor's line, the tabs, the buttons that are on): their elements' numbers. */
+  marks: string;
+}
+
+const BACK_KEYS: ReadonlySet<string> = new Set(['Escape', 'Backspace']);
+
+/** The sound for a page that was `a` before a key (or a click: `key` null) and is `b` after it; null: nothing changed. */
+export function soundOfChange(a: UiMark, b: UiMark, key: string | null): UiSound | null {
+  if (a.screen !== b.screen) {
+    if (b.screen.includes('play') && !a.screen.includes('play')) return 'start';
+    return key !== null && BACK_KEYS.has(key) ? 'back' : 'confirm';
+  }
+  if (b.layers > a.layers) return 'open';
+  if (b.layers < a.layers) return 'back';
+  if (a.panel !== b.panel || a.focus !== b.focus || a.marks !== b.marks) return 'move';
+  if (a.state !== b.state) return key === 'ArrowRight' || key === 'ArrowUp' ? 'up' : key === 'ArrowLeft' || key === 'ArrowDown' ? 'down' : 'move';
+  return null;
+}
+
+const ids = new WeakMap<Element, number>();
+let nextId = 1;
+const idOf = (el: Element): number => {
+  let id = ids.get(el);
+  if (id === undefined) ids.set(el, (id = nextId++));
+  return id;
+};
+
+const SCREENS = '.select-screen, .menu-screen, .result-screen, .play-screen';
+const MARKED = '[aria-current="true"], [aria-selected="true"], [aria-pressed="true"]';
+const STATE_ATTRS = ['aria-valuetext', 'aria-valuenow', 'aria-checked', 'aria-pressed', 'aria-expanded'];
+
+/** The page as it is now. */
+export function markOfPage(doc: Document = document): UiMark {
+  const screens = [...doc.querySelectorAll(SCREENS)];
+  const panel = /\bpanel-([\w-]+)/.exec(doc.querySelector('.select-screen')?.className ?? '')?.[1] ?? '';
+  const active = doc.activeElement && doc.activeElement !== doc.body ? doc.activeElement : null;
+  return {
+    screen: screens.map((s) => s.getAttribute('data-testid') ?? s.className.split(' ')[0]).join(' '),
+    layers: doc.querySelectorAll('[role="dialog"]').length + (panel ? 1 : 0),
+    panel,
+    focus: active ? idOf(active) : 0,
+    state: active ? `${STATE_ATTRS.map((a) => active.getAttribute(a) ?? '').join('|')}|${(active as HTMLInputElement).value ?? ''}` : '',
+    marks: [...doc.querySelectorAll(MARKED)].map(idOf).join(' '),
+  };
+}
+
+/** A key typed into a text box (not one that moves or leaves): it makes no sound. */
+function typing(e: KeyboardEvent): boolean {
+  const t = e.target as HTMLElement | null;
+  if (!t || !(t instanceof HTMLElement)) return false;
+  const box = t instanceof HTMLTextAreaElement || t.isContentEditable || (t instanceof HTMLInputElement && !['checkbox', 'radio', 'range', 'button', 'submit'].includes(t.type));
+  return box && !['Enter', 'Escape', 'ArrowUp', 'ArrowDown', 'Tab'].includes(e.key);
+}
+
+/** The page is looked at again this long after a key (ms), where the first look a frame after it found nothing. */
+const LOOK_AGAIN_MS = [120, 320];
+
+/**
+ * Sounds for what the keys, the clicks and the wheel change on the page, while `on()` (the menus are up, not a
+ * play). Returns the way to stop.
+ */
+export function watchUi(on: () => boolean): () => void {
+  let pending: { before: UiMark; key: string | null; frame: number; timer: number; look: number } | null = null;
+
+  const settle = (final: boolean): void => {
+    const p = pending;
+    if (!p) return;
+    const sound = soundOfChange(p.before, markOfPage(), p.key);
+    if (sound) playUiSound(sound);
+    if (sound || final || p.look >= LOOK_AGAIN_MS.length) {
+      cancelAnimationFrame(p.frame);
+      window.clearTimeout(p.timer);
+      pending = null;
+      return;
+    }
+    // (what a key does can come a moment later: a screen that loads, a sheet that waits for an answer)
+    p.timer = window.setTimeout(() => settle(false), LOOK_AGAIN_MS[p.look++]);
+  };
+
+  const begin = (key: string | null): void => {
+    // (the one before it is settled as the page is now: its change is not taken for this one's)
+    settle(true);
+    if (!on() || !(level > 0)) return;
+    pending = { before: markOfPage(), key, frame: 0, timer: 0, look: 0 };
+    pending.frame = requestAnimationFrame(() => settle(false));
+  };
+
+  const onKey = (e: KeyboardEvent): void => {
+    if (e.ctrlKey || e.metaKey || e.altKey || ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key) || typing(e)) return;
+    begin(e.key);
+  };
+  const onClick = (): void => begin(null);
+  const onWheel = (): void => begin(null);
+
+  window.addEventListener('keydown', onKey, true);
+  window.addEventListener('click', onClick, true);
+  window.addEventListener('wheel', onWheel, { capture: true, passive: true });
+  return () => {
+    window.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('click', onClick, true);
+    window.removeEventListener('wheel', onWheel, true);
+    if (pending) {
+      cancelAnimationFrame(pending.frame);
+      window.clearTimeout(pending.timer);
+      pending = null;
+    }
+  };
+}
