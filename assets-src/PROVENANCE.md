@@ -3243,11 +3243,11 @@ Phase 5 시네마틱 연출(FEVER 컷인·단계 진화 3D 문양, 콤보 마일
 
 Phase 6 상업 아케이드 오디오(타격음 5종 팩, 하이테크 메뉴 효과음 7종, FEVER·마일스톤·FX 스위치·클리어·풀콤보·ALL PERFECT·TRACK CRASH·랭크 스탬프·신기록 SFX 10종, 아나운서 보이스 6종 — 총 28종)를 생성·마스터링하는 오프라인 파이프라인(`scripts/assets/make_sfx.py`)입니다.
 
-- **현재 상태(절차적 합성 폴백):** 사용자 지시("elevenlabs는 잠시 보류하고 진행하자")에 따라 `ELEVENLABS_API_KEY` 없이 `--procedural` 결정적 멀티레이어 합성(FM/감산/트랜지언트 셰이핑·포먼트 보코더)으로 28종 전체를 생성·마스터링해 `client/public/sfx/`와 `manifest.json`에 탑재했습니다.
+- **현재 상태(절차적 합성 폴백):** 사용자 지시("elevenlabs는 잠시 보류하고 진행하자")에 따라 `ELEVENLABS_API_KEY` 없이 `--procedural` 결정적 멀티레이어 합성(FM/감산/트랜지언트 셰이핑·포먼트 보코더)으로 28종 전체를 생성·마스터링해 `client/public/sfx/`와 `manifest.json`에 탑재했습니다. 프로시저럴 아나운서 음성은 합성 음성 폴백이므로, ElevenLabs 실제 음성 자산을 생성하기 전까지 `DEFAULT_SETTINGS.announcerVoice`는 기본 꺼짐(`false`)으로 둡니다.
 - **공통 스튜디오 DSP 후처리(ElevenLabs·절차적 동일 적용):**
   - 20 Hz DC 차단 하이패스
   - **0 ms 어택 트림:** 무음 리딩 구간 제거 + 서브밀리초 안티클릭 페이드인(타격음 5종 `0.06–0.12 ms`, 전체 28종 `< 1.05 ms`) 및 0.0 마감 페이드아웃
   - **ITU-R BS.1770-4 K-가중 LUFS 정규화:** 타격음 `-14.0 LUFS`, 메뉴음 `-16.0 LUFS`, 이벤트 SFX `-14.0 LUFS`, 아나운서 `-13.0 LUFS`
-  - **4× 오버샘플 `-1.0 dBTP` 트루피크 소프트 리미터:** 전 파일 클리핑 0건(`peak <= -1.08 dBFS`)
+  - **4× 오버샘플 `-1.2 dBTP` 트루피크 소프트 리미터:** 전 파일 클리핑 0건(`ffmpeg ebur128` 기준 포함 `<= -1.0 dBTP`)
   - **48 kHz 16-bit PCM WAV:** 코덱 프라이밍 지연 0 샘플 보장(리듬게임 0 ms 타격 응답)
 - **ElevenLabs API 업그레이드 방법:** 환경 변수 `ELEVENLABS_API_KEY`(선택: `ELEVENLABS_VOICE_ID`)를 설정한 뒤 `python scripts/assets/make_sfx.py --elevenlabs`를 실행하면 `xi-api-key` 헤더로 Sound Effects API 및 TTS API를 호출해 동일한 0 ms 어택 트림·LUFS 마스터링 체인을 거쳐 `client/public/sfx/`를 제자리 교체합니다. API 키는 코드·로그·매니페스트 어디에도 저장하지 않습니다.

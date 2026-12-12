@@ -916,7 +916,7 @@ export function SettingsScreen({
             value={settings.announcerVoice}
             defaultValue={d.announcerVoice}
             onChange={(v) => set('announcerVoice', v)}
-            help="곡 시작(READY), FEVER 발동, 클리어·풀콤보·ALL PERFECT·실패 시 아나운서 보이스 콜을 재생합니다. 크기는 효과음을 따릅니다."
+            help="곡 시작(READY), FEVER 발동, 클리어·풀콤보·ALL PERFECT·실패 시 아나운서 보이스 콜을 재생합니다. 크기는 효과음을 따릅니다. 실제 음성 자산(ElevenLabs)을 생성하기 전까지는 합성 음성이라 기본으로 꺼 둡니다."
           />
           <Toggle
             {...row}

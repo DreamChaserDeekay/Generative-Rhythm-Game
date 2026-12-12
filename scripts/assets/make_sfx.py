@@ -13,7 +13,7 @@ Mastering / Post-Processing Chain (applied identically to every cue):
   - 20 Hz DC-block high-pass filter
   - 0 ms attack trim (leading silence removal with sub-ms anti-click lead-in & clean cosine fade-out)
   - ITU-R BS.1770-4 K-weighted integrated LUFS normalization (category-specific target LUFS)
-  - 4x oversampled -1.0 dBTP soft-knee true-peak ceiling limiter (zero clipping)
+  - 4x oversampled -1.2 dBTP soft-knee true-peak ceiling limiter (zero clipping, <= -1.0 dBTP even under ffmpeg ebur128)
   - 48 kHz 16-bit PCM WAV export (zero codec priming delay -> exact sample-0 onset in Web Audio)
   - Manifest generation (`client/public/sfx/manifest.json`) with sha256, LUFS, attackMs, peakDbfs, durationMs.
 
@@ -46,7 +46,7 @@ import soundfile as sf
 from scipy import signal
 
 SR = 48_000
-TRUE_PEAK_CEILING_DB = -1.0
+TRUE_PEAK_CEILING_DB = -1.2
 TRUE_PEAK_CEILING = 10.0 ** (TRUE_PEAK_CEILING_DB / 20.0)
 
 ELEVENLABS_SFX_URL = "https://api.elevenlabs.io/v1/sound-generation"

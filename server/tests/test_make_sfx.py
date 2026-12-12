@@ -80,7 +80,7 @@ def test_public_sfx_manifest_and_wav_integrity():
     assert manifest_path.exists(), "client/public/sfx/manifest.json must exist"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["sampleRate"] == 48_000
-    assert manifest["truePeakCeilingDb"] == -1.0
+    assert manifest["truePeakCeilingDb"] == -1.2
 
     cues = manifest["cues"]
     expected_ids = {c.cue_id for c in mod.CUES}
@@ -97,8 +97,8 @@ def test_public_sfx_manifest_and_wav_integrity():
         assert sr == 48_000
         assert data.shape[1] == spec.channels
         peak = float(np.max(np.abs(data)))
-        assert 0.15 < peak <= 0.90, f"{spec.cue_id} peak out of range: {peak}"
-        assert meta["peakDbfs"] <= -1.0
+        assert 0.15 < peak <= 0.88, f"{spec.cue_id} peak out of range: {peak}"
+        assert meta["peakDbfs"] <= -1.2
         assert meta["attackMs"] < (1.0 if spec.category == "hit" else 2.0), f"{spec.cue_id} attack too slow: {meta['attackMs']}ms"
         assert abs(meta["lufs"] - mod.TARGET_LUFS[spec.category]) <= 0.6, f"{spec.cue_id} LUFS drift: {meta['lufs']}"
         if spec.category == "hit":

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "sampleRate": 48000,
-  "truePeakCeilingDb": -1.0,
+  "truePeakCeilingDb": -1.2,
   "defaultSource": "procedural",
   "cues": {
     "hit_arcade": {
@@ -23,12 +23,12 @@
       "channels": 1,
       "source": "procedural",
       "targetLufs": -14.0,
-      "sha256": "be923b4c269f2689",
+      "sha256": "f5891c973a3606a0",
       "bytes": 7916,
       "durationMs": 82.0,
       "attackMs": 0.062,
       "lufs": -14.0,
-      "peakDbfs": -2.05
+      "peakDbfs": -2.07
     },
     "hit_cyber": {
       "file": "hit_cyber.wav",
@@ -36,12 +36,12 @@
       "channels": 1,
       "source": "procedural",
       "targetLufs": -14.0,
-      "sha256": "7401f9fd7d57aef6",
+      "sha256": "3d3e16bd66c94528",
       "bytes": 5996,
       "durationMs": 62.0,
       "attackMs": 0.083,
-      "lufs": -14.32,
-      "peakDbfs": -3.26
+      "lufs": -14.52,
+      "peakDbfs": -3.46
     },
     "hit_drum": {
       "file": "hit_drum.wav",
@@ -62,12 +62,12 @@
       "channels": 1,
       "source": "procedural",
       "targetLufs": -14.0,
-      "sha256": "7add032c42e03a85",
+      "sha256": "9da649acf3811b7b",
       "bytes": 5420,
       "durationMs": 56.0,
       "attackMs": 0.083,
-      "lufs": -14.01,
-      "peakDbfs": -1.41
+      "lufs": -14.03,
+      "peakDbfs": -1.51
     },
     "sfx_allperfect": {
       "file": "sfx_allperfect.wav",
@@ -140,12 +140,12 @@
       "channels": 1,
       "source": "procedural",
       "targetLufs": -14.0,
-      "sha256": "f63799da06f9fb91",
+      "sha256": "294698fb8d7cfdb3",
       "bytes": 13004,
       "durationMs": 135.0,
       "attackMs": 0.333,
       "lufs": -14.0,
-      "peakDbfs": -2.13
+      "peakDbfs": -2.14
     },
     "sfx_fx_release": {
       "file": "sfx_fx_release.wav",
@@ -153,12 +153,12 @@
       "channels": 1,
       "source": "procedural",
       "targetLufs": -14.0,
-      "sha256": "45b8b00871236d71",
+      "sha256": "a11eeca26bdf47fb",
       "bytes": 11084,
       "durationMs": 115.0,
       "attackMs": 0.312,
       "lufs": -14.01,
-      "peakDbfs": -1.56
+      "peakDbfs": -1.63
     },
     "sfx_milestone": {
       "file": "sfx_milestone.wav",
@@ -205,12 +205,12 @@
       "channels": 1,
       "source": "procedural",
       "targetLufs": -16.0,
-      "sha256": "8cf0ab09b37fe832",
+      "sha256": "68e366d96118fc77",
       "bytes": 44390,
       "durationMs": 461.94,
       "attackMs": 0.688,
       "lufs": -16.0,
-      "peakDbfs": -2.08
+      "peakDbfs": -2.09
     },
     "ui_confirm": {
       "file": "ui_confirm.wav",
@@ -296,12 +296,12 @@
       "channels": 1,
       "source": "procedural",
       "targetLufs": -13.0,
-      "sha256": "9fe15d7059f2e75b",
+      "sha256": "e0a223f55656d6d9",
       "bytes": 64742,
       "durationMs": 673.94,
       "attackMs": 0.812,
       "lufs": -13.0,
-      "peakDbfs": -1.87
+      "peakDbfs": -1.9
     },
     "vo_clear": {
       "file": "vo_clear.wav",
@@ -309,12 +309,12 @@
       "channels": 1,
       "source": "procedural",
       "targetLufs": -13.0,
-      "sha256": "9dd4dac4bd9c8ee8",
+      "sha256": "6ef1d3079f3b34af",
       "bytes": 48442,
       "durationMs": 504.15,
       "attackMs": 0.438,
       "lufs": -13.0,
-      "peakDbfs": -2.04
+      "peakDbfs": -2.05
     },
     "vo_crash": {
       "file": "vo_crash.wav",
@@ -322,12 +322,12 @@
       "channels": 1,
       "source": "procedural",
       "targetLufs": -13.0,
-      "sha256": "cdff56c97b20f16f",
+      "sha256": "1c4b92b02f5360a2",
       "bytes": 53216,
       "durationMs": 553.88,
       "attackMs": 0.729,
-      "lufs": -13.06,
-      "peakDbfs": -1.08
+      "lufs": -13.14,
+      "peakDbfs": -1.35
     },
     "vo_fever": {
       "file": "vo_fever.wav",
@@ -348,12 +348,12 @@
       "channels": 1,
       "source": "procedural",
       "targetLufs": -13.0,
-      "sha256": "6d39b1d20d8bac1d",
+      "sha256": "52871bc94feb1ead",
       "bytes": 60868,
       "durationMs": 633.58,
       "attackMs": 0.542,
       "lufs": -13.0,
-      "peakDbfs": -1.69
+      "peakDbfs": -1.74
     },
     "vo_ready": {
       "file": "vo_ready.wav",

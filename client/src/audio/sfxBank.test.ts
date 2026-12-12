@@ -175,7 +175,7 @@ describe('Phase 6 SfxBank & audio asset contract', () => {
       cues: Record<string, { file: string; category: string; attackMs: number; lufs: number; peakDbfs: number; bytes: number }>;
     };
     expect(manifest.sampleRate).toBe(48_000);
-    expect(manifest.truePeakCeilingDb).toBe(-1.0);
+    expect(manifest.truePeakCeilingDb).toBe(-1.2);
     expect(Object.keys(manifest.cues).sort()).toEqual([...ALL_SFX_CUES].sort());
 
     for (const cue of ALL_SFX_CUES) {
@@ -183,7 +183,7 @@ describe('Phase 6 SfxBank & audio asset contract', () => {
       const filePath = path.join(sfxDir, m.file);
       expect(fs.existsSync(filePath), `missing ${m.file}`).toBe(true);
       expect(fs.statSync(filePath).size).toBe(m.bytes);
-      expect(m.peakDbfs).toBeLessThanOrEqual(-1.0);
+      expect(m.peakDbfs).toBeLessThanOrEqual(-1.2);
       expect(m.attackMs).toBeLessThan(m.category === 'hit' ? 1.0 : 2.0);
     }
   });
@@ -240,11 +240,12 @@ describe('Phase 6 SfxBank & audio asset contract', () => {
 
   it('sanitizes hitSoundPack and announcerVoice settings safely', () => {
     expect(DEFAULT_SETTINGS.hitSoundPack).toBe('arcade');
-    expect(DEFAULT_SETTINGS.announcerVoice).toBe(true);
+    // Announcer defaults OFF while procedural fallback voice assets are shipped
+    expect(DEFAULT_SETTINGS.announcerVoice).toBe(false);
 
-    expect(sanitizeSettings({ hitSoundPack: 'crystal', announcerVoice: false })).toMatchObject({
+    expect(sanitizeSettings({ hitSoundPack: 'crystal', announcerVoice: true })).toMatchObject({
       hitSoundPack: 'crystal',
-      announcerVoice: false,
+      announcerVoice: true,
     });
     expect(
       sanitizeSettings({
@@ -253,7 +254,7 @@ describe('Phase 6 SfxBank & audio asset contract', () => {
       }),
     ).toMatchObject({
       hitSoundPack: 'arcade',
-      announcerVoice: true,
+      announcerVoice: false,
     });
   });
 });

@@ -265,7 +265,6 @@ test('Phase 6 Settings UI (5 hit packs + announcer ON/OFF) and live play SFX int
       stageFx: 'standard',
       hitSound: true,
       hitSoundPack: 'arcade',
-      announcerVoice: true,
       keysound: false,
       sfxVolume: 0.7,
     },
@@ -273,7 +272,21 @@ test('Phase 6 Settings UI (5 hit packs + announcer ON/OFF) and live play SFX int
 
   await pickStageSong(page, '4K', 'HARD', '/?forcePostFx=1');
 
-  // 1. Open Settings -> 소리 tab and verify 5 hit sound packs + announcer voice toggle
+  // 1. Default announcerVoice is OFF (silent on play start while procedural fallback assets are shipped)
+  await autoplay(page);
+  await expect(page.getByTestId('play-screen')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
+  await expect
+    .poll(async () => Number((await page.locator('.hud-combo-num').textContent()) ?? '0'), { timeout: 25_000 })
+    .toBeGreaterThanOrEqual(4);
+  const defaultAnnouncer = await page.evaluate(() => document.documentElement.dataset.announcerLast ?? '');
+  expect(defaultAnnouncer, 'announcer must stay silent under default settings').toBe('');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('pause-menu')).toBeVisible();
+  await page.keyboard.press('q');
+  await expect(page.locator('.select-screen')).toBeVisible();
+
+  // 2. Open Settings -> 소리 tab and verify 5 hit sound packs + announcer voice defaults OFF with ElevenLabs note
   await page.keyboard.press('F10');
   await expect(page.getByTestId('settings-screen')).toBeVisible();
   await page.getByRole('tab', { name: /소리/ }).click();
@@ -283,6 +296,7 @@ test('Phase 6 Settings UI (5 hit packs + announcer ON/OFF) and live play SFX int
   await expect(packRow).toBeVisible();
   await expect(annRow).toBeVisible();
   await expect(packRow).toContainText('아케이드');
+  await expect(annRow).toContainText('끔');
 
   // Cycle through all 5 hit packs via keyboard
   await packRow.focus();
@@ -296,13 +310,11 @@ test('Phase 6 Settings UI (5 hit packs + announcer ON/OFF) and live play SFX int
   await page.keyboard.press('ArrowRight');
   await expect(packRow).toContainText('사이버');
 
-  // Toggle announcer OFF then back ON
+  // Focus announcer row: verify help explains ElevenLabs fallback default OFF, then toggle ON
   await annRow.focus();
+  await expect(page.getByTestId('settings-help')).toContainText('ElevenLabs');
   await page.keyboard.press('Enter');
-  await expect
-    .poll(async () => JSON.parse(await page.evaluate(() => localStorage.getItem('grg.settings.v1') ?? '{}')).announcerVoice)
-    .toBe(false);
-  await page.keyboard.press('Enter');
+  await expect(annRow).toContainText('켬');
   await expect
     .poll(async () => JSON.parse(await page.evaluate(() => localStorage.getItem('grg.settings.v1') ?? '{}')).announcerVoice)
     .toBe(true);

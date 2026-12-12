@@ -86,7 +86,7 @@ export interface Settings {
   hitSound: boolean;
   /** 타격음 팩: 5 commercial zero-latency hit sound packs (audio/sfxBank.ts). */
   hitSoundPack: HitSoundPack;
-  /** 아나운서 보이스: READY / FEVER / FULL COMBO / ALL PERFECT / CLEAR / TRACK CRASH callouts (ON/OFF). */
+  /** 아나운서 보이스: READY / FEVER / FULL COMBO / ALL PERFECT / CLEAR / TRACK CRASH callouts (default off while procedural fallback assets are shipped). */
   announcerVoice: boolean;
   showErrorMs: boolean;
   bindings: Partial<Record<KeyModeId, string[]>>;
@@ -236,7 +236,7 @@ export const DEFAULT_SETTINGS: Settings = {
   muted: false,
   hitSound: false,
   hitSoundPack: 'arcade',
-  announcerVoice: true,
+  announcerVoice: false,
   showErrorMs: true,
   bindings: {},
   secondBindings: {},
