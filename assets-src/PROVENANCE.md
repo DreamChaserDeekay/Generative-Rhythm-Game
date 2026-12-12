@@ -3251,3 +3251,31 @@ Phase 6 상업 아케이드 오디오(타격음 5종 팩, 하이테크 메뉴 �
   - **4× 오버샘플 `-1.2 dBTP` 트루피크 소프트 리미터:** 전 파일 클리핑 0건(`ffmpeg ebur128` 기준 포함 `<= -1.0 dBTP`)
   - **48 kHz 16-bit PCM WAV:** 코덱 프라이밍 지연 0 샘플 보장(리듬게임 0 ms 타격 응답)
 - **ElevenLabs API 업그레이드 방법:** 환경 변수 `ELEVENLABS_API_KEY`(선택: `ELEVENLABS_VOICE_ID`)를 설정한 뒤 `python scripts/assets/make_sfx.py --elevenlabs`를 실행하면 `xi-api-key` 헤더로 Sound Effects API 및 TTS API를 호출해 동일한 0 ms 어택 트림·LUFS 마스터링 체인을 거쳐 `client/public/sfx/`를 제자리 교체합니다. API 키는 코드·로그·매니페스트 어디에도 저장하지 않습니다.
+
+## Phase 7A 전 스킨 노트 · 롱노트 · 사이드 FX 2K 리빌드 (`styles/longs/`, `styles/side/`, 2026-12-12)
+
+사용자 결정("기존 노트, 기어, 이펙트, 롱노트 디자인도 상업 퀄리티로 레벨업 — B안으로 바로 진행해줘")에 따라, 기존 `gemini-nano-banana-2.1`으로 제작되었던 9종 바+롱노트 가족(`solid`/`flat`, `prism`, `sky`, `fire`, `aqua`, `steel`, `noir`, `wire`, `astral`), 4종 AI 로고 노트 재질(`gpt`, `gemini`, `grok`, `claude`), 2종 사이드 FX(`bar`, `dots`) 총 15종 전체를 Vertex AI `gemini-nano-banana-3` 2K로 리마스터링했습니다.
+
+- 모델: Vertex AI `gemini-nano-banana-3`(`GOOGLE_API_KEY`, `GOOGLE_CLOUD_PROJECT`, `x-goog-api-key` 헤더), 1:1 · 2K(`2048×2048` → `1536×1536` JPEG 품질 95 저장).
+- 도구: `scripts/assets/make_notes_p7a.py run` → `scripts/assets/build_long_notes.py` & `scripts/assets/build_side_notes.py` (원본 메타 기록: `assets-src/styles/longs/p7a_picks.json`).
+- 프롬프트: 기존 게임 내부 레이아웃 기준도(`assets-src/styles/longs/refs/*.jpg`, `side/refs/*.jpg`)만 첨부해 바운딩·UV 정렬을 픽셀 단위로 고정했고, 다른 게임·회사·로고·외부 이미지는 일절 쓰지 않았습니다.
+- 빌드 개선: `build_long_notes.py`는 어두운 코어 레일(`noir`, `wire`, `astral`)도 외곽 실루엣 전체를 잡도록 개선했고, `build_side_notes.py`는 `side/bar.png` 몸통을 단선으로 뭉개지 않고 `seamless_rows`로 수직 이음매 없는 홀로그램 대각 메쉬 타일(128px)을 보존하며 끝 막대도 최고 휘도 띠에서 정확히 잘라냅니다.
+- 합계: 15회 생성, 총 **67,723토큰**(전부 첫 시도 2K 통과, 무채색 틴트 채널 유지).
+
+| 대상 | 저장 파일 | 모델 · 원본 | 토큰 | 받은 파일 SHA-256 |
+|---|---|---|---|---|
+| `solid` (`flat` 기본) | `styles/longs/solid.jpg` → `notes/flat.png`, `longs/solid.png` | `gemini-nano-banana-3` · 2048×2048 | 6446 | `2dd0a54527c0e612…` |
+| `prism` | `styles/longs/prism.jpg` → `notes/prism.png`, `longs/prism.png` | `gemini-nano-banana-3` · 2048×2048 | 5752 | `9d78d1cb1c0cc9f2…` |
+| `sky` | `styles/longs/sky.jpg` → `notes/sky.png`, `longs/sky.png` | `gemini-nano-banana-3` · 2048×2048 | 4105 | `80ea0ceffc222036…` |
+| `fire` | `styles/longs/fire.jpg` → `notes/fire.png`, `longs/fire.png` | `gemini-nano-banana-3` · 2048×2048 | 6353 | `1eae78a1cf3e6223…` |
+| `aqua` | `styles/longs/aqua.jpg` → `notes/aqua.png`, `longs/aqua.png` | `gemini-nano-banana-3` · 2048×2048 | 4691 | `a6a3a6a491462072…` |
+| `steel` | `styles/longs/steel.jpg` → `notes/steel.png`, `longs/steel.png` | `gemini-nano-banana-3` · 2048×2048 | 5008 | `170aa37b49bfa3a8…` |
+| `noir` | `styles/longs/noir.jpg` → `notes/noir.png`, `longs/noir.png` | `gemini-nano-banana-3` · 2048×2048 | 5771 | `484a654989126a6a…` |
+| `wire` | `styles/longs/wire.jpg` → `notes/wire.png`, `longs/wire.png` | `gemini-nano-banana-3` · 2048×2048 | 4092 | `e13d791132d9a93a…` |
+| `astral` | `styles/longs/astral.jpg` → `notes/astral.png`, `longs/astral.png` | `gemini-nano-banana-3` · 2048×2048 | 5018 | `3261e16f79e57d16…` |
+| `gpt` (재질) | `styles/longs/gpt.jpg` → `notes/gpt.png` | `gemini-nano-banana-3` · 2048×2048 | 3022 | `a22291212ff96bfc…` |
+| `gemini` (재질) | `styles/longs/gemini.jpg` → `notes/gemini.png` | `gemini-nano-banana-3` · 2048×2048 | 2879 | `e51b1e4acabf481a…` |
+| `grok` (재질) | `styles/longs/grok.jpg` → `notes/grok.png` | `gemini-nano-banana-3` · 2048×2048 | 3448 | `1f80696de362682b…` |
+| `claude` (재질) | `styles/longs/claude.jpg` → `notes/claude.png` | `gemini-nano-banana-3` · 2048×2048 | 2907 | `7dd520e1609fa30d…` |
+| `side:bar` | `styles/side/bar.jpg` → `side/bar.png` | `gemini-nano-banana-3` · 2048×2048 | 4245 | `6080de3ab06216bf…` |
+| `side:dots` | `styles/side/dots.jpg` → `side/dots.png` | `gemini-nano-banana-3` · 2048×2048 | 3986 | `a76d2a33112e686e…` |

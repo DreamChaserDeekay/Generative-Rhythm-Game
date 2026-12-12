@@ -43,13 +43,18 @@ def end_px(long: str) -> int:
     return round(LONG_W * END_DEPTH.get(long, 0.2) * NOTE_STRETCH)
 
 
-def solid(v: np.ndarray, box: tuple[slice, slice]) -> tuple[slice, slice]:
-    """The rail itself in its box: the rows and columns that are mostly lit (a held rail's glow round it is not)."""
+def solid(v: np.ndarray, box: tuple[slice, slice], thresh: float = 0.08) -> tuple[slice, slice]:
+    """The rail itself in its box: the rows and columns inside its outer lit silhouette
+    (filling dark interiors between glowing twin edge rails such as noir, wire, and astral)."""
     ys, xs = box
-    lit = v[ys, xs] > 0.15
-    rows = np.flatnonzero(lit.mean(axis=1) > 0.8)
-    cols = np.flatnonzero(lit.mean(axis=0) > 0.8)
-    return slice(ys.start + rows[0], ys.start + rows[-1] + 1), slice(xs.start + cols[0], xs.start + cols[-1] + 1)
+    lit = v[ys, xs] > thresh
+    # Fill between leftmost & rightmost lit pixels on each row so hollow/dark-core rails keep their full silhouette
+    filled = np.maximum.accumulate(lit, axis=1) & np.maximum.accumulate(lit[:, ::-1], axis=1)[:, ::-1]
+    rows = np.flatnonzero(filled.mean(axis=1) > 0.65)
+    cols = np.flatnonzero(filled.mean(axis=0) > 0.65)
+    if rows.size == 0 or cols.size == 0:
+        return ys, xs
+    return slice(ys.start + int(rows[0]), ys.start + int(rows[-1]) + 1), slice(xs.start + int(cols[0]), xs.start + int(cols[-1]) + 1)
 
 
 #: the tap's layout in media/notes/<note>.png (styleArt.ts: ART_NOTE): the key lanes' tap, NOTE_W × NOTE_H at
@@ -93,13 +98,13 @@ def build(long: str) -> dict:
     look = LOOK[long]
     v = value(load(SRC / "longs" / f"{long}.jpg"))
     # the two rails (the tallest shapes), found above their glow; the taps above them
-    idle, held = sorted(sorted(blobs(v, 0.15, 4), key=lambda b: b[0].stop - b[0].start)[-2:], key=lambda b: b[1].start)
+    idle, held = sorted(sorted(blobs(v, 0.06, 4), key=lambda b: b[0].stop - b[0].start)[-2:], key=lambda b: b[1].start)
     textures = build_taps(long, v, min(idle[0].start, held[0].start) - 4)
     end = end_px(long)
     atlas = np.zeros((256, 512, 4), np.float32)
-    width = (lambda xs: xs.stop - xs.start)(solid(v, idle)[1])
+    width = (lambda xs: xs.stop - xs.start)(solid(v, idle, 0.08)[1])
     for i, (box, (lift, white)) in enumerate([(idle, (0.74, 0.75)), (held, (0.6, 0.9))]):
-        ys, xs = solid(v, box)
+        ys, xs = solid(v, box, 0.08 if i == 0 else 0.18)
         # both as wide as the idle rail (a held rail's glow can pass for its edge), about its own middle
         mid_x = (xs.start + xs.stop) // 2
         xs = slice(mid_x - width // 2, mid_x - width // 2 + width)
@@ -115,11 +120,18 @@ def build(long: str) -> dict:
         # its two ends blended over a few rows so it repeats without a seam
         if i == 0:
             y0, length = look.get("window") or (rail.shape[0] // 2 - rail_w // 2, rail_w)
+            blend_est = max(2, length // 10)
+            if y0 + length + blend_est > rail.shape[0]:
+                length = min(length, max(16, rail.shape[0] - blend_est - 2))
+                y0 = max(0, (rail.shape[0] - length - blend_est) // 2)
             share, tiles = y0 / rail.shape[0], length / rail_w
         else:
             y0, length = round(share * rail.shape[0]), round(tiles * rail_w)
-        rgba = level(rgba, y0 + length // 2, length)
         blend = max(2, length // 10)
+        if y0 + length + blend > rgba.shape[0]:
+            length = min(length, max(16, rgba.shape[0] - blend - 2))
+            y0 = max(0, min(y0, rgba.shape[0] - length - blend))
+        rgba = level(rgba, y0 + length // 2, length)
         body = seamless_rows(rgba[y0:y0 + length + blend], length, blend)
         paste(atlas, resize_premultiplied(body, LONG_W, LONG_TILE), i * LONG_W, 0)
         # the end: the rail's top, as deep for its width as the code's end

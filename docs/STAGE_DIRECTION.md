@@ -177,6 +177,15 @@
   - **플레이·결과 이벤트 SFX 10종:** FEVER 발동/단계 상승(배율별 피치 상승), 50–1000+ 콤보 마일스톤(티어별 피치 상승), FX 롱노트 개시/해제 스위치, CLEAR · MAX COMBO · ALL PERFECT 팡파르, TRACK CRASH 파쇄/전원 다운, 결과 화면 랭크 스탬프 & NEW RECORD 차임
   - **아나운서 보이스 6종**(`announcerVoice` ON/OFF, 기본 끔 — ElevenLabs 실제 음성 자산 생성 전까지는 합성 음성 폴백, 모노포닉 25 ms 크로스페이드 교체): `READY` · `FEVER` · `FULL COMBO` · `ALL PERFECT` · `TRACK CLEAR` · `TRACK CRASH`
 
+### Phase 7A 전 스킨 노트 · 롱노트 · 사이드 FX 2K 리빌드 및 실시간 GLSL 셰이더
+
+- **2K 텍스처 전수 리마스터 (`scripts/assets/make_notes_p7a.py`):** 9종 바+롱노트(`solid`/`flat`, `prism`, `sky`, `fire`, `aqua`, `steel`, `noir`, `wire`, `astral`), 4종 AI 로고 노트 재질(`gpt`, `gemini`, `grok`, `claude`), 2종 사이드 FX(`bar`, `dots`) 총 15종을 `gemini-nano-banana-3` 2K로 업그레이드하고 기존 `manifest.json` 규격(`1024×256`, `512×256`, `512×512`, `1024×512`, `256×128`)으로 빌드했습니다. `side/bar.png`는 수직 이음매 없는 128px 홀로그램 대각 메쉬 타일을 보존합니다.
+- **실시간 노트·롱노트·사이드 FX GLSL 레이어 (`client/src/render/noteShaderFx.ts`):** 추가 드로우콜 없이 `tintMaterial()` 내부 sRGB `[0, 1]` 범위에서 동작합니다.
+  - **탭 노트 (`tap`):** 판정선 하단 36% 접근 구간에서 대각 광학 스페큘러 스위프와 하단 타이밍 엣지 미세 글린트.
+  - **롱노트 (`long-idle`/`long-held`):** 양측 네온 사이드 튜브 + 상향 플라스마/셰브론 에너지 흐름(홀드 시 가속·강화, 미스 시 즉각 정지·디밍).
+  - **사이드 FX (`side-tap`/`side-idle`/`side-held`):** 양단 레이저 브래킷 강조 + 미세 홀로그램 스캔라인(하단 키 노트 가독성 보존).
+  - **품질·접근성 불변식:** 모든 품질 프리셋에서 동일 연산으로 동작해 `높음`↔`낮음` SDR 1:1(`<= 2/255`)을 유지하며, 일시정지(`moving=false`)에서는 시간을 고정하고, `동작 줄이기(still)`에서는 키빔·노트 셰이더 시간·에너지 `0`으로 완전 정지하며 `번쩍임 줄이기`에서는 시간 고정·정적 미세 광택(`0.18`)으로 억제합니다.
+
 ## 4. 검사
 
 | 무엇 | 어디 |
@@ -192,6 +201,7 @@
 | Phase 4 3D FX 리본/아크 & GPU 화면 동기화 픽셀 검증(유휴 on→off `<= 1/255` · 좌/우 독립 및 동시 FX · 에코 꼬리 · LPF/Retrigger/Tape-Stop 중 **판정선 이동 `< 1px` @1080p** · 외곽/내측 레인 노트 대비 `>= 7.0:1` · **고대비 재킷(`mixed`·`checker`) + `brightness: 1.0` + `kaleido`/`tunnel` 60fps 4초 WCAG 2.3.1 회귀(Retrigger 150·200 BPM / Gate 10Hz / Sidechain 200 BPM 모두 `kaleido <= 2회/초` · 전체 `<= 3회/초` 및 동일 배경 효과 끔 기준선 이하)** · `번쩍임 줄이기` 글리치/스트로브 0차이 · `동작 줄이기(still)` 정지 · 6K+FX 실플레이 `data-fx`↔`data-fx-visual` 동기화 · 0 WebGL 에러) | `client/e2e/fxVisual.spec.ts`, `client/src/render/fxRibbon3d.test.ts` |
 | Phase 5 판정 글린트 · 콤보 마일스톤 · FEVER x2~x5 진화 · 인트로/AP/TRACK CRASH 3D 파쇄 & Gemini 엠블럼 픽셀·WCAG 검증(실제 `emblem_*.webp` + `vfx_*.webp` 디코드 확인 · 유휴 on→off `<= 1/255` · 500 콤보 외곽 버스트 · FEVER `x2`~`x5` 텔레메트리 및 색·에너지 진화 · **FEVER x5 + 1000 콤보 피크 중 판정선 이동 `< 1px` @1080p & 외곽/내측 노트 대비 `>= 7.0:1`** · 인트로/ALL PERFECT/TRACK CRASH 3D 파쇄+스파크 · **`번쩍임 줄이기` 10° 창(341×256·427×240) `<= 11,000px`** · **`동작 줄이기(still)` 외곽 및 파쇄 0차이 정지** · HUD 글린트/컷인/실플레이 0 WebGL 에러 · **고대비 재킷(`mixed`·`checker`) + `brightness: 1.0` + `kaleido`/`tunnel` 60fps 4초 WCAG 2.3.1 회귀(마일스톤+FEVER x2~x5 / TRACK CRASH / ALL PERFECT 모두 `kaleido <= 2회/초` · 전체 `<= 3회/초` 및 기준선 이하)**) | `client/e2e/cinematicFx.spec.ts`, `client/src/render/cinematicFx.test.ts` |
 | Phase 6 오디오 SFX · 아나운서 파이프라인 및 런타임 통합 검증(`make_sfx.py` 0ms 어택 트림 · BS.1770 LUFS 정규화 · `-1.2 dBTP` 클리핑 0건 · API 키 하드코딩 부재 · 28종 WAV 매니페스트 무결성 · 5종 타격음 팩 0ms 어택/음색 변별 · 하이테크 메뉴음 비사인파 스펙트럼 · 이벤트 SFX 10종 & 아나운서 기본 끔 무음 / ON·OFF 전환 · `sfxBus`의 `FxRack` 완전 우회 · 단일 `AudioContext` · 설정 UI 영속화 & 실플레이 0 WebGL/콘솔 에러) | `server/tests/test_make_sfx.py`, `client/src/audio/sfxBank.test.ts`, `client/e2e/phase6Sfx.spec.ts` |
+| Phase 7A 전 스킨 노트·롱노트·사이드 FX 2K 리빌드 & 실시간 GLSL 셰이더 검증(15종 텍스처 매니페스트 규격 · `noteShaderFx` 접근성 `still`/`reducedFlash`/`moving=false` 불변식 · 전 13종 노트+2종 사이드 0 WebGL 에러 · 기본 `flat` 화이트/블루 노트 WCAG 대비 `>= 7.0:1` · 홀드 중인 FX `side/bar` 아래 키 노트 대비 `>= 7.0:1` · 홀드 롱노트 애니메이션 동작 및 `still` 완전 정지 `<= 1/255`) | `client/src/render/noteShaderFx.test.ts`, `client/e2e/phase7aNotes.spec.ts` |
 | 플레이에서: 인트로의 바, 드롭의 섬광, 통합 HDR 배경(그래픽 카드가 있으면 재킷 · 무대 그림으로, 없으면 정지 그림), 배경을 따로 그려 본 그림(재킷 · 무대 그림 넷, 레인과 같은 쪽으로 기욺, 읽지 못한 재킷은 무대 그림으로, 무대 그림의 색 돌리기), 끔/배경 끔/번쩍임 줄이기(`data-post-chroma=0`·`data-post-invert=0` 포함), 설정 행(`opt-fx-quality` 포함), FX 사운드가 사이드 롱노트 동안 걸렸다 풀림, 일시정지에서 풀리고 재개 뒤 다시 걸림 | `client/e2e/stage.spec.ts` |
 | Phase 1 분할 패스 HDR + Selective Dual-Kawase Bloom + `backdropMaxPx` 캡 실플레이(`?forcePostFx=1`), 동일 시각 정지 프레임 `높음` vs `낮음` 노트·기어 픽셀 차 `<= 2/255`, `낮음` 대체 모드 CSS 채도 유지(SVG 없음), `번쩍임 줄이기` 억제, 픽셀 검증(6종 SDR 견본 `<= 1/255` · 드롭 0~400ms 판정선 이동 `< 1px` @1080p · 선택적 블룸 · 가장자리 안전 방사형 색수차 · 투명 BGA 블룸 · `backdropMaxPx` 상한) | `client/e2e/postFx.spec.ts` |
 | 실제로 나는 소리: 브라우저의 Web Audio로 오프라인 렌더링해 출력 파형을 잼(필터 가운데에서 고음이 사라짐, 게이트의 단계, 리트리거의 반복, 걸리고 풀릴 때 딸깍임 없음, 게이트만 걸린 곡의 맨 위 대역이 그대로, 가운데를 지나 잡은 필터, 워클릿을 끼워도 효과가 없으면 샘플 하나 다르지 않음, 하이패스가 저음을 걷어 냄, 페이저와 플랜저의 스윕, 에코의 되울림과 다음 소리에 남지 않음, 사이드체인의 펌핑, 곡 버퍼 없이 키음만으로 거는 워클릿 리트리거, 테이프 스톱의 음높이 하강과 복귀, 비트크러셔의 계단과 풀린 뒤 원음) | `client/e2e/fxRack.spec.ts` |

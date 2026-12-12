@@ -1,4 +1,11 @@
 import * as THREE from 'three';
+import {
+  noteShaderFragmentDecl,
+  noteShaderFragmentSnippet,
+  noteShaderVertexDecl,
+  noteShaderVertexHook,
+  type NoteShaderFxBinding,
+} from './noteShaderFx';
 import { context2d, type PaintCanvas, paintCanvas, type PaintTexture } from './paintCanvas';
 
 /**
@@ -40,14 +47,30 @@ export function paintTexture(w: number, h: number, paint: Paint): PaintTexture {
  * The mixing is done in sRGB, as the mockups' CSS mixes: 18 % of a colour in linear light would
  * show at about twice that.
  */
-export function tintMaterial(params: THREE.MeshBasicMaterialParameters, { base = 0x000000, gain = 1 } = {}): THREE.MeshBasicMaterial {
+export function tintMaterial(
+  params: THREE.MeshBasicMaterialParameters,
+  { base = 0x000000, gain = 1, fx }: { base?: number; gain?: number; fx?: NoteShaderFxBinding } = {},
+): THREE.MeshBasicMaterial {
   const material = new THREE.MeshBasicMaterial(params);
   const tintBase = { value: new THREE.Color(base) };
   const tintGain = { value: gain };
   material.onBeforeCompile = (shader) => {
     shader.uniforms.tintBase = tintBase;
     shader.uniforms.tintGain = tintGain;
-    shader.fragmentShader = `uniform vec3 tintBase;\nuniform float tintGain;\n${shader.fragmentShader}`.replace(
+    if (fx) {
+      shader.uniforms.uNoteTime = fx.uniforms.uNoteTime;
+      shader.uniforms.uNoteEnergy = fx.uniforms.uNoteEnergy;
+      shader.uniforms.uNoteJudgeZ = fx.uniforms.uNoteJudgeZ;
+      shader.uniforms.uNoteTrackLen = fx.uniforms.uNoteTrackLen;
+      const vDecl = noteShaderVertexDecl(fx.mode);
+      const vHook = noteShaderVertexHook(fx.mode);
+      if (vDecl && vHook) {
+        shader.vertexShader = `${vDecl}${shader.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>\n${vHook}`);
+      }
+    }
+    const fDecl = `uniform vec3 tintBase;\nuniform float tintGain;\n${fx ? noteShaderFragmentDecl(fx.mode) : ''}`;
+    const fFx = fx ? noteShaderFragmentSnippet(fx.mode) : '';
+    shader.fragmentShader = `${fDecl}${shader.fragmentShader}`.replace(
       '#include <map_fragment>',
       `#ifdef USE_MAP
         vec4 tintTexel = texture2D( map, vMapUv );
@@ -55,12 +78,13 @@ export function tintMaterial(params: THREE.MeshBasicMaterialParameters, { base =
         vec3 tintFrom = sRGBTransferOETF( vec4( tintBase, 1.0 ) ).rgb;
         vec3 tintTo = sRGBTransferOETF( vec4( diffuseColor.rgb, 1.0 ) ).rgb;
         vec3 tinted = min( mix( mix( tintFrom, tintTo, tintAmount.x ), vec3( 1.0 ), tintAmount.y ) * tintGain, vec3( 1.0 ) );
+        ${fFx}
         diffuseColor.rgb = sRGBTransferEOTF( vec4( tinted, 1.0 ) ).rgb;
         diffuseColor.a *= tintTexel.a;
       #endif`,
     );
   };
-  material.customProgramCacheKey = () => 'tint';
+  material.customProgramCacheKey = () => (fx ? `tint-${fx.mode}` : 'tint');
   return material;
 }
 

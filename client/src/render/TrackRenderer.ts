@@ -12,6 +12,7 @@ import { FxRibbon3D, type FxVisualStats } from './fxRibbon3d';
 import { CinematicFx3D, feverTierOf, type CinematicFxStats, type EndingCinematicState } from './cinematicFx';
 import { createEmblemTextures, type EmblemTextureSet } from './emblemTextures';
 import { createKeyBeamMaterial } from './keyBeamFx';
+import { createNoteShaderUniforms, updateNoteShaderUniforms } from './noteShaderFx';
 import { createVfxTextures, type VfxTextureSet } from './vfxTextures';
 import type { AudioReactorFrame } from '../audio/audioReactor';
 import type { FxVisual } from '../audio/fxRack';
@@ -952,6 +953,7 @@ export class TrackRenderer {
   private readonly clipPlanes = [this.farClip, this.nearClip];
   private readonly noteTextures = new Map<NoteMark, THREE.Texture>();
   private readonly noteMaterials = new Map<string, THREE.MeshBasicMaterial>();
+  private readonly noteFxUniforms = createNoteShaderUniforms();
   private readonly bodyMaterials = new Map<string, THREE.MeshBasicMaterial>();
   private readonly endMaterials = new Map<string, THREE.MeshBasicMaterial>();
   private readonly notePool: MeshPool;
@@ -2028,8 +2030,19 @@ export class TrackRenderer {
     ],
     [
       'notes',
-      (frame) => {
+      (frame, perfNow) => {
         this.gone = frame.stage && frame.stage.crack > 0 ? frame.stage.drop : null;
+        updateNoteShaderUniforms(
+          this.noteFxUniforms,
+          perfNow,
+          frame.post?.audio?.bass ?? 0,
+          frame.fever.active ? Math.min(1, 0.35 + frame.fever.multiplier * 0.14) : 0,
+          this.judgeZ,
+          this.geometry.length,
+          this.stillMotion,
+          this.reducedFlash,
+          frame.post ? frame.post.moving : true,
+        );
         this.drawNotes(frame);
       },
     ],
@@ -3049,9 +3062,17 @@ export class TrackRenderer {
     const key = `${part}:${color}:${state}`;
     let m = this.sideMaterials.get(key);
     if (!m) {
+      const fxMode =
+        state === 'missed' || part === 'end' || this.sideDots
+          ? undefined
+          : part === 'tap'
+            ? ('side-tap' as const)
+            : state === 'held'
+              ? ('side-held' as const)
+              : ('side-idle' as const);
       m = tintMaterial(
         { color, map: this.sideTexture(part), transparent: true, opacity: HOLD_OPACITY[state], depthWrite: false, clippingPlanes: this.clipPlanes, fog: false },
-        { gain: HOLD_BRIGHTNESS[state] },
+        { gain: HOLD_BRIGHTNESS[state], fx: fxMode ? { mode: fxMode, uniforms: this.noteFxUniforms } : undefined },
       );
       this.sideMaterials.set(key, m);
     }
@@ -3060,16 +3081,16 @@ export class TrackRenderer {
 
   /**
    * A side note's picture, painted for the bar's proportions over a half of this track (square px);
-   * a long note's body is alike all along it, so a few rows repeat.
+   * a long note's body tiles seamlessly vertically so holographic weave patterns stay crisp.
    */
   private sideTexture(part: SidePart): THREE.Texture {
     let texture = this.sideTextures.get(part);
     if (!texture) {
       const across = (this.geometry.width / 2) * SIDE_SPAN;
       const w = 512;
-      // dots repeat along a body as across it (square px): a picture as deep as the half is wide
+      // dots repeat along a body as across it (square px); bar bodies keep 128px seamless tile height for holographic detail
       const dots = this.sideDots && part !== 'flash';
-      const h = part === 'body' ? (dots ? w : 8) : Math.max(8, Math.round((w * { tap: this.sideNoteDepth, end: SIDE_END, flash: SIDE_FLASH }[part]) / across));
+      const h = part === 'body' ? (dots ? w : 128) : Math.max(8, Math.round((w * { tap: this.sideNoteDepth, end: SIDE_END, flash: SIDE_FLASH }[part]) / across));
       const key = this.geometry.lanes.find((l) => l.kind === 'key');
       const cols = Math.max(8, Math.round((across / (key?.width ?? 1)) * DOTS_ACROSS));
       // drawn from their pictures where they loaded (styleArt's ART_SIDES): the bar's parts, the dots' LEDs laid out here
@@ -3124,7 +3145,7 @@ export class TrackRenderer {
   private drawBeams(frame: TrackFrame, perfNow: number, dt: number): void {
     const decay = Math.exp(-dt / 70);
     const peak = this.reducedFlash ? 0.3 : 0.56;
-    const nowSec = perfNow / 1000;
+    const nowSec = this.stillMotion ? 0 : perfNow / 1000;
     this.beams.forEach((beam, lane) => {
       const level = frame.keyDown(lane) ? (this.geometry.lanes[lane].over ? peak * SIDE_BEAM : peak) : this.beamLevels[lane] * decay;
       this.beamLevels[lane] = level;
@@ -4086,7 +4107,10 @@ export class TrackRenderer {
       // the picture's alpha is the note's outline; no fog: a note reads at full strength from the
       // moment it comes into view (the floor keeps it); a slab's walls reach under the track
       // (slabGeometry): nothing that lies on it hides them
-      m = tintMaterial({ color, vertexColors: true, clippingPlanes: this.clipPlanes, transparent: true, depthTest: false, fog: false, map: this.noteTexture(kind), alphaTest: 0.02 });
+      m = tintMaterial(
+        { color, vertexColors: true, clippingPlanes: this.clipPlanes, transparent: true, depthTest: false, fog: false, map: this.noteTexture(kind), alphaTest: 0.02 },
+        { fx: { mode: 'tap', uniforms: this.noteFxUniforms } },
+      );
       this.noteMaterials.set(key, m);
     }
     return m;
@@ -4126,7 +4150,11 @@ export class TrackRenderer {
         clippingPlanes: this.clipPlanes,
         fog: false,
       };
-      m = tintMaterial(params, { gain: HOLD_BRIGHTNESS[state] });
+      const fxMode = dots || state === 'missed' ? undefined : state === 'held' ? ('long-held' as const) : ('long-idle' as const);
+      m = tintMaterial(params, {
+        gain: HOLD_BRIGHTNESS[state],
+        fx: fxMode ? { mode: fxMode, uniforms: this.noteFxUniforms } : undefined,
+      });
       this.bodyMaterials.set(key, m);
     }
     return m;
