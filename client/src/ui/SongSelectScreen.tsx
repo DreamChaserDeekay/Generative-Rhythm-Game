@@ -300,11 +300,12 @@ export function SongSelectScreen(props: Props) {
     const id = window.setInterval(() => void connect(true), RECONNECT_MS);
     return () => window.clearInterval(id);
   }, [offline, connect]);
-  // the offline panel's 다시 연결 has the focus (Enter, a pad's A)
+  // the offline panel's 다시 연결 has the focus (Enter, a pad's A), and again when a panel over it
+  // closes (the panel takes its place: it is drawn anew)
   const offlinePanel = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (offline) offlinePanel.current?.querySelector<HTMLElement>('[data-testid="reconnect"]')?.focus();
-  }, [offline]);
+    if (offline && panel === 'none') offlinePanel.current?.querySelector<HTMLElement>('[data-testid="reconnect"]')?.focus();
+  }, [offline, panel]);
   // An empty library on a server that answers: the first things to do in the song's place, the
   // first of them focused (and again when a panel over them closes); a song added takes them away.
   const firstRun = loaded && !offline && songs.length === 0;

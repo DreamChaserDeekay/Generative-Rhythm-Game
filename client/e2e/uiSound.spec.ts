@@ -9,10 +9,21 @@ const last = (page: Page) => page.evaluate(() => document.documentElement.datase
 async function openSelect(page: Page, settings: Record<string, unknown> = {}): Promise<void> {
   const song = await stageSong(page);
   await serveStageCharts(page, song);
+  // the list holds the stage song alone: a song another file left on the server would be the one
+  // picked, and Enter would not play the charts served here
+  await page.route(
+    (url) => url.pathname === '/api/songs',
+    async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const res = await route.fetch();
+      const body = (await res.json()) as { songs: { id: string }[] };
+      return route.fulfill({ response: res, json: { ...body, songs: body.songs.filter((s) => s.id === song.id) } });
+    },
+  );
   await page.addInitScript((v) => localStorage.setItem('grg.settings.v1', JSON.stringify(v)), { lastKeyMode: '4K', lastDifficulty: 'HARD', ...settings });
   await page.goto('/');
   await expect(page.locator('.select-screen')).toBeVisible();
-  await expect(page.getByTestId('song-item').first()).toBeVisible();
+  await expect(page.getByTestId('song-item')).toHaveCount(1);
 }
 
 test('the menus sound for what a key changes, and stay silent for a key that changes nothing', async ({ page }) => {

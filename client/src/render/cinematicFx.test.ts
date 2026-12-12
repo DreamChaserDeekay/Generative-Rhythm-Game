@@ -130,7 +130,7 @@ describe('Phase 5 Cinematics: combo milestones, FEVER x2-x5 evolution, shaders &
     expect(existsSync(genPath)).toBe(true);
     const genSrc = readFileSync(genPath, 'utf-8');
     expect(genSrc).not.toMatch(/AIza[0-9A-Za-z_-]{20,}/);
-    expect(genSrc).not.toContain('85168768924');
+    expect(genSrc).not.toMatch(/projects\/(?!\{)[\w-]+\/locations\//);
     expect(genSrc).toContain('x-goog-api-key');
   });
 });

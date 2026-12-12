@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs';
 
 const webPort = Number(process.env.GRG_E2E_PORT ?? 5199);
 const apiPort = Number(process.env.GRG_E2E_API_PORT ?? 8799);
-const venvPython = process.platform === 'win32' ? '../server/.venv/Scripts/python.exe' : '../server/.venv/bin/python';
+// backslashes on Windows: the web server's command runs in cmd.exe, which reads `../` at a command's start as a switch
+const venvPython = process.platform === 'win32' ? '..\\server\\.venv\\Scripts\\python.exe' : '../server/.venv/bin/python';
 const python = process.env.GRG_PYTHON ?? (existsSync(venvPython) ? venvPython : 'python');
 const dataDir = 'test-results/e2e-data';
 
@@ -23,7 +24,7 @@ export default defineConfig({
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 720 } } }],
   webServer: [
     {
-      command: `node -e "require('fs').rmSync('${dataDir}',{recursive:true,force:true})" && ${python} -m rhythm_server --port ${apiPort} --data ${dataDir}`,
+      command: `node -e "require('fs').rmSync('${dataDir}',{recursive:true,force:true})" && "${python}" -m rhythm_server --port ${apiPort} --data ${dataDir}`,
       url: `http://127.0.0.1:${apiPort}/api/health`,
       reuseExistingServer: false,
       timeout: 60_000,

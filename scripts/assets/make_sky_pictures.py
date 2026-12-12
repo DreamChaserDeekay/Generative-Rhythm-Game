@@ -30,7 +30,24 @@ ROOT = Path(__file__).resolve().parents[2]
 TRIES = ROOT / "assets-src" / "gears" / "sky" / "_tries"
 CONCEPT = ROOT / "design-mockups" / "gear-concepts" / "r2-skin-sky-c3.jpg"
 MODEL = "gemini-nano-banana-2.1"
-URL = f"https://aiplatform.googleapis.com/v1/projects/85168768924/locations/global/publishers/google/models/{MODEL}:generateContent"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+VERTEX_URL = "https://aiplatform.googleapis.com/v1/projects/{project}/locations/{location}/publishers/google/models/{model}:generateContent"
+
+
+def endpoint(model: str, env=None) -> str:
+    """Where a request for `model` goes, by the environment, never this file's (as make_backdrops.py):
+    GRG_IMAGE_ENDPOINT whole (with {model} in it); Vertex AI with GOOGLE_CLOUD_PROJECT set (its place is
+    GOOGLE_CLOUD_LOCATION, "global" as it comes; a Vertex-only key needs it); else the Gemini API."""
+    env = os.environ if env is None else env
+    if env.get("GRG_IMAGE_ENDPOINT"):
+        return env["GRG_IMAGE_ENDPOINT"].format(model=model)
+    project = env.get("GOOGLE_CLOUD_PROJECT")
+    if project:
+        return VERTEX_URL.format(project=project, location=env.get("GOOGLE_CLOUD_LOCATION") or "global", model=model)
+    return GEMINI_URL.format(model=model)
+
+
+URL = endpoint(MODEL)
 
 # The concept's two clouds on its deck, clear of its readouts (px of the 1600 px wide concept: left, top, right, bottom).
 SWATCH_BOXES = ((410, 752, 640, 850), (1040, 780, 1200, 850))
