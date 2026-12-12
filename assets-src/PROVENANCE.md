@@ -3304,3 +3304,28 @@ Phase 6 상업 아케이드 오디오(타격음 5종 팩, 하이테크 메뉴 �
 | `noir` | `gears/panels/noir.jpg` → `panels/noir.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 4091 | `8a846fef24ddc0ed…` |
 | `wire` | `gears/panels/wire.jpg` → `panels/wire.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 5492 | `80dbfcba1d88a675…` |
 | `astral` | `gears/panels/astral.jpg` → `panels/astral.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 5069 | `40b82294d2b0a6ed…` |
+
+## Phase 7C 전 13종 스킨 타격/홀드 FX 2K 리빌드 (`styles/skinfx/`, 2026-12-12)
+
+사용자 결정(B안: 전 스킨 상업 퀄리티 리빌드)에 따라, 13종 전 스킨(`basic`/`flash`, `prism`, `sky`, `fire`, `gpt`, `gemini`, `grok`, `claude`, `aqua`, `steel`, `noir`, `wire`, `astral`)의 타격 버스트(`*_burst.jpg`) 및 홀드 루프(`*_hold.jpg`) 4×4 스프라이트 시트 총 26종을 Vertex AI `gemini-nano-banana-3` 1:1 2K(`2048×2048`)로 리마스터링해 `build_skin_fx.py`로 6-레이어 `layerFx` WebP 아틀라스(`client/public/media/fx/*_{burst,hold}.webp`)와 `manifest.json` 붕괴 곡선으로 재빌드했습니다.
+
+- 모델: Vertex AI `gemini-nano-banana-3`(`GOOGLE_API_KEY`, `GOOGLE_CLOUD_PROJECT`, `x-goog-api-key` 헤더), 1:1 · 2K(`2048×2048` → `1536×1536` JPEG Q95 → 6-레이어 WebP `1152×768` / `768×512`).
+- 도구: `scripts/assets/make_skinfx_p7c.py run` → `scripts/assets/build_skin_fx.py` (원본 메타 기록: `assets-src/styles/skinfx/p7c_picks.json`).
+- 프롬프트: 각 스킨의 기존 내부 4×4 스프라이트 시트만 외형 기준도로 첨부해 색상·형태·1프레임 최고 휘도 붕괴 타이밍(`start=0`)을 유지했고, 외부 게임·이미지 참조는 일절 쓰지 않았습니다.
+- 합계: 26회 생성, 총 **151,046토큰**(전부 첫 시도 2K 통과, 전 13종 버스트 `start=0` 1프레임 피크 확인).
+
+| 스킨 | 버스트 토큰 / SHA-256 | 홀드 토큰 / SHA-256 |
+|---|---|---|
+| `basic` (`flash`) | 5544 · `c7fb63bbe0077020…` | 4931 · `e3cae518a2745345…` |
+| `prism` | 8430 · `fecae2b97011249b…` | 4488 · `ca0265e625b2fd1f…` |
+| `sky` | 6267 · `a6b2dceb5b82c1e9…` | 6089 · `2dd03edf98f83c9b…` |
+| `fire` | 4763 · `db6bc18f4a0a7b57…` | 4928 · `bd5747d3d2db29b1…` |
+| `gpt` | 5546 · `97e2120b6b2b6261…` | 6018 · `4c6e000c041836c7…` |
+| `gemini` | 6216 · `bdbea2e62a30daa6…` | 5439 · `a0841e4f02bf8bf5…` |
+| `grok` | 6165 · `a6a032d126c59f46…` | 5324 · `77de78d895dbbf1a…` |
+| `claude` | 7243 · `e79cde55529e6ea3…` | 4500 · `84ef56f62ca22d96…` |
+| `aqua` | 6487 · `1fe119f0050b3b02…` | 5351 · `e1496d7f86e1a5d8…` |
+| `steel` | 4695 · `47215ac6e42d1b86…` | 5699 · `7d1bf09ea11df75b…` |
+| `noir` | 6259 · `0776eba7553f2a07…` | 6650 · `d7f46aa2148fd88c…` |
+| `wire` | 6303 · `e61ace12e0e0e46c…` | 5517 · `8e99feb2a653a8cc…` |
+| `astral` | 6641 · `26a69a25635c34f1…` | 5553 · `af4ccb1a40e8fd64…` |

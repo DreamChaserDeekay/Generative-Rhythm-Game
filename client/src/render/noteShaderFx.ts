@@ -119,7 +119,7 @@ export function noteShaderFragmentSnippet(mode: NoteShaderMode): string {
           float chevY = fract( vMapUv.y * 1.25 - uNoteTime * 1.15 );
           float chev = exp( -pow( ( chevY - 0.5 - abs( vMapUv.x - 0.5 ) * 0.42 ) * 7.0, 2.0 ) );
           float coreMask = smoothstep( 0.48, 0.12, abs( vMapUv.x - 0.5 ) );
-          float lift = ( rail * 0.14 + ( chev * 0.09 + flow * 0.04 ) * coreMask ) * uNoteEnergy;
+          float lift = ( rail * 0.14 + ( chev * 0.055 + flow * 0.025 ) * coreMask ) * uNoteEnergy;
           tinted = min( tinted + mix( tintTo, vec3( 1.0 ), 0.55 ) * lift, vec3( 1.0 ) );
         }
       `;

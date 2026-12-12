@@ -30,7 +30,9 @@ GAIN = 1 / 0.72
 #: to halfway between it and the one after, so a tile holds one mark whole; read off the picture), else one width of
 #: its middle (the generated rails are short: a longer stretch would take in their ends' details)
 LOOK: dict[str, dict] = {
-    "solid": {}, "prism": {}, "sky": {"see": 0.55}, "fire": {},
+    # Continuous glowing tubes: damp vertical luminance blotches (`smooth_y`: (idle, held)) so HI_SPEED 10
+    # scrolling keeps razor-sharp horizontal neon rails with comfortable WCAG 2.3.1 transition headroom (P2 fix).
+    "solid": {"smooth_y": (0.82, 0.55)}, "prism": {"smooth_y": (0.45, 0.25)}, "sky": {"see": 0.55, "smooth_y": (0.45, 0.25)}, "fire": {"smooth_y": (0.88, 0.55)},
     # a chevron every 460 rows (at 310 and 770), a rivet pair every 410 (305, 715), a square every 230 (210, 440, 670)
     "aqua": {"see": 0.75, "window": (80, 460)}, "steel": {"window": (100, 410)}, "noir": {"window": (325, 230)}, "wire": {"see": 0.4},
     "astral": {},
@@ -133,6 +135,11 @@ def build(long: str) -> dict:
             y0 = max(0, min(y0, rgba.shape[0] - length - blend))
         rgba = level(rgba, y0 + length // 2, length)
         body = seamless_rows(rgba[y0:y0 + length + blend], length, blend)
+        if "smooth_y" in look:
+            sy = float(look["smooth_y"][i])
+            if sy > 0:
+                col_mean = body.mean(axis=0, keepdims=True)
+                body = (1.0 - sy) * body + sy * col_mean
         paste(atlas, resize_premultiplied(body, LONG_W, LONG_TILE), i * LONG_W, 0)
         # the end: the rail's top, as deep for its width as the code's end
         cap = round(end * rail_w / LONG_W)

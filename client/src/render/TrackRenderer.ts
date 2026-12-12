@@ -6,6 +6,7 @@ import type { CameraPoseFx } from './cameraFx';
 import { PostPipeline, type FxQuality, type PostFrameParams } from './postFx';
 import { StageBackdropPass, type BackdropPassOptions } from './stageBackdropPass';
 import { HitVfxSystem, MISS_COLOR, type HitGrade } from './hitVfx';
+import { HoldVfxSystem, type HoldVfxStats } from './holdVfx';
 import { JudgeRippleFx } from './judgeRippleFx';
 import { CyberStage3D, type CyberStageStats } from './cyberStage';
 import { FxRibbon3D, type FxVisualStats } from './fxRibbon3d';
@@ -922,6 +923,7 @@ export class TrackRenderer {
   /** Phase 2 commercial VFX systems (textures, 3D hit shockwaves/pillars/flares/sparks, judge ripple, shader beams). */
   private readonly vfxTextures: VfxTextureSet;
   private readonly hitVfx: HitVfxSystem;
+  private readonly holdVfx: HoldVfxSystem;
   private readonly judgeRipple: JudgeRippleFx;
   /** Phase 3 outer-track 3D cyber arena stage (spotlights/lasers, neon gates, 3D EQ pillars, 3D warp beams, rail underglow). */
   private readonly cyberStage: CyberStage3D;
@@ -1294,6 +1296,23 @@ export class TrackRenderer {
       sizeScale: vfxSizeScale,
       enabled: this.hit !== 'none',
     });
+    this.holdVfx = new HoldVfxSystem(
+      this.scene,
+      this.bloomScene,
+      this.vfxTextures,
+      this.geometry.lanes.map((l) => ({
+        lane: l.index,
+        x: l.x,
+        width: l.width,
+        over: Boolean(l.over),
+        color: this.laneColors[l.index],
+      })),
+      {
+        reducedFlash: this.reducedFlash,
+        still: this.stillMotion,
+        sizeScale: this.hit === 'none' ? 0 : vfxSizeScale,
+      },
+    );
     this.judgeRipple = new JudgeRippleFx(this.flatGeometry, this.hit !== 'none', this.reducedFlash);
     this.judgeGroup.add(this.judgeRipple.sceneMesh);
     this.bloomScene.add(this.judgeRipple.bloomMesh);
@@ -1927,6 +1946,7 @@ export class TrackRenderer {
     for (const f of this.flashes) f.mesh.visible = false;
     for (const f of this.lineFlashes) if (f) f.mesh.visible = false;
     this.hitVfx.reset();
+    this.holdVfx.reset();
     this.judgeRipple.reset();
     this.cyberStage.reset();
     this.fxRibbon.reset();
@@ -1983,6 +2003,11 @@ export class TrackRenderer {
     };
   }
 
+  /** Telemetry snapshot of Phase 7C 3D Hold Vortex & Helical Energy Column (for verification/tests). */
+  get holdVfxStats(): HoldVfxStats {
+    return this.holdVfx.stats;
+  }
+
   /** A hit on the judge line of a lane, in `color`, differentiated by judgement `grade` and chords. */
   hitEffect(lane: number, color: number, perfNow: number, grade: HitGrade = 'max100'): void {
     if (this.hit === 'none') return;
@@ -2020,13 +2045,14 @@ export class TrackRenderer {
    * TICK_GAP_MS, a smaller, fainter burst + ember sparks play on it (none under 번쩍임 줄이기).
    */
   holdTick(lane: number, perfNow: number): void {
-    if (this.hit === 'none' || lane < 0 || lane >= this.tickAt.length) return;
+    if (this.hit === 'none' || this.stillMotion || lane < 0 || lane >= this.tickAt.length) return;
     this.tickAt[lane] = perfNow;
     if (this.reducedFlash || perfNow - this.tickBurstAt[lane] < TICK_GAP_MS) return;
     this.tickBurstAt[lane] = perfNow;
     const laneGeo = this.geometry.lanes[lane];
     if (laneGeo) {
       this.hitVfx.triggerHoldTick(laneGeo.x, laneGeo.width, this.judgeZ, this.laneColors[lane], perfNow, !this.post.active);
+      this.holdVfx.triggerTick(lane, perfNow);
     }
     this.burst(lane, this.laneColors[lane], perfNow, TICK_SIZE, TICK_GAIN);
   }
@@ -2096,7 +2122,23 @@ export class TrackRenderer {
     ['bars', (frame) => this.drawBars(frame)],
     ['beams', (frame, perfNow, dt) => this.drawBeams(frame, perfNow, dt)],
     ['keys', (frame, _perfNow, dt) => this.drawPressKeys(frame, dt)],
-    ['holds', (frame, perfNow) => this.drawHolds(frame, perfNow)],
+    [
+      'holds',
+      (frame, perfNow) => {
+        this.drawHolds(frame, perfNow);
+        const feverLvl = frame.fever.active ? Math.min(1, Math.max(0.25, (frame.fever.multiplier - 1) * 0.25)) : 0;
+        this.holdVfx.update(
+          (l) => frame.heldNote(l) !== null,
+          this.judgeZ,
+          this.stretch,
+          perfNow,
+          frame.post ? frame.post.moving : true,
+          this.post.active,
+          this.post.profile.emissiveScale,
+          feverLvl,
+        );
+      },
+    ],
     [
       'hits',
       (_frame, perfNow) => {
@@ -2569,6 +2611,7 @@ export class TrackRenderer {
     this.laneColors = [...colors];
     for (const { lane, material } of this.floorTints) material.color.setHex(this.laneColors[lane]);
     this.beamMats.forEach((mat, lane) => (mat.uniforms.uColor.value as THREE.Color).setHex(this.laneColors[lane]));
+    this.holdVfx.setLaneColors(this.laneColors);
     // the cached materials are made again in the new colours; the old ones go once a frame has
     // drawn with the new (their shaders stay compiled in between)
     for (const cache of [this.noteMaterials, this.bodyMaterials, this.endMaterials, this.sideMaterials]) {
@@ -2914,6 +2957,7 @@ export class TrackRenderer {
     this.gearLights.dispose();
     this.layPressKeys([], [], 0);
     this.hitVfx.dispose();
+    this.holdVfx.dispose();
     this.judgeRipple.dispose();
     this.cyberStage.dispose();
     this.fxRibbon.dispose();
@@ -3278,11 +3322,12 @@ export class TrackRenderer {
       const w = Math.min(g.width, 1.6);
       const dim = this.reducedFlash ? this.artEffects.reducedFlashOpacity : 1;
       const flash = this.reducedFlash ? this.artEffects.reducedFlashScale : 1;
-      const kick = this.reducedFlash ? 0 : Math.exp(-(perfNow - this.tickAt[lane]) / TICK_FADE_MS);
-      const swell = (this.reducedFlash ? 1 : 1 + BREATHE * Math.sin(2 * Math.PI * BREATHE_HZ * (frame.timeMs / 1000) + lane)) * (1 + TICK_KICK * kick);
+      const calmHold = this.reducedFlash || this.stillMotion;
+      const kick = calmHold ? 0 : Math.exp(-(perfNow - this.tickAt[lane]) / TICK_FADE_MS);
+      const swell = (calmHold ? 1 : 1 + BREATHE * Math.sin(2 * Math.PI * BREATHE_HZ * (frame.timeMs / 1000) + lane)) * (1 + TICK_KICK * kick);
       if (band) {
         // its hit's flash across the half, shallower and steady (see sideFlash), in its own colour
-        const pulse = this.reducedFlash ? 1 : 1 + 0.06 * Math.sin(frame.timeMs / 45);
+        const pulse = calmHold ? 1 : 1 + 0.06 * Math.sin(frame.timeMs / 45);
         const depth = this.flashDepth * 0.7 * pulse * (1 + 0.2 * kick) * this.stretch;
         band.mesh.scale.set(g.width * SIDE_SPAN, 1, depth);
         band.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (0.5 - SIDE_FLASH_LINE));
@@ -3303,7 +3348,8 @@ export class TrackRenderer {
       }
       if (sparks?.spec.layers && h.layers) {
         // each lane at another moment of the loop, so neighbouring lights do not move in step
-        setPoses(h.layers, holdPoses(frame.timeMs + lane * 700, sparks.spec.layers));
+        const holdTimeMs = this.stillMotion ? 0 : frame.timeMs;
+        setPoses(h.layers, holdPoses(holdTimeMs + lane * 700, sparks.spec.layers));
         const size = w * SPARKS_SIZE * FX_SCALE * flash * this.fxFit.sparks * (sparks.spec.span ?? 1) * (1 + 0.5 * TICK_KICK * kick);
         const depth = size * this.stretch;
         h.mesh.scale.set(size * LAYER_ROOM, 1, depth * LAYER_ROOM);
@@ -3315,7 +3361,8 @@ export class TrackRenderer {
       if (sparks?.spec.flipbook) {
         const book = sparks.spec.flipbook;
         // each lane starts at another frame, so neighbouring sparks do not move in step
-        const n = (frame.timeMs / 1000) * book.fps + lane * 5;
+        const holdTimeMs = this.stillMotion ? 0 : frame.timeMs;
+        const n = (holdTimeMs / 1000) * book.fps + lane * 5;
         this.showFrame(h, book, ((n % book.frames) + book.frames) % book.frames);
         // the sparks play about the judge line (where the sheet says it crosses them)
         const size = w * SPARKS_SIZE * FX_SCALE * flash * this.fxFit.sparks * (sparks.spec.span ?? 1) * (1 + 0.5 * TICK_KICK * kick);
@@ -3334,7 +3381,7 @@ export class TrackRenderer {
       }
       const [u, v] = sheetOffsetInto(sheet, HOLD_FRAME, this.uv);
       h.texture.offset.set(u, v);
-      const pulse = (this.reducedFlash ? 1 : 1 + 0.06 * Math.sin(frame.timeMs / 45)) * this.fxFit.hold;
+      const pulse = (calmHold ? 1 : 1 + 0.06 * Math.sin(frame.timeMs / 45)) * this.fxFit.hold;
       const across = sheet.size[0] * w * HOLD_SIZE * pulse;
       const depth = sheet.size[1] * w * HOLD_SIZE * pulse * this.stretch;
       h.mesh.scale.set(across, 1, depth);
@@ -3362,7 +3409,7 @@ export class TrackRenderer {
       material.color.setHex(this.laneColors[lane]);
       material.opacity = this.reducedFlash ? this.artEffects.reducedFlashOpacity : 1;
       // the picture runs along the track toward the line: v follows the world's z, shifted with time
-      const run = (FLOW_SPEED * frame.timeMs) / 1000;
+      const run = this.stillMotion ? 0 : (FLOW_SPEED * frame.timeMs) / 1000;
       const pos = mesh.geometry.getAttribute('position');
       const uv = mesh.geometry.getAttribute('uv') as THREE.BufferAttribute;
       for (let i = 0; i < uv.count; i++) uv.setY(i, (top + (pos.getZ(i) + 0.5) * (near - top) - run) / FLOW_TILE);
