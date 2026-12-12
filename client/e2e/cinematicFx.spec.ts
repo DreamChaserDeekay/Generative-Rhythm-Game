@@ -122,7 +122,34 @@ test('Phase 5 HUD glint, grade motion, milestone badges, FEVER cut-in & live gam
   expect(emblemCss.clear).toContain('/emblems/emblem_clear.webp');
   expect(emblemCss.crash).toContain('/emblems/emblem_crash.webp');
 
-  // Wait for FEVER activation or 50+ combo in live autoplay (verify cut-in stays in top 30% band clear of notes)
+  // Wait until autoplay reaches combo >= 10, then verify SCORE / MAX COMBO / SPEED never overlap in the left HUD column
+  await expect
+    .poll(async () => Number((await page.locator('.hud-combo-num').textContent()) ?? '0'), { timeout: 25_000 })
+    .toBeGreaterThanOrEqual(10);
+
+  const [scoreBox, maxComboBox, speedBox] = await Promise.all([
+    page.locator('.hud-score').boundingBox(),
+    page.locator('.hud-max-combo').boundingBox(),
+    page.locator('.hud-speed').boundingBox(),
+  ]);
+  expect(scoreBox, 'missing .hud-score box').not.toBeNull();
+  expect(maxComboBox, 'missing .hud-max-combo box').not.toBeNull();
+  expect(speedBox, 'missing .hud-speed box').not.toBeNull();
+  // SCORE sits above MAX COMBO, and both stay strictly above SPEED (zero overlap)
+  expect(
+    scoreBox!.y + scoreBox!.height,
+    `SCORE(${scoreBox!.y.toFixed(1)}..${(scoreBox!.y + scoreBox!.height).toFixed(1)}) overlapped SPEED(${speedBox!.y.toFixed(1)})`,
+  ).toBeLessThanOrEqual(speedBox!.y + 1);
+  expect(
+    maxComboBox!.y + maxComboBox!.height,
+    `MAX COMBO(${maxComboBox!.y.toFixed(1)}..${(maxComboBox!.y + maxComboBox!.height).toFixed(1)}) overlapped SPEED(${speedBox!.y.toFixed(1)})`,
+  ).toBeLessThanOrEqual(speedBox!.y + 1);
+  expect(
+    scoreBox!.y + scoreBox!.height,
+    `SCORE(${(scoreBox!.y + scoreBox!.height).toFixed(1)}) overlapped MAX COMBO(${maxComboBox!.y.toFixed(1)})`,
+  ).toBeLessThanOrEqual(maxComboBox!.y + 2);
+
+  // Verify FEVER cut-in stays in top 32% band clear of lower note reading zone
   const cutin = page.getByTestId('hud-fever-cutin');
   await expect(cutin).toHaveCount(1);
   const cutinBox = await cutin.boundingBox();

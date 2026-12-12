@@ -8556,10 +8556,7 @@ button.key-cap.clash:hover:not(:disabled) {
   text-shadow: 0 0 0.18em rgba(120, 210, 255, 0.42);
 }
 
-.hud-combo {
-  position: relative;
-}
-
+/* .hud-combo is already position: absolute via .hud-plane > *, serving as .hud-combo-ring's containing block */
 .hud-combo-ring {
   position: absolute;
   top: 46%;
