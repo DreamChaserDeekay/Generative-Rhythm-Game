@@ -1,7 +1,8 @@
 import { api } from '../api/client';
 import { getAudioEngine } from '../audio/AudioEngine';
 import type { BufferPlacement } from '../audio/AudioEngine';
-import { KeysoundVoices, type KeysoundBank } from '../audio/keysounds';
+import { audibleEndSec } from '../audio/audibleEnd';
+import { eventSpan, KeysoundVoices, type KeysoundBank } from '../audio/keysounds';
 import { MUFFLED_CUTOFF_HZ } from '../audio/songPreview';
 import { emptyPressNote, planStemKeysounds, StemKeysoundVoices, type StemKeysoundPlan } from '../audio/stemKeysounds';
 import { AutoPlayer } from '../engine/autoplay';
@@ -145,7 +146,10 @@ type Pacer = { kind: 'share'; ratio: number } | { kind: 'ghost'; scores: number[
 const MIN_LEAD_IN_MS = 1500;
 const FIRST_NOTE_DELAY_MS = 3000;
 const RESUME_LEAD_IN_MS = 1500;
-/** The end begins this long after the last note (1500 until 2026-11-26). */
+/**
+ * The end begins this long after the last note (1500 until 2026-11-26), and a full play's not before its song has
+ * been heard out (songEndMs, 2026-12-05: a song going on past its last note was muffled out there).
+ */
 const END_AFTER_LAST_NOTE_MS = 850;
 const PRACTICE_END_MS = 900;
 /**
@@ -182,6 +186,8 @@ const ENTRY_OVER_MS = 6000;
 const SKIP_MIN_MS = 3500;
 const SKIP_LEAD_MS = 1800;
 const SKIP_SIGHT_MS = 1200;
+/** Past the last note, the skip key cuts the rest of the song short while more than this (real ms) is left of it. */
+const OUTRO_SKIP_MIN_MS = 2000;
 /** What a press moves SPEED or the song offset (ms) by, per function. */
 const STEPS: Partial<Record<PlayAction, number>> = {
   speedDown: -0.1,
@@ -222,6 +228,8 @@ export class PlayController {
   private readonly firstNoteMs: number;
   private readonly lastNoteEndMs: number;
   private readonly durationMs: number;
+  /** Where the song is heard to its end (song ms, never before the last note): a full play ends no sooner. */
+  private readonly songEndMs: number;
   /** Keyboard keys of the lanes (read first: a function on one of them does not work). */
   private readonly boundCodes: Set<string>;
   /** Keys of the in-play functions, and the pad's (Start, Select, FEVER). */
@@ -432,6 +440,7 @@ export class PlayController {
     const { originMs } = setup.bufferPlacement;
     const audioMs = setup.buffer ? originMs + setup.buffer.duration * 1000 * this.rate : 0;
     this.durationMs = Math.max(audioMs, request.chart.meta.durationMs ?? 0, this.lastNoteEndMs);
+    this.songEndMs = this.practice ? this.lastNoteEndMs : Math.max(this.lastNoteEndMs, this.heardUntil(setup));
     const tempo = new TempoMap(this.chart.timing);
     this.tempo = tempo;
     this.barTimes = tempo.barLines(this.durationMs);
@@ -882,6 +891,31 @@ export class PlayController {
     return this.state === 'running' && this.skipTo !== null && this.firstNoteMs - songNow > SKIP_MIN_MS * this.rate && this.skipTo > songNow;
   }
 
+  /**
+   * The rest of the song past the last note can be cut short (straight to the end, its song muffled out as it
+   * went before): every note judged, and more than OUTRO_SKIP_MIN_MS of it left.
+   */
+  private canSkipOutro(songNow: number): boolean {
+    return this.state === 'running' && this.session.finished && this.songEndMs - songNow > OUTRO_SKIP_MIN_MS * this.rate;
+  }
+
+  /**
+   * Where the song is heard to its end (song ms): its audio's last sound (not a silent stretch at the end of the
+   * file), and an imported chart's note keysounds rung out.
+   */
+  private heardUntil(setup: PlaySetup): number {
+    const { buffer, keysounds, bufferPlacement } = setup;
+    let end = buffer ? bufferPlacement.originMs + audibleEndSec(buffer) * 1000 * this.rate : 0;
+    const names = this.chart.sounds;
+    if (keysounds && names) {
+      for (const n of this.chart.notes) {
+        const span = eventSpan(keysounds, names, n);
+        if (span) end = Math.max(end, n.t + span.duration * 1000 * this.rate);
+      }
+    }
+    return end;
+  }
+
   /** Jumps over the intro. Nothing before the first note is judged, so the result is the same. */
   private skipIntro(): void {
     if (this.skipTo === null) return;
@@ -956,7 +990,8 @@ export class PlayController {
           session.update(judgeNow);
         }
         const tail = (this.practice ? PRACTICE_END_MS : END_AFTER_LAST_NOTE_MS) * this.rate;
-        if (session.finished && judgeNow > this.lastNoteEndMs + tail) this.beginEnding(perfNow, false);
+        // the song is heard out first: the end comes as the last of it fades (a practice's with its segment)
+        if (session.finished && judgeNow > this.lastNoteEndMs + tail && songNow >= this.songEndMs) this.beginEnding(perfNow, false);
       }
       if (this.state === 'ending' && this.ending) {
         if (!this.ending.shown && perfNow >= this.ending.lampAt) this.showLamp();
@@ -1029,7 +1064,7 @@ export class PlayController {
       // the tempo heard: a slowed practice slows it too
       stats.bpm = Math.round(this.bpmNow(songNow) * this.rate);
       // shown where it has a key (or a pad button) to work it
-      stats.skip = this.skipLabel !== null && this.canSkip(songNow);
+      stats.skip = this.skipLabel !== null && (this.canSkip(songNow) || this.canSkipOutro(songNow));
       stats.breaks = session.breakCount;
       stats.fast = session.fastCount;
       stats.slow = session.slowCount;
@@ -1417,15 +1452,23 @@ export class PlayController {
       case 'retry':
         if (this.state !== 'done') this.restart();
         return true;
-      case 'skip':
+      case 'skip': {
         // over an end: straight on to the result
         if (this.state === 'ending') {
           this.finishAtPerf = 0;
           return true;
         }
-        if (!this.canSkip(this.engine.songTimeAtPerf(performance.now()))) return false;
+        const now = performance.now();
+        const songNow = this.engine.songTimeAtPerf(now);
+        // past the last note: the end at once, its lamp and all
+        if (this.canSkipOutro(songNow)) {
+          this.beginEnding(now, false);
+          return true;
+        }
+        if (!this.canSkip(songNow)) return false;
         this.skipIntro();
         return true;
+      }
       case 'fever': {
         if (!running || s.fever !== 'MANUAL' || this.setup.request.replay) return false;
         const t = this.engine.songTimeAtPerf(performance.now()) - this.inputOffset();

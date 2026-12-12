@@ -424,6 +424,64 @@ test('a long intro on a chart the test serves: the start shows, Enter skips to t
   expect(errors).toEqual([]);
 });
 
+test('a song going on past its last note is heard out: the end waits for it (the skip offered meanwhile), and Enter cuts the rest short', async ({ page }) => {
+  const errors = trackErrors(page);
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('grg.settings.v1')) localStorage.setItem('grg.settings.v1', JSON.stringify({ lastKeyMode: '4K', hiSpeed: 4 }));
+  });
+  // four notes from beat 8: the last at beat 11 (4.6 s in), the demo song's music on to the end of bar 8 (13.4 s)
+  await serveChart(page, 8, 12);
+  await pickDemoSong(page);
+  await expect(page.getByTestId('chart-level')).toBeVisible({ timeout: 30_000 });
+  await autoplay(page);
+  await expect(page.getByTestId('play-screen')).toBeVisible();
+  await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 60_000 });
+  // the song's time (the play's own audio engine) whenever a play's track turns to its end, read every frame
+  // (whatever canvas the play has: a retry from the result is a play screen of its own)
+  await page.evaluate(async () => {
+    const modulePath = '/src/audio/AudioEngine.ts';
+    const engine = ((await import(/* @vite-ignore */ modulePath)) as typeof import('../src/audio/AudioEngine')).getAudioEngine();
+    const ends: number[] = [];
+    (window as unknown as { __ends: number[] }).__ends = ends;
+    let was = '';
+    const frame = () => {
+      const now = (document.querySelector('canvas[data-stage]') as HTMLCanvasElement | null)?.dataset.stage ?? '';
+      if (now === 'end' && was !== 'end') ends.push(engine.songTimeAtPerf(performance.now()));
+      was = now;
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+  const ends = () => page.evaluate(() => (window as unknown as { __ends: number[] }).__ends.slice());
+  const combo = async () => Number((await page.locator('.hud-combo-num').textContent()) || 0);
+
+  // every note played, the song goes on with the skip offered, and the lanes stay lit
+  await expect.poll(combo, { timeout: 30_000 }).toBe(4);
+  await expect.poll(() => opacity(page, 'hud-skip'), { timeout: 5000 }).toBe('1');
+  await page.waitForTimeout(3000);
+  await expect(stage(page)).toHaveAttribute('data-stage', 'play');
+  expect(await ends()).toEqual([]);
+  // the end comes once the song has been heard out, its words after it, and the result
+  await expect(page.locator('.hud-lamp')).toHaveAttribute('data-lamp', 'aided', { timeout: 30_000 });
+  const [heard] = await ends();
+  expect(heard).toBeGreaterThan(13_000);
+  await expect(page.getByTestId('result-screen')).toBeVisible({ timeout: 30_000 });
+
+  // played again, Enter past the last note goes to the end at once, its words and all
+  await page.keyboard.press('F2');
+  await expect(page.getByTestId('play-screen')).toBeVisible();
+  await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 60_000 });
+  await expect.poll(combo, { timeout: 30_000 }).toBe(4);
+  await expect.poll(() => opacity(page, 'hud-skip'), { timeout: 5000 }).toBe('1');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await ends()).length, { timeout: 5000 }).toBe(2);
+  expect((await ends())[1]).toBeLessThan(9000);
+  await expect(stage(page)).toHaveAttribute('data-stage', 'end');
+  await expect(page.locator('.hud-lamp')).toHaveAttribute('data-lamp', 'aided');
+  await expect(page.getByTestId('result-screen')).toBeVisible({ timeout: 30_000 });
+  expect(errors).toEqual([]);
+});
+
 /**
  * The demo song with 8 notes (beats 8 to 15, a lane a beat from the left) played by hand on the HARD gauge: the
  * notes of `hit` pressed on time, read off the HUD's clock (the hidden time left turns to 0:05 as the song passes the

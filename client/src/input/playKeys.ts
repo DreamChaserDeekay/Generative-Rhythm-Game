@@ -21,7 +21,7 @@ export type PlayAction =
   | 'skip'
   | 'fever';
 
-/** In the order a shared key tries them: the intro skip before FEVER. */
+/** In the order a shared key tries them: the skip (of an intro, or of a song's rest past its last note) before FEVER. */
 export const PLAY_ACTIONS: readonly PlayAction[] = [
   'speedDown',
   'speedUp',
@@ -56,7 +56,7 @@ export const PLAY_ACTION_LABELS: Readonly<Record<PlayAction, string>> = {
   offsetUpBig: '곡 오프셋 +5ms',
   covers: '커버 켜기·끄기',
   retry: '다시 하기',
-  skip: '인트로 건너뛰기',
+  skip: '인트로 · 곡 끝 건너뛰기',
   fever: 'FEVER (수동)',
 };
 
