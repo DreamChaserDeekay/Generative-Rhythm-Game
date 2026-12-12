@@ -3279,3 +3279,28 @@ Phase 6 상업 아케이드 오디오(타격음 5종 팩, 하이테크 메뉴 �
 | `claude` (재질) | `styles/longs/claude.jpg` → `notes/claude.png` | `gemini-nano-banana-3` · 2048×2048 | 2907 | `7dd520e1609fa30d…` |
 | `side:bar` | `styles/side/bar.jpg` → `side/bar.png` | `gemini-nano-banana-3` · 2048×2048 | 4245 | `6080de3ab06216bf…` |
 | `side:dots` | `styles/side/dots.jpg` → `side/dots.png` | `gemini-nano-banana-3` · 2048×2048 | 3986 | `a76d2a33112e686e…` |
+
+## Phase 7B 전 13종 기어 덱 패널 2K 리빌드 (`gears/panels/`, 2026-12-12)
+
+사용자 결정(B안: 전 스킨 상업 퀄리티 리빌드)에 따라, 13종 전 기어 덱 패널(`standard`, `prism`, `sky`, `fire`, `gpt`, `gemini`, `grok`, `claude`, `aqua`, `steel`, `noir`, `wire`, `astral`)을 Vertex AI `gemini-nano-banana-3` 21:9 2K(`3061×1312`)로 리마스터링해 `deckPanels.json` 정확 해상도(`2048×876`/`869`/`977`)로 저장·패킹했습니다.
+
+- 모델: Vertex AI `gemini-nano-banana-3`(`GOOGLE_API_KEY`, `GOOGLE_CLOUD_PROJECT`, `x-goog-api-key` 헤더), 21:9 · 2K(`3061×1312` → `2048×H` JPEG Q95 → `client/public/media/panels/*.webp` Q90).
+- 도구: `scripts/assets/make_panels_p7b.py run` → `scripts/assets/build_skin_panels.py` (원본 메타 기록: `assets-src/gears/panels/p7b_picks.json`).
+- 프롬프트: 각 기어의 기존 내부 패널(`assets-src/gears/panels/<gear>.jpg`)만 레이아웃 기준도로 첨부해 `PANEL_MARKS` 라이트 좌표와 스킨 고유 모티프를 픽셀 단위로 고정했고, 외부 게임·이미지 참조는 일절 쓰지 않았습니다.
+- 합계: 13회 생성, 총 **58,659토큰**(전부 첫 시도 2K 통과).
+
+| 기어 | 저장 파일 | 모델 · 원본 → 최종 | 토큰 | 받은 파일 SHA-256 |
+|---|---|---|---|---|
+| `standard` | `gears/panels/standard.jpg` → `panels/standard.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 4381 | `0168c2f93630d509…` |
+| `prism` | `gears/panels/prism.jpg` → `panels/prism.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×869 | 3658 | `c919e9ec789e820f…` |
+| `sky` | `gears/panels/sky.jpg` → `panels/sky.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×977 | 5320 | `88449ab477ff37e2…` |
+| `fire` | `gears/panels/fire.jpg` → `panels/fire.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 6079 | `e405cf3a90e5b54b…` |
+| `gpt` | `gears/panels/gpt.jpg` → `panels/gpt.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 4240 | `6119d8845b47d73a…` |
+| `gemini` | `gears/panels/gemini.jpg` → `panels/gemini.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 3917 | `98431ef86569fbdf…` |
+| `grok` | `gears/panels/grok.jpg` → `panels/grok.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 3881 | `ec2a36fc9b72e496…` |
+| `claude` | `gears/panels/claude.jpg` → `panels/claude.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 4384 | `1d4eea83ec3a489d…` |
+| `aqua` | `gears/panels/aqua.jpg` → `panels/aqua.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 3867 | `e4a15d4b0a80dec1…` |
+| `steel` | `gears/panels/steel.jpg` → `panels/steel.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 4280 | `3fc53f3e160cb93a…` |
+| `noir` | `gears/panels/noir.jpg` → `panels/noir.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 4091 | `8a846fef24ddc0ed…` |
+| `wire` | `gears/panels/wire.jpg` → `panels/wire.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 5492 | `80dbfcba1d88a675…` |
+| `astral` | `gears/panels/astral.jpg` → `panels/astral.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 5069 | `40b82294d2b0a6ed…` |

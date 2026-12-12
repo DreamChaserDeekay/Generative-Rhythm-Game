@@ -39,7 +39,7 @@ import { activeTrail, setActiveTrail, Trail } from './trail';
 import { disposeSkinArt, flipbookBlendInto, flipbookOffsetInto, hitFrame, type Flipbook, type FlipbookBlend, type MediaEffects, type MediaTexture, type SkinArt } from './skinArt';
 import { burstPoses, holdPoses, LAYER_BURST_MS, LAYER_ROOM, layerMaterial, layerUniforms, setPoses, type LayerSpec, type LayerUniforms } from './layerFx';
 import { hex, laneColorsFor, type Skin, type SkinStyle } from './skins';
-import { beatClock, DECK_PICTURE_PX, GEAR_LIGHTS, GearLightLayer, type BeatClock } from './gearLights';
+import { beatClock, DECK_PICTURE_PX, GEAR_LIGHTS, GearLightLayer, type BeatClock, type GearLightReactive } from './gearLights';
 import { artPartsOf, borderLookOf, ledSpritesOf, sideBarArtOf, gearArtOf, HIT_SLOTS, isArtHit, longPaintOf, NOTE_WIDTH, notePaintOf, platePaintOf, type StyleImages } from './styleArt';
 import {
   DOTS_ACROSS,
@@ -105,6 +105,51 @@ function borderTexture(look: SideLook, railPx: number, tilePx: number, side: -1 
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapT = THREE.MirroredRepeatWrapping;
   texture.anisotropy = 8;
+  return texture;
+}
+
+/**
+ * Twin CNC anodized laser emitter end-cap bracket mounted flush at each rail junction of the judge line
+ * (Phase 7B): painted pointing inward (+x) and rotated 180° for the opposite rail so winding stays FrontSide.
+ */
+function judgeEmitterTexture(lineHex: string, coreHex: string): PaintTexture {
+  const canvas = paintCanvas();
+  canvas.width = 64;
+  canvas.height = 64;
+  const g = context2d(canvas);
+  // Chamfered dark gunmetal emitter housing anchored to the outer rail (x=0..42)
+  g.beginPath();
+  g.moveTo(0, 6);
+  g.lineTo(30, 6);
+  g.lineTo(44, 18);
+  g.lineTo(44, 46);
+  g.lineTo(30, 58);
+  g.lineTo(0, 58);
+  g.closePath();
+  const metal = g.createLinearGradient(0, 6, 0, 58);
+  metal.addColorStop(0, '#4f5869');
+  metal.addColorStop(0.28, '#282e39');
+  metal.addColorStop(0.75, '#191d26');
+  metal.addColorStop(1, '#0e1117');
+  g.fillStyle = metal;
+  g.fill();
+  g.lineWidth = 2;
+  g.strokeStyle = 'rgba(255,255,255,0.28)';
+  g.stroke();
+  // Optical laser lens flare emerging horizontally toward +x into the judge line
+  const flare = g.createRadialGradient(42, 32, 2, 42, 32, 24);
+  flare.addColorStop(0, coreHex);
+  flare.addColorStop(0.35, lineHex);
+  flare.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = flare;
+  g.fillRect(18, 8, 46, 48);
+  // Recessed glowing emitter aperture prism slit
+  g.fillStyle = lineHex;
+  g.fillRect(14, 24, 34, 16);
+  g.fillStyle = coreHex;
+  g.fillRect(18, 28, 36, 8);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
 const NOTE_HEIGHT = 0.2;
@@ -1063,6 +1108,7 @@ export class TrackRenderer {
   private readonly uv: [number, number] = [0, 0];
   private readonly blendAt: FlipbookBlend = { offset: [0, 0], step: [0, 0], mix: 0 };
   private readonly clockAt: BeatClock = { bar: 0, beat: 0, seconds: 0, fever: false };
+  private readonly gearReactiveAt: GearLightReactive = { bass: 0, onset: 0, feverLevel: 0, still: false, moving: false };
   /** Frames drawn (render), and the HUD's plane as last worked out in one of them, for its view (hudPlane). */
   private renders = 0;
   private planeMemo: HudPlane | null = null;
@@ -2075,9 +2121,15 @@ export class TrackRenderer {
       'lights',
       (frame) => {
         const clock = beatClock(frame.timeMs, frame.barTimes, frame.fever.active, this.clockAt);
-        this.gearLights.update(clock);
+        const r = this.gearReactiveAt;
+        r.bass = frame.post?.audio?.bass ?? 0;
+        r.onset = frame.post?.audio?.onset ?? 0;
+        r.feverLevel = frame.fever.active ? Math.min(1, Math.max(0.25, (frame.fever.multiplier - 1) * 0.25)) : 0;
+        r.still = this.stillMotion;
+        r.moving = frame.post?.moving ?? false;
+        this.gearLights.update(clock, r);
         this.sweepBorders(clock);
-        this.shimmerJudge(clock);
+        this.shimmerJudge(clock, r.moving ? r.bass : 0);
       },
     ],
     ['stage', (frame) => this.drawStage(frame.stage)],
@@ -3585,6 +3637,13 @@ export class TrackRenderer {
    */
   private sweepBorders(c: BeatClock): void {
     if (this.sweeps.length === 0) return;
+    if (this.stillMotion) {
+      for (const s of this.sweeps) {
+        if (s.axis === 'v') s.band.offset.set(0, -1);
+        else s.band.offset.set(-1, 0);
+      }
+      return;
+    }
     const p = this.reducedFlash ? (c.bar / 2) - Math.floor(c.bar / 2) : c.bar - Math.floor(c.bar);
     // the band's middle, 1 at the far end: from a band past it to a band past the near end
     const at = 1 + SWEEP_SHARE - p * (1 + 2 * SWEEP_SHARE);
@@ -3616,14 +3675,23 @@ export class TrackRenderer {
    * The judge line as a laser: its glow flickering and its breadth wavering (slowly and less under
    * 번쩍임 줄이기), and hot spots running along it both ways; its line as it is.
    */
-  private shimmerJudge(c: BeatClock): void {
+  private shimmerJudge(c: BeatClock, audioBass = 0): void {
     const glow = this.judgeGlowMaterial;
+    if (this.stillMotion) {
+      glow.opacity = this.judgeGlowBase * 0.86;
+      this.judgeGlow.scale.z = this.judgeGlowDepth;
+      for (const shine of this.judgeShines) {
+        (shine.material as THREE.MeshBasicMaterial).opacity = 0;
+      }
+      return;
+    }
     const t = c.seconds;
     const calm = this.reducedFlash;
+    const bassLift = calm ? 0 : Math.max(0, Math.min(1, audioBass)) * 0.14;
     const wave = (hz: number, phase = 0) => Math.sin(2 * Math.PI * hz * t + phase);
     const flicker = calm ? 0.05 * wave(0.5) : 0.13 * wave(7.3) + 0.09 * wave(11.9, 1.3) + 0.08 * wave(2.7, 0.4);
-    glow.opacity = this.judgeGlowBase * (0.86 + flicker);
-    this.judgeGlow.scale.z = this.judgeGlowDepth * (1 + (calm ? 0.03 * wave(0.5) : 0.1 * wave(1.9) + 0.05 * wave(5.3, 0.7)));
+    glow.opacity = Math.min(1, this.judgeGlowBase * (0.86 + flicker + bassLift));
+    this.judgeGlow.scale.z = this.judgeGlowDepth * (1 + (calm ? 0.03 * wave(0.5) : 0.1 * wave(1.9) + 0.05 * wave(5.3, 0.7) + bassLift * 0.4));
     SHINES.forEach((s, i) => {
       const shine = this.judgeShines[i];
       const at = t / s.period + s.phase;
@@ -3854,12 +3922,23 @@ export class TrackRenderer {
     line.position.set(0, LINE_Y, 0);
     line.renderOrder = 9.5;
     this.judgeGroup.add(line);
-    // a light core down the line's middle: it reads as lit, not painted
+    // a crisp high-energy optical filament down the laser bar's middle
     const core = new THREE.Mesh(this.flatGeometry, new THREE.MeshBasicMaterial({ color: hex(j.core), transparent: true, depthWrite: false }));
-    core.scale.set(width, 1, j.height * 0.28 * PX);
+    core.scale.set(width, 1, j.height * 0.34 * PX);
     core.position.set(0, LINE_Y, 0);
     core.renderOrder = 9.52;
     this.judgeGroup.add(core);
+    // CNC anodized laser emitter end-cap brackets mounted flush at both rail junctions (0px line shift)
+    const emitterTex = this.own(judgeEmitterTexture(j.line, j.core));
+    const emitterMat = new THREE.MeshBasicMaterial({ map: emitterTex, transparent: true, depthWrite: false, fog: false });
+    for (const side of [-1, 1] as const) {
+      const cap = new THREE.Mesh(this.flatGeometry, emitterMat);
+      cap.scale.set(0.36, 1, j.height * 2.15 * PX);
+      cap.rotation.y = side < 0 ? 0 : Math.PI;
+      cap.position.set(side * (width / 2 - 0.08), LINE_Y + 0.0005, 0);
+      cap.renderOrder = 9.54;
+      this.judgeGroup.add(cap);
+    }
     this.scene.add(this.judgeGroup);
     // the sheets' box-shadow (0 0 <blur>px at 80 %) above and below the line
     const glow = new THREE.Mesh(
