@@ -3199,3 +3199,133 @@
   > No text, no letters, no numbers, no symbols, no logo, no watermark, no signature, no frame, no border, no vignette. No people, no faces, no hands, no animals, no buildings, no vehicles, no instruments, no recognizable objects of any kind, no horizon, no ground.
   >
   > What it shows: (그림마다 다른 설명, `make_backdrops.py`의 `PICTURES`)
+
+## 3D 타격 이펙트의 VFX 텍스처 (`vfx/`, 2026-12-12)
+
+사용자: "일단 구글 api key는 넣었어. elevenlabs는 잠시 보류하고 진행하자"(Phase 0~2 중간 보고에서 VFX 텍스처가 절차적 대체본이라고 알린 뒤, 2026-12-12). Phase 2의 3D 타격 이펙트(`client/src/render/hitVfx.ts`)와 셰이더 키빔(`keyBeamFx.ts`)이 쓰는 텍스처 4장은 그때까지 코드로 계산한 그림(`scripts/assets/build_vfx_textures.py --procedural`)이었습니다. 그 가운데 그림이 들어가는 채널을 이미지 모델이 그린 원본으로 바꿨습니다.
+
+- 모델: Vertex AI `gemini-nano-banana-3`(사용자의 `GOOGLE_API_KEY`, 프로젝트는 `GOOGLE_CLOUD_PROJECT`), 2K. 정사각형 셋(1:1)과 플레어 하나(16:9).
+- 만드는 도구: `scripts/assets/make_vfx_textures.py make <이름>`(받은 그대로는 `assets-src/vfx/_tries/`에 두고 저장소에는 넣지 않음) → `pick <이름> <번호>`가 고른 것을 받은 크기 그대로 흑백 PNG로 `assets-src/vfx/`에 저장하고 `picks.json`에 프롬프트 전문 · 사용량 · 받은 파일의 SHA-256을 적음.
+- 게임 그림: `scripts/assets/build_vfx_textures.py` → `client/public/vfx/<이름>.webp`(1024×1024, 플레어 1024×512). 셰이더가 채널마다 다른 값을 읽어서 그림을 그대로 넣지 않습니다.
+  - 링: 중심선을 절차적 링과 같은 반지름(r = 0.68)에 맞춰 자르고, R 중심선 · G 광륜(흐리게 한 것) · B 광선(그대로)으로 나눔. 가장자리는 절차적 링과 같이 r = 0.95부터 0.
+  - 플레어: 가로 줄기를 가운데 줄에 두고 2:1로 자름(늘리지 않음). 배경(중앙값 아래)은 검정으로. R은 3.5% 넓게, B는 3.5% 좁게 그려 색 번짐을 만듦.
+  - 노이즈: 1024로 줄이고 주기 + 매끈 성분 분해(Moisan 2011)로 이어 붙여도 이음매가 없게 함(이음매 비율 1.55 → 0.44). R 플라스마는 흐리게 한 것, G 커스틱은 그대로. B 입자는 절차적 그대로.
+  - 흐름: 같은 방법으로 이음매를 없앤 그림을 B 리본에만 씀(2.08 → 0.54). RG 흐름 속도는 절차적 그대로(그림의 밝기를 속도로 읽으면 흐름이 한쪽으로 쏠림).
+  - 모든 채널은 절차적 텍스처의 같은 채널과 평균 · 99.5% 값을 맞춤(감마 0.5 ~ 4 안에서). 타격 이펙트의 밝기는 Phase 2 검수에서 노트 대비와 섬광 면적을 기준으로 맞춘 값이라 그대로 두기 위함입니다. 생성본과 절차적 webp로 같은 조건에서 잰 결과: 맞은 레인으로 다가오는 노트의 대비 8.2 ~ 8.7:1(둘 다), `번쩍임 줄이기` 4레인 동시치기 시야 10° 창 섬광 면적 6,033px(절차적 6,029px), HIDDEN+ 20%에서 판정선 아래 보존 99.96%(둘 다).
+- 프롬프트에 그림은 하나도 보내지 않았습니다. 게임 · 회사 · 작가 이름 없이 말로만 묘사했습니다(전문은 `make_vfx_textures.py`의 `COMMON` · `TEXTURES`와 `vfx/picks.json`).
+- 생성 4회(4종을 한 번씩), 합계 13,161토큰. 모두 첫 시도를 골랐습니다(글자 · 사물 없음, 링과 플레어는 가운데에 있고 가장자리가 검정).
+
+| 파일 | 무엇 | 고른 것 / 시도 | 요청 → 저장 | 토큰 | 받은 파일 SHA-256 |
+|---|---|---|---|---|---|
+| `vfx/vfx_ring.png` | 가운데의 충격파 링(번개 갈래 · 광선) | 1 / 1 | 1:1 · 2K → 2048×2048 흑백 | 3384 | `42882b24d43566f0…` |
+| `vfx/vfx_flare.png` | 가로로 긴 렌즈 플레어(육각 별빛 · 줄기) | 1 / 1 | 16:9 · 2K → 2720×1530 흑백 | 3210 | `d7a14ed35b61600e…` |
+| `vfx/vfx_noise.png` | 플라스마 구름과 커스틱 실선 | 1 / 1 | 1:1 · 2K → 2048×2048 흑백 | 3195 | `673d5140c72415bd…` |
+| `vfx/vfx_flow.png` | 위로 흐르는 빛의 리본 | 1 / 1 | 1:1 · 2K → 2048×2048 흑백 | 3372 | `da4b390e8b7c408c…` |
+
+## Phase 5 시네마틱 엠블럼 마스크 (`emblems/`, 2026-12-12)
+
+Phase 5 시네마틱 연출(FEVER 컷인·단계 진화 3D 문양, 콤보 마일스톤 외곽 오라, CLEAR·MAX COMBO·ALL PERFECT 피날레 헤일로, TRACK CRASH 파쇄 경고 문양)에 쓰이는 흑백 알파/발광 마스크 4장입니다.
+
+- 모델: Vertex AI `gemini-nano-banana-3`(사용자의 `GOOGLE_API_KEY`, 프로젝트는 `GOOGLE_CLOUD_PROJECT`), 1:1 · 2K.
+- 만드는 도구: `scripts/assets/make_emblems.py make <이름>`(임시 후보는 `assets-src/emblems/_tries/`, 저장소 제외) → `pick <이름> <번호>`가 고른 원본을 2048×2048 흑백 PNG로 `assets-src/emblems/`에 저장하고 `picks.json`에 프롬프트 전문 · 토큰 사용량 · SHA-256을 기록.
+- 게임 그림: `scripts/assets/build_emblems.py` → `client/public/emblems/<이름>.webp`(512×512 RGBA, RGB=정규화 휘도·A=동일 알파 마스크, 외곽 `r > 0.85` 검정 페더링으로 WebGL2 가산 셰이더와 CSS `mask-image` 양쪽에서 경계 이음매 없음) + `manifest.json`. 원본이 없으면 `--procedural` 결정적 기하 대체본으로 빌드.
+- 프롬프트에 다른 게임·회사·작가 이름 및 참조 이미지를 전혀 쓰지 않았습니다(전문은 `make_emblems.py`와 `emblems/picks.json`).
+- 생성 4회(4종 1회씩), 합계 12,123토큰. 4종 모두 첫 시도를 선정했습니다(완전 대칭, 순수 검정 배경, 글자·워터마크·잘림 없음).
+
+| 파일 | 무엇 | 고른 것 / 시도 | 요청 → 저장 | 토큰 | 받은 파일 SHA-256 |
+|---|---|---|---|---|---|
+| `emblems/emblem_fever.png` | FEVER 컷인 · x2~x5 무대 날개 육각 가속 문양 | 1 / 1 | 1:1 · 2K → 2048×2048 흑백 | 3718 | `66099ebca8a4b46e…` |
+| `emblems/emblem_milestone.png` | 50~1000 콤보 마일스톤 8각 결정 성광 문양 | 1 / 1 | 1:1 · 2K → 2048×2048 흑백 | 2811 | `727fef84793fd796…` |
+| `emblems/emblem_clear.png` | CLEAR · MAX COMBO · ALL PERFECT 월계수 헤일로 문양 | 1 / 1 | 1:1 · 2K → 2048×2048 흑백 | 2731 | `f7c5bd68e858e945…` |
+| `emblems/emblem_crash.png` | TRACK CRASH 파쇄 육각 균열 문양 | 1 / 1 | 1:1 · 2K → 2048×2048 흑백 | 2863 | `455a0608ae570c05…` |
+
+## Phase 6 효과음 · 아나운서 보이스 에셋 (`client/public/sfx/`, 2026-12-12)
+
+Phase 6 상업 아케이드 오디오(타격음 5종 팩, 하이테크 메뉴 효과음 7종, FEVER·마일스톤·FX 스위치·클리어·풀콤보·ALL PERFECT·TRACK CRASH·랭크 스탬프·신기록 SFX 10종, 아나운서 보이스 6종 — 총 28종)를 생성·마스터링하는 오프라인 파이프라인(`scripts/assets/make_sfx.py`)입니다.
+
+- **현재 상태(절차적 합성 폴백):** 사용자 지시("elevenlabs는 잠시 보류하고 진행하자")에 따라 `ELEVENLABS_API_KEY` 없이 `--procedural` 결정적 멀티레이어 합성(FM/감산/트랜지언트 셰이핑·포먼트 보코더)으로 28종 전체를 생성·마스터링해 `client/public/sfx/`와 `manifest.json`에 탑재했습니다. 프로시저럴 아나운서 음성은 합성 음성 폴백이므로, ElevenLabs 실제 음성 자산을 생성하기 전까지 `DEFAULT_SETTINGS.announcerVoice`는 기본 꺼짐(`false`)으로 둡니다.
+- **공통 스튜디오 DSP 후처리(ElevenLabs·절차적 동일 적용):**
+  - 20 Hz DC 차단 하이패스
+  - **0 ms 어택 트림:** 무음 리딩 구간 제거 + 서브밀리초 안티클릭 페이드인(타격음 5종 `0.06–0.12 ms`, 전체 28종 `< 1.05 ms`) 및 0.0 마감 페이드아웃
+  - **ITU-R BS.1770-4 K-가중 LUFS 정규화:** 타격음 `-14.0 LUFS`, 메뉴음 `-16.0 LUFS`, 이벤트 SFX `-14.0 LUFS`, 아나운서 `-13.0 LUFS`
+  - **4× 오버샘플 `-1.2 dBTP` 트루피크 소프트 리미터:** 전 파일 클리핑 0건(`ffmpeg ebur128` 기준 포함 `<= -1.0 dBTP`)
+  - **48 kHz 16-bit PCM WAV:** 코덱 프라이밍 지연 0 샘플 보장(리듬게임 0 ms 타격 응답)
+- **ElevenLabs API 업그레이드 방법:** 환경 변수 `ELEVENLABS_API_KEY`(선택: `ELEVENLABS_VOICE_ID`)를 설정한 뒤 `python scripts/assets/make_sfx.py --elevenlabs`를 실행하면 `xi-api-key` 헤더로 Sound Effects API 및 TTS API를 호출해 동일한 0 ms 어택 트림·LUFS 마스터링 체인을 거쳐 `client/public/sfx/`를 제자리 교체합니다. API 키는 코드·로그·매니페스트 어디에도 저장하지 않습니다.
+
+## Phase 7A 전 스킨 노트 · 롱노트 · 사이드 FX 2K 리빌드 (`styles/longs/`, `styles/side/`, 2026-12-12)
+
+사용자 결정("기존 노트, 기어, 이펙트, 롱노트 디자인도 상업 퀄리티로 레벨업 — B안으로 바로 진행해줘")에 따라, 기존 `gemini-nano-banana-2.1`으로 제작되었던 9종 바+롱노트 가족(`solid`/`flat`, `prism`, `sky`, `fire`, `aqua`, `steel`, `noir`, `wire`, `astral`), 4종 AI 로고 노트 재질(`gpt`, `gemini`, `grok`, `claude`), 2종 사이드 FX(`bar`, `dots`) 총 15종 전체를 Vertex AI `gemini-nano-banana-3` 2K로 리마스터링했습니다.
+
+- 모델: Vertex AI `gemini-nano-banana-3`(`GOOGLE_API_KEY`, `GOOGLE_CLOUD_PROJECT`, `x-goog-api-key` 헤더), 1:1 · 2K(`2048×2048` → `1536×1536` JPEG 품질 95 저장).
+- 도구: `scripts/assets/make_notes_p7a.py run` → `scripts/assets/build_long_notes.py` & `scripts/assets/build_side_notes.py` (원본 메타 기록: `assets-src/styles/longs/p7a_picks.json`).
+- 프롬프트: 기존 게임 내부 레이아웃 기준도(`assets-src/styles/longs/refs/*.jpg`, `side/refs/*.jpg`)만 첨부해 바운딩·UV 정렬을 픽셀 단위로 고정했고, 다른 게임·회사·로고·외부 이미지는 일절 쓰지 않았습니다.
+- 빌드 개선: `build_long_notes.py`는 어두운 코어 레일(`noir`, `wire`, `astral`)도 외곽 실루엣 전체를 잡도록 개선했고, `build_side_notes.py`는 `side/bar.png` 몸통을 단선으로 뭉개지 않고 `seamless_rows`로 수직 이음매 없는 홀로그램 대각 메쉬 타일(128px)을 보존하며 끝 막대도 최고 휘도 띠에서 정확히 잘라냅니다.
+- 합계: 15회 생성, 총 **67,723토큰**(전부 첫 시도 2K 통과, 무채색 틴트 채널 유지).
+
+| 대상 | 저장 파일 | 모델 · 원본 | 토큰 | 받은 파일 SHA-256 |
+|---|---|---|---|---|
+| `solid` (`flat` 기본) | `styles/longs/solid.jpg` → `notes/flat.png`, `longs/solid.png` | `gemini-nano-banana-3` · 2048×2048 | 6446 | `2dd0a54527c0e612…` |
+| `prism` | `styles/longs/prism.jpg` → `notes/prism.png`, `longs/prism.png` | `gemini-nano-banana-3` · 2048×2048 | 5752 | `9d78d1cb1c0cc9f2…` |
+| `sky` | `styles/longs/sky.jpg` → `notes/sky.png`, `longs/sky.png` | `gemini-nano-banana-3` · 2048×2048 | 4105 | `80ea0ceffc222036…` |
+| `fire` | `styles/longs/fire.jpg` → `notes/fire.png`, `longs/fire.png` | `gemini-nano-banana-3` · 2048×2048 | 6353 | `1eae78a1cf3e6223…` |
+| `aqua` | `styles/longs/aqua.jpg` → `notes/aqua.png`, `longs/aqua.png` | `gemini-nano-banana-3` · 2048×2048 | 4691 | `a6a3a6a491462072…` |
+| `steel` | `styles/longs/steel.jpg` → `notes/steel.png`, `longs/steel.png` | `gemini-nano-banana-3` · 2048×2048 | 5008 | `170aa37b49bfa3a8…` |
+| `noir` | `styles/longs/noir.jpg` → `notes/noir.png`, `longs/noir.png` | `gemini-nano-banana-3` · 2048×2048 | 5771 | `484a654989126a6a…` |
+| `wire` | `styles/longs/wire.jpg` → `notes/wire.png`, `longs/wire.png` | `gemini-nano-banana-3` · 2048×2048 | 4092 | `e13d791132d9a93a…` |
+| `astral` | `styles/longs/astral.jpg` → `notes/astral.png`, `longs/astral.png` | `gemini-nano-banana-3` · 2048×2048 | 5018 | `3261e16f79e57d16…` |
+| `gpt` (재질) | `styles/longs/gpt.jpg` → `notes/gpt.png` | `gemini-nano-banana-3` · 2048×2048 | 3022 | `a22291212ff96bfc…` |
+| `gemini` (재질) | `styles/longs/gemini.jpg` → `notes/gemini.png` | `gemini-nano-banana-3` · 2048×2048 | 2879 | `e51b1e4acabf481a…` |
+| `grok` (재질) | `styles/longs/grok.jpg` → `notes/grok.png` | `gemini-nano-banana-3` · 2048×2048 | 3448 | `1f80696de362682b…` |
+| `claude` (재질) | `styles/longs/claude.jpg` → `notes/claude.png` | `gemini-nano-banana-3` · 2048×2048 | 2907 | `7dd520e1609fa30d…` |
+| `side:bar` | `styles/side/bar.jpg` → `side/bar.png` | `gemini-nano-banana-3` · 2048×2048 | 4245 | `6080de3ab06216bf…` |
+| `side:dots` | `styles/side/dots.jpg` → `side/dots.png` | `gemini-nano-banana-3` · 2048×2048 | 3986 | `a76d2a33112e686e…` |
+
+## Phase 7B 전 13종 기어 덱 패널 2K 리빌드 (`gears/panels/`, 2026-12-12)
+
+사용자 결정(B안: 전 스킨 상업 퀄리티 리빌드)에 따라, 13종 전 기어 덱 패널(`standard`, `prism`, `sky`, `fire`, `gpt`, `gemini`, `grok`, `claude`, `aqua`, `steel`, `noir`, `wire`, `astral`)을 Vertex AI `gemini-nano-banana-3` 21:9 2K(`3061×1312`)로 리마스터링해 `deckPanels.json` 정확 해상도(`2048×876`/`869`/`977`)로 저장·패킹했습니다.
+
+- 모델: Vertex AI `gemini-nano-banana-3`(`GOOGLE_API_KEY`, `GOOGLE_CLOUD_PROJECT`, `x-goog-api-key` 헤더), 21:9 · 2K(`3061×1312` → `2048×H` JPEG Q95 → `client/public/media/panels/*.webp` Q90).
+- 도구: `scripts/assets/make_panels_p7b.py run` → `scripts/assets/build_skin_panels.py` (원본 메타 기록: `assets-src/gears/panels/p7b_picks.json`).
+- 프롬프트: 각 기어의 기존 내부 패널(`assets-src/gears/panels/<gear>.jpg`)만 레이아웃 기준도로 첨부해 `PANEL_MARKS` 라이트 좌표와 스킨 고유 모티프를 픽셀 단위로 고정했고, 외부 게임·이미지 참조는 일절 쓰지 않았습니다.
+- 합계: 13회 생성, 총 **58,659토큰**(전부 첫 시도 2K 통과).
+
+| 기어 | 저장 파일 | 모델 · 원본 → 최종 | 토큰 | 받은 파일 SHA-256 |
+|---|---|---|---|---|
+| `standard` | `gears/panels/standard.jpg` → `panels/standard.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 4381 | `0168c2f93630d509…` |
+| `prism` | `gears/panels/prism.jpg` → `panels/prism.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×869 | 3658 | `c919e9ec789e820f…` |
+| `sky` | `gears/panels/sky.jpg` → `panels/sky.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×977 | 5320 | `88449ab477ff37e2…` |
+| `fire` | `gears/panels/fire.jpg` → `panels/fire.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 6079 | `e405cf3a90e5b54b…` |
+| `gpt` | `gears/panels/gpt.jpg` → `panels/gpt.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 4240 | `6119d8845b47d73a…` |
+| `gemini` | `gears/panels/gemini.jpg` → `panels/gemini.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 3917 | `98431ef86569fbdf…` |
+| `grok` | `gears/panels/grok.jpg` → `panels/grok.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 3881 | `ec2a36fc9b72e496…` |
+| `claude` | `gears/panels/claude.jpg` → `panels/claude.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 4384 | `1d4eea83ec3a489d…` |
+| `aqua` | `gears/panels/aqua.jpg` → `panels/aqua.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 3867 | `e4a15d4b0a80dec1…` |
+| `steel` | `gears/panels/steel.jpg` → `panels/steel.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 4280 | `3fc53f3e160cb93a…` |
+| `noir` | `gears/panels/noir.jpg` → `panels/noir.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 4091 | `8a846fef24ddc0ed…` |
+| `wire` | `gears/panels/wire.jpg` → `panels/wire.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 5492 | `80dbfcba1d88a675…` |
+| `astral` | `gears/panels/astral.jpg` → `panels/astral.webp` | `gemini-nano-banana-3` · 3061×1312 → 2048×876 | 5069 | `40b82294d2b0a6ed…` |
+
+## Phase 7C 전 13종 스킨 타격/홀드 FX 2K 리빌드 (`styles/skinfx/`, 2026-12-12)
+
+사용자 결정(B안: 전 스킨 상업 퀄리티 리빌드)에 따라, 13종 전 스킨(`basic`/`flash`, `prism`, `sky`, `fire`, `gpt`, `gemini`, `grok`, `claude`, `aqua`, `steel`, `noir`, `wire`, `astral`)의 타격 버스트(`*_burst.jpg`) 및 홀드 루프(`*_hold.jpg`) 4×4 스프라이트 시트 총 26종을 Vertex AI `gemini-nano-banana-3` 1:1 2K(`2048×2048`)로 리마스터링해 `build_skin_fx.py`로 6-레이어 `layerFx` WebP 아틀라스(`client/public/media/fx/*_{burst,hold}.webp`)와 `manifest.json` 붕괴 곡선으로 재빌드했습니다.
+
+- 모델: Vertex AI `gemini-nano-banana-3`(`GOOGLE_API_KEY`, `GOOGLE_CLOUD_PROJECT`, `x-goog-api-key` 헤더), 1:1 · 2K(`2048×2048` → `1536×1536` JPEG Q95 → 6-레이어 WebP `1152×768` / `768×512`).
+- 도구: `scripts/assets/make_skinfx_p7c.py run` → `scripts/assets/build_skin_fx.py` (원본 메타 기록: `assets-src/styles/skinfx/p7c_picks.json`).
+- 프롬프트: 각 스킨의 기존 내부 4×4 스프라이트 시트만 외형 기준도로 첨부해 색상·형태·1프레임 최고 휘도 붕괴 타이밍(`start=0`)을 유지했고, 외부 게임·이미지 참조는 일절 쓰지 않았습니다.
+- 합계: 26회 생성, 총 **151,046토큰**(전부 첫 시도 2K 통과, 전 13종 버스트 `start=0` 1프레임 피크 확인).
+
+| 스킨 | 버스트 토큰 / SHA-256 | 홀드 토큰 / SHA-256 |
+|---|---|---|
+| `basic` (`flash`) | 5544 · `c7fb63bbe0077020…` | 4931 · `e3cae518a2745345…` |
+| `prism` | 8430 · `fecae2b97011249b…` | 4488 · `ca0265e625b2fd1f…` |
+| `sky` | 6267 · `a6b2dceb5b82c1e9…` | 6089 · `2dd03edf98f83c9b…` |
+| `fire` | 4763 · `db6bc18f4a0a7b57…` | 4928 · `bd5747d3d2db29b1…` |
+| `gpt` | 5546 · `97e2120b6b2b6261…` | 6018 · `4c6e000c041836c7…` |
+| `gemini` | 6216 · `bdbea2e62a30daa6…` | 5439 · `a0841e4f02bf8bf5…` |
+| `grok` | 6165 · `a6a032d126c59f46…` | 5324 · `77de78d895dbbf1a…` |
+| `claude` | 7243 · `e79cde55529e6ea3…` | 4500 · `84ef56f62ca22d96…` |
+| `aqua` | 6487 · `1fe119f0050b3b02…` | 5351 · `e1496d7f86e1a5d8…` |
+| `steel` | 4695 · `47215ac6e42d1b86…` | 5699 · `7d1bf09ea11df75b…` |
+| `noir` | 6259 · `0776eba7553f2a07…` | 6650 · `d7f46aa2148fd88c…` |
+| `wire` | 6303 · `e61ace12e0e0e46c…` | 5517 · `8e99feb2a653a8cc…` |
+| `astral` | 6641 · `26a69a25635c34f1…` | 5553 · `af4ccb1a40e8fd64…` |

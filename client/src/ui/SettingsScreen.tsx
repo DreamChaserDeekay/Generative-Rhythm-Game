@@ -2,6 +2,8 @@ import mapperJson from '@config/mapper.json';
 import { createPortal } from 'react-dom';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { api, type MapperSettings, type MapperStatus } from '../api/client';
+import { getAudioEngine } from '../audio/AudioEngine';
+import { HIT_SOUND_PACK_LABELS, HIT_SOUND_PACKS, type HitSoundPack } from '../audio/sfxBank';
 import { cameraConfig, enabledKeyModes, keyModes } from '../engine/config';
 import type { KeyModeId } from '../engine/types';
 import { GamepadPoller, isPadCode, MENU_BUTTONS, MENU_PAD_CODE, padCodeLabel, suspendMenuBridges, type MenuButton, type PadEvent } from '../input/gamepad';
@@ -31,12 +33,14 @@ import {
   playKeysOf,
   rebindKey,
   secondBindingsFor,
+  sfxLevel,
   TURNTABLE_RELEASE_MAX,
   TURNTABLE_RELEASE_MIN,
   TURNTABLE_STEPS_MAX,
   withCovers,
   withPlayKey,
   type BgaQuality,
+  type FxQuality,
   type StageFx,
   type DisplayMode,
   type HitEffectSize,
@@ -734,6 +738,23 @@ export function SettingsScreen({
             onChange={(v) => set('stageBackdrop', v)}
             help="곡 그림으로 만든 움직이는 배경입니다(스테이지 연출이 켜져 있을 때). 박자에 맞춰 뛰고 구간마다 모습이 바뀝니다. 배경 영상이 있는 곡은 영상이 나옵니다. 끄면 곡 그림이 흐리게 깔립니다."
           />
+          <Choice
+            {...row}
+            label="이펙트 품질"
+            testId="opt-fx-quality"
+            value={settings.fxQuality}
+            defaultValue={d.fxQuality}
+            options={
+              [
+                ['ultra', '최상'],
+                ['high', '높음'],
+                ['medium', '보통'],
+                ['low', '낮음'],
+              ] as [FxQuality, string][]
+            }
+            onChange={(v) => set('fxQuality', v)}
+            help="HDR 발광(블룸), GPU 색수차·충격파 후처리, 통합 스테이지 배경의 해상도와 품질입니다. 낮음이나 소프트웨어 렌더러에서는 후처리를 우회해 프레임을 지킵니다."
+          />
           <NumberOption
             {...row}
             label="카메라 연출"
@@ -865,7 +886,38 @@ export function SettingsScreen({
             onChange={(v) => set('uiSound', v)}
             help="메뉴에서 커서를 옮기거나 값을 바꾸고, 화면에 들어가고 나올 때 짧은 소리를 냅니다. 크기는 효과음을 따릅니다. 플레이 중에는 나지 않습니다."
           />
-          <Toggle {...row} label="타격음" testId="opt-hit-sound" value={settings.hitSound} defaultValue={d.hitSound} onChange={(v) => set('hitSound', v)} help="키를 누를 때 짧은 소리를 냅니다." />
+          <Toggle {...row} label="타격음" testId="opt-hit-sound" value={settings.hitSound} defaultValue={d.hitSound} onChange={(v) => set('hitSound', v)} help="키를 누를 때 0ms 어택의 타격 효과음을 냅니다(키음이 없는 채보)." />
+          <Choice
+            {...row}
+            label="타격음 팩"
+            testId="opt-hit-sound-pack"
+            value={settings.hitSoundPack}
+            defaultValue={d.hitSoundPack}
+            options={HIT_SOUND_PACKS.map((p): [HitSoundPack, string] => [p, HIT_SOUND_PACK_LABELS[p]])}
+            onChange={(v) => {
+              set('hitSoundPack', v);
+              const lvl = sfxLevel(settings);
+              if (lvl > 0 && typeof window !== 'undefined' && typeof window.AudioContext === 'function') {
+                try {
+                  const eng = getAudioEngine();
+                  eng.setSfxVolume(lvl);
+                  if (eng.ctx.state === 'running') eng.playHitSound(v);
+                } catch {
+                  // ignore preview failure in headless contexts
+                }
+              }
+            }}
+            help="타격음의 음색 팩 5종입니다. 아케이드·사이버·메카니컬·크리스털·드럼 중 취향에 맞게 고릅니다."
+          />
+          <Toggle
+            {...row}
+            label="아나운서 보이스"
+            testId="opt-announcer-voice"
+            value={settings.announcerVoice}
+            defaultValue={d.announcerVoice}
+            onChange={(v) => set('announcerVoice', v)}
+            help="곡 시작(READY), FEVER 발동, 클리어·풀콤보·ALL PERFECT·실패 시 아나운서 보이스 콜을 재생합니다. 크기는 효과음을 따릅니다. 실제 음성 자산(ElevenLabs)을 생성하기 전까지는 합성 음성이라 기본으로 꺼 둡니다."
+          />
           <Toggle
             {...row}
             label="키음"

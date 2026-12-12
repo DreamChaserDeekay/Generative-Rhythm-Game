@@ -265,7 +265,7 @@ export function layerMaterial(params: THREE.MeshBasicMaterialParameters, core: n
         vec3 lit = mix( sRGBTransferOETF( vec4( diffuseColor.rgb, 1.0 ) ).rgb, vec3( 1.0 ), lightCore ) * light;
         float lightAlpha = diffuseColor.a;
         diffuseColor.rgb = sRGBTransferEOTF( vec4( lit, 1.0 ) ).rgb * lightAlpha;
-        diffuseColor.a = max( lit.r, max( lit.g, lit.b ) ) * lightAlpha;
+        diffuseColor.a = min( 1.0, max( lit.r, max( lit.g, lit.b ) ) * lightAlpha );
       #endif`,
     );
   };

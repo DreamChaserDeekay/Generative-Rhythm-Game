@@ -1,0 +1,38 @@
+{
+  "emblem_fever": {
+    "file": "emblem_fever.webp",
+    "size": [
+      512,
+      512
+    ],
+    "source": "gemini",
+    "mean": 0.1171
+  },
+  "emblem_milestone": {
+    "file": "emblem_milestone.webp",
+    "size": [
+      512,
+      512
+    ],
+    "source": "gemini",
+    "mean": 0.1098
+  },
+  "emblem_clear": {
+    "file": "emblem_clear.webp",
+    "size": [
+      512,
+      512
+    ],
+    "source": "gemini",
+    "mean": 0.1156
+  },
+  "emblem_crash": {
+    "file": "emblem_crash.webp",
+    "size": [
+      512,
+      512
+    ],
+    "source": "gemini",
+    "mean": 0.199
+  }
+}

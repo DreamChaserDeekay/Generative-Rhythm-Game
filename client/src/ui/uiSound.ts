@@ -1,3 +1,5 @@
+import { getAudioEngine, type AudioEngine } from '../audio/AudioEngine';
+
 /**
  * The menus' sounds: a tick as the cursor moves, two notes up for going in, two down for going back, a rising
  * run as a play starts. They follow what the screen did, not what was pressed: after a key, a click or the wheel
@@ -7,8 +9,12 @@
  * needs no code of its own to sound: it only has to mark what it shows as the menus do (aria-current,
  * aria-selected, aria-pressed, the focus, role="dialog").
  *
- * The sounds are made here (sine notes with a fast decay, in one scale: D E F# A B), at the level of 효과음.
- * Nothing sounds during a play, the calibration or the editor (their keys are theirs).
+ * The sounds are high-tech cyber-glass UI cues (mastered WAV buffers via `audio/sfxBank.ts` when decoded,
+ * with a multi-layer triangle/FM + resonant-filter + tactile micro-click Web Audio synthesizer replacing
+ * the legacy pure sine waves), in one scale (D E F# A B), at the level of 효과음, and played on the app's
+ * one audio context (audio/AudioEngine.ts `uiBus`), not one of their own. Nothing sounds during a play,
+ * the calibration or the editor (their keys are theirs); a play's pause menu is a menu again: it sounds
+ * as the others do while it is up (setPlayMenuUp), and nothing of the page is read for a key of the play.
  */
 export type UiSound = 'move' | 'up' | 'down' | 'confirm' | 'open' | 'back' | 'start';
 
@@ -71,36 +77,104 @@ const TICK_GAP_MS = 28;
 const TICK_BEND = 0.015;
 
 /**
- * Lays `sound` on `ctx` into `out` from `when` (the context's time), `bend` times its pitch. Returns when its
- * last note has died (the context's time).
+ * Lays high-tech cyber-glass `sound` on `ctx` into `out` from `when` (the context's time), `bend` times its pitch.
+ * Replaces pure sine oscillators with resonant-filtered triangle body, harmonic FM shimmer, and tactile micro-click
+ * while preserving D-pentatonic pitch cohesion, click-free attack/tail, and tight arcade timing.
+ * Returns when its last note has died (the context's time).
  */
 export function scheduleUiSound(ctx: BaseAudioContext, out: AudioNode, sound: UiSound, when: number, bend = 1): number {
   let end = when;
+  const hasFilter = typeof ctx.createBiquadFilter === 'function';
   for (const note of UI_SOUNDS[sound]) {
     const t = when + note.at / 1000;
     const stop = t + ATTACK_S + TAIL * note.decay;
-    for (const [mult, share, decay] of [
-      [1, 1, note.decay],
-      [2, OCTAVE, note.decay / 2],
-    ] as const) {
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.value = note.hz * bend * mult;
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0, t);
-      gain.gain.linearRampToValueAtTime(note.level * share, t + ATTACK_S);
-      gain.gain.setTargetAtTime(0, t + ATTACK_S, decay);
-      osc.connect(gain);
-      gain.connect(out);
-      osc.start(t);
-      osc.stop(stop);
+    const hz = note.hz * bend;
+
+    // Layer 1: cyber-glass filtered triangle body (zero pure sine oscillators)
+    const body = ctx.createOscillator();
+    body.type = 'triangle';
+    body.frequency.value = hz;
+    const bodyGain = ctx.createGain();
+    bodyGain.gain.setValueAtTime(0, t);
+    bodyGain.gain.linearRampToValueAtTime(note.level * 0.9, t + ATTACK_S);
+    bodyGain.gain.setTargetAtTime(0, t + ATTACK_S, note.decay);
+    if (hasFilter) {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.Q.value = 2.1;
+      lp.frequency.setValueAtTime(Math.min(11000, hz * 4.2), t);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(400, hz * 1.85), t + ATTACK_S + note.decay * 0.85);
+      body.connect(lp);
+      lp.connect(bodyGain);
+    } else {
+      body.connect(bodyGain);
     }
+    bodyGain.connect(out);
+    body.start(t);
+    body.stop(stop);
+
+    // Layer 2: octave metallic FM shimmer (decays twice as fast for crisp glass chime edge)
+    const shimmer = ctx.createOscillator();
+    shimmer.type = 'triangle';
+    shimmer.frequency.value = hz * 2;
+    const fmMod = ctx.createOscillator();
+    fmMod.type = 'triangle';
+    fmMod.frequency.value = hz * 3;
+    const fmDepth = ctx.createGain();
+    fmDepth.gain.setValueAtTime(hz * 0.28, t);
+    fmDepth.gain.setTargetAtTime(0, t + ATTACK_S, note.decay * 0.3);
+    fmMod.connect(fmDepth);
+    fmDepth.connect(shimmer.frequency);
+
+    const shimmerGain = ctx.createGain();
+    shimmerGain.gain.setValueAtTime(0, t);
+    shimmerGain.gain.linearRampToValueAtTime(note.level * OCTAVE, t + ATTACK_S);
+    shimmerGain.gain.setTargetAtTime(0, t + ATTACK_S, note.decay / 2);
+    shimmer.connect(shimmerGain);
+    shimmerGain.connect(out);
+    fmMod.start(t);
+    fmMod.stop(stop);
+    shimmer.start(t);
+    shimmer.stop(stop);
+
+    // Layer 3: ultra-short tactile micro-click transient (bandpass-filtered sawtooth impulse)
+    if (hasFilter) {
+      const click = ctx.createOscillator();
+      click.type = 'sawtooth';
+      click.frequency.value = Math.min(3400, hz * 2.5);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = Math.min(4400, hz * 3.1);
+      bp.Q.value = 2.8;
+      const clickGain = ctx.createGain();
+      clickGain.gain.setValueAtTime(0, t);
+      clickGain.gain.linearRampToValueAtTime(note.level * 0.09, t + 0.0014);
+      clickGain.gain.setTargetAtTime(0, t + 0.0014, 0.0032);
+      click.connect(bp);
+      bp.connect(clickGain);
+      clickGain.connect(out);
+      click.start(t);
+      click.stop(Math.min(stop, t + 0.03));
+    }
+
     end = Math.max(end, stop);
   }
   return end;
 }
 
 let audio: { ctx: AudioContext; out: GainNode } | null = null;
+let boundEngine: AudioEngine | null = null;
+/** For the tests: the audio the sounds are played on, in place of the app's own. */
+export function setUiAudio(ctx: AudioContext | null, destination?: AudioNode): void {
+  audio?.out.disconnect();
+  audio = null;
+  if (!ctx || boundEngine?.ctx !== ctx) boundEngine = null;
+  if (!ctx) return;
+  const out = ctx.createGain();
+  out.gain.value = level * MASTER;
+  out.connect(destination ?? ctx.destination);
+  audio = { ctx, out };
+}
 let level = 0;
 let lastTickAt = -Infinity;
 let tickSeed = 20261211;
@@ -123,7 +197,9 @@ function sounded(ctx: AudioContext, out: GainNode, sound: UiSound): void {
     tickSeed = (Math.imul(tickSeed, 1103515245) + 12345) & 0x7fffffff;
     bend = 1 + TICK_BEND * (((tickSeed >>> 16) % 3) - 1);
   }
-  scheduleUiSound(ctx, out, sound, ctx.currentTime + 0.001, bend);
+  const when = ctx.currentTime + 0.001;
+  const playedBuffer = boundEngine?.ctx === ctx && boundEngine.sfx.playUiBuffer(sound, out, bend, when);
+  if (!playedBuffer) scheduleUiSound(ctx, out, sound, when, bend);
   document.documentElement.dataset.uiSound = `${++played}:${sound}`;
 }
 
@@ -135,14 +211,14 @@ export function playUiSound(sound: UiSound): void {
   if (tick && now - lastTickAt < TICK_GAP_MS) return;
   try {
     if (!audio) {
-      const Ctx = window.AudioContext;
-      if (!Ctx) return;
-      const ctx = new Ctx({ latencyHint: 'interactive' });
-      const out = ctx.createGain();
-      out.gain.value = level * MASTER;
-      out.connect(ctx.destination);
-      audio = { ctx, out };
+      if (!window.AudioContext) return;
+      // (the app's one context, and its output's limiter: the menus have no stream to the speakers of their own)
+      const engine = getAudioEngine();
+      boundEngine = engine;
+      setUiAudio(engine.ctx, engine.uiBus);
+      void engine.sfx.preload();
     }
+    if (!audio) return;
     const { ctx, out } = audio;
     if (tick) lastTickAt = now;
     if (ctx.state === 'running') {
@@ -186,6 +262,8 @@ const BACK_KEYS: ReadonlySet<string> = new Set(['Escape', 'Backspace']);
 export function soundOfChange(a: UiMark, b: UiMark, key: string | null): UiSound | null {
   if (a.screen !== b.screen) {
     if (b.screen.includes('play') && !a.screen.includes('play')) return 'start';
+    // (a play left from its pause menu is gone back from, whichever key or button left it)
+    if (a.screen.includes('play') && !b.screen.includes('play')) return 'back';
     return key !== null && BACK_KEYS.has(key) ? 'back' : 'confirm';
   }
   if (b.layers > a.layers) return 'open';
@@ -232,43 +310,73 @@ function typing(e: KeyboardEvent): boolean {
 
 /** The page is looked at again this long after a key (ms), where the first look a frame after it found nothing. */
 const LOOK_AGAIN_MS = [120, 320];
+/**
+ * What a click may change a moment later (a screen that loads, a sheet that waits): a click on one of these is
+ * looked at again as a key is. A click on nothing (the page's ground, a text) and the wheel are looked at once, a
+ * frame on: whatever the page does by itself a moment later (a list that has loaded, an analysis that moves on)
+ * is not theirs, and made a tick with nothing pressed.
+ */
+const PRESSABLE =
+  'button, a[href], input, select, textarea, label, summary, [tabindex], [aria-current], [aria-selected], [aria-pressed], ' +
+  ['button', 'tab', 'option', 'menuitem', 'row', 'switch', 'slider', 'checkbox', 'radio', 'link'].map((role) => `[role="${role}"]`).join(', ');
+
+/** Whether a play's pause menu is up (setPlayMenuUp): the one part of a play that is a menu. */
+let playMenuUp = false;
+/** A play's pause menu is up, or gone again (the play's screen says so: nothing of the page is read to know). */
+export function setPlayMenuUp(up: boolean): void {
+  playMenuUp = up;
+}
+
+/**
+ * What the key or the click being answered now does, said by the screen that answers it: the change it brings
+ * sounds as `sound`, not as what the page's marks alone would make of it (a play started over from its pause menu
+ * closes that menu as going back to the play does: only the screen knows which it was). For that one change.
+ */
+let hinted: UiSound | null = null;
+export function hintUiSound(sound: UiSound): void {
+  hinted = sound;
+}
 
 /**
  * Sounds for what the keys, the clicks and the wheel change on the page, while `on()` (the menus are up, not a
  * play). Returns the way to stop.
  */
 export function watchUi(on: () => boolean): () => void {
-  let pending: { before: UiMark; key: string | null; frame: number; timer: number; look: number } | null = null;
+  let pending: { before: UiMark; key: string | null; frame: number; timer: number; look: number; again: boolean } | null = null;
 
   const settle = (final: boolean): void => {
     const p = pending;
     if (!p) return;
-    const sound = soundOfChange(p.before, markOfPage(), p.key);
+    const change = soundOfChange(p.before, markOfPage(), p.key);
+    const sound = change && hinted ? hinted : change;
     if (sound) playUiSound(sound);
-    if (sound || final || p.look >= LOOK_AGAIN_MS.length) {
+    if (sound || final || !p.again || p.look >= LOOK_AGAIN_MS.length) {
       cancelAnimationFrame(p.frame);
       window.clearTimeout(p.timer);
       pending = null;
+      hinted = null;
       return;
     }
     // (what a key does can come a moment later: a screen that loads, a sheet that waits for an answer)
     p.timer = window.setTimeout(() => settle(false), LOOK_AGAIN_MS[p.look++]);
   };
 
-  const begin = (key: string | null): void => {
+  /** `again`: whether the page is looked at again later where the first look finds nothing (see PRESSABLE). */
+  const begin = (key: string | null, again: boolean): void => {
     // (the one before it is settled as the page is now: its change is not taken for this one's)
     settle(true);
-    if (!on() || !(level > 0)) return;
-    pending = { before: markOfPage(), key, frame: 0, timer: 0, look: 0 };
+    hinted = null;
+    if (!(on() || playMenuUp) || !(level > 0)) return;
+    pending = { before: markOfPage(), key, frame: 0, timer: 0, look: 0, again };
     pending.frame = requestAnimationFrame(() => settle(false));
   };
 
   const onKey = (e: KeyboardEvent): void => {
     if (e.ctrlKey || e.metaKey || e.altKey || ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key) || typing(e)) return;
-    begin(e.key);
+    begin(e.key, true);
   };
-  const onClick = (): void => begin(null);
-  const onWheel = (): void => begin(null);
+  const onClick = (e: MouseEvent): void => begin(null, e.target instanceof Element && e.target.closest(PRESSABLE) !== null);
+  const onWheel = (): void => begin(null, false);
 
   window.addEventListener('keydown', onKey, true);
   window.addEventListener('click', onClick, true);
@@ -282,5 +390,6 @@ export function watchUi(on: () => boolean): () => void {
       window.clearTimeout(pending.timer);
       pending = null;
     }
+    hinted = null;
   };
 }

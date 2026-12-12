@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { settingsTab, tool } from './songSelect';
+import { openSheet, settingsTab, tool } from './songSelect';
 
 function trackErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -251,8 +251,8 @@ test('the song info has the sync test on autoplay (←→ the display offset onl
   await page.keyboard.press('KeyQ');
   await expect(page.getByTestId('song-list')).toBeVisible();
 
-  // 리플레이 파일 보기 is in the add menu: a file that is no replay says so
-  await page.getByTestId('add-menu').click();
+  // 리플레이 파일 보기 is in the 곡 추가 sheet: a file that is no replay says so
+  await openSheet(page, 'add');
   const chooser = page.waitForEvent('filechooser');
   await page.getByTestId('open-replay').click();
   await (await chooser).setFiles({ name: 'not-a-replay.json', mimeType: 'application/json', buffer: Buffer.from('{"hello": 1}') });

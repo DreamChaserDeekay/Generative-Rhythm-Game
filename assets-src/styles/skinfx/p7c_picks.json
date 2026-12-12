@@ -1,0 +1,470 @@
+{
+  "aqua_burst": {
+    "hit": "aqua",
+    "kind": "burst",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/aqua_burst.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "1fe119f0050b3b02",
+    "size_tier": "2K",
+    "tokens": 6487
+  },
+  "aqua_hold": {
+    "hit": "aqua",
+    "kind": "hold",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/aqua_hold.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "e1496d7f86e1a5d8",
+    "size_tier": "2K",
+    "tokens": 5351
+  },
+  "astral_burst": {
+    "hit": "astral",
+    "kind": "burst",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/astral_burst.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "26a69a25635c34f1",
+    "size_tier": "2K",
+    "tokens": 6641
+  },
+  "astral_hold": {
+    "hit": "astral",
+    "kind": "hold",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/astral_hold.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "af4ccb1a40e8fd64",
+    "size_tier": "2K",
+    "tokens": 5553
+  },
+  "basic_burst": {
+    "hit": "basic",
+    "kind": "burst",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/basic_burst.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "c7fb63bbe0077020",
+    "size_tier": "2K",
+    "tokens": 5544
+  },
+  "basic_hold": {
+    "hit": "basic",
+    "kind": "hold",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/basic_hold.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "e3cae518a2745345",
+    "size_tier": "2K",
+    "tokens": 4931
+  },
+  "claude_burst": {
+    "hit": "claude",
+    "kind": "burst",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/claude_burst.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "e79cde55529e6ea3",
+    "size_tier": "2K",
+    "tokens": 7243
+  },
+  "claude_hold": {
+    "hit": "claude",
+    "kind": "hold",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/claude_hold.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "84ef56f62ca22d96",
+    "size_tier": "2K",
+    "tokens": 4500
+  },
+  "fire_burst": {
+    "hit": "fire",
+    "kind": "burst",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/fire_burst.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "db6bc18f4a0a7b57",
+    "size_tier": "2K",
+    "tokens": 4763
+  },
+  "fire_hold": {
+    "hit": "fire",
+    "kind": "hold",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/fire_hold.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "bd5747d3d2db29b1",
+    "size_tier": "2K",
+    "tokens": 4928
+  },
+  "gemini_burst": {
+    "hit": "gemini",
+    "kind": "burst",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/gemini_burst.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "bdbea2e62a30daa6",
+    "size_tier": "2K",
+    "tokens": 6216
+  },
+  "gemini_hold": {
+    "hit": "gemini",
+    "kind": "hold",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/gemini_hold.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "a0841e4f02bf8bf5",
+    "size_tier": "2K",
+    "tokens": 5439
+  },
+  "gpt_burst": {
+    "hit": "gpt",
+    "kind": "burst",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/gpt_burst.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "97e2120b6b2b6261",
+    "size_tier": "2K",
+    "tokens": 5546
+  },
+  "gpt_hold": {
+    "hit": "gpt",
+    "kind": "hold",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/gpt_hold.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "4c6e000c041836c7",
+    "size_tier": "2K",
+    "tokens": 6018
+  },
+  "grok_burst": {
+    "hit": "grok",
+    "kind": "burst",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/grok_burst.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "a6a032d126c59f46",
+    "size_tier": "2K",
+    "tokens": 6165
+  },
+  "grok_hold": {
+    "hit": "grok",
+    "kind": "hold",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/grok_hold.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "77de78d895dbbf1a",
+    "size_tier": "2K",
+    "tokens": 5324
+  },
+  "noir_burst": {
+    "hit": "noir",
+    "kind": "burst",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/noir_burst.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "0776eba7553f2a07",
+    "size_tier": "2K",
+    "tokens": 6259
+  },
+  "noir_hold": {
+    "hit": "noir",
+    "kind": "hold",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/noir_hold.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "d7f46aa2148fd88c",
+    "size_tier": "2K",
+    "tokens": 6650
+  },
+  "prism_burst": {
+    "hit": "prism",
+    "kind": "burst",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/prism_burst.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "fecae2b97011249b",
+    "size_tier": "2K",
+    "tokens": 8430
+  },
+  "prism_hold": {
+    "hit": "prism",
+    "kind": "hold",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/prism_hold.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "ca0265e625b2fd1f",
+    "size_tier": "2K",
+    "tokens": 4488
+  },
+  "sky_burst": {
+    "hit": "sky",
+    "kind": "burst",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/sky_burst.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "a6b2dceb5b82c1e9",
+    "size_tier": "2K",
+    "tokens": 6267
+  },
+  "sky_hold": {
+    "hit": "sky",
+    "kind": "hold",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/sky_hold.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "2dd03edf98f83c9b",
+    "size_tier": "2K",
+    "tokens": 6089
+  },
+  "steel_burst": {
+    "hit": "steel",
+    "kind": "burst",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/steel_burst.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "47215ac6e42d1b86",
+    "size_tier": "2K",
+    "tokens": 4695
+  },
+  "steel_hold": {
+    "hit": "steel",
+    "kind": "hold",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/steel_hold.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "7d1bf09ea11df75b",
+    "size_tier": "2K",
+    "tokens": 5699
+  },
+  "wire_burst": {
+    "hit": "wire",
+    "kind": "burst",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/wire_burst.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "e61ace12e0e0e46c",
+    "size_tier": "2K",
+    "tokens": 6303
+  },
+  "wire_hold": {
+    "hit": "wire",
+    "kind": "hold",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      2048,
+      2048
+    ],
+    "out": "assets-src/styles/skinfx/wire_hold.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      1536,
+      1536
+    ],
+    "sha256": "8e99feb2a653a8cc",
+    "size_tier": "2K",
+    "tokens": 5517
+  }
+}

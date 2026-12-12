@@ -1,6 +1,9 @@
 import type { JudgeEvent } from '../engine/session';
+import { comboMilestoneReached, milestoneTierOf } from '../render/cinematicFx';
 import type { GearStyle } from '../render/deckArt';
+import { emblemUrl } from '../render/emblemTextures';
 import { GAUGE_NAMES } from '../render/gearHud';
+import { classifyHitGrade, type HitGrade } from '../render/hitVfx';
 import type { HudPlane } from '../render/TrackRenderer';
 import { HUD_FONTS, type HudFont, type HudType } from '../render/skins';
 import { context2d, keepPainted } from '../render/paintCanvas';
@@ -122,9 +125,42 @@ export function lampSpark(i: number, count = LAMP_SPARKS): { dx: number; dy: num
 /** Every combo step punches the number: it starts larger and a little lower, then settles back. */
 const COMBO_BUMP: Keyframe[] = [{ transform: 'translateY(8%) scale(1.25)' }, { transform: 'none' }];
 const COMBO_BUMP_MS = 150;
-/** Every judgement pops: its words start a little larger and settle back. */
-const JUDGE_POP: Keyframe[] = [{ transform: 'scale(1.1)' }, { transform: 'scale(1)' }];
-const JUDGE_POP_MS = 180;
+/** Milestone combo hit (50/100/200/500/1000+): elastic celebratory punch. */
+const COMBO_MILESTONE_BUMP: Keyframe[] = [
+  { transform: 'translateY(10%) scale(1.38)' },
+  { transform: 'translateY(-3%) scale(0.96)', offset: 0.55 },
+  { transform: 'none' },
+];
+const COMBO_MILESTONE_BUMP_MS = 280;
+/** Grade-specific compositor-only judgement motion curves (Phase 5). */
+export const JUDGE_MOTION: Readonly<Record<HitGrade, { keyframes: Keyframe[]; duration: number; easing: string }>> = {
+  max100: {
+    keyframes: [{ transform: 'scale(1.24, 0.92)' }, { transform: 'scale(0.97, 1.04)', offset: 0.48 }, { transform: 'scale(1)' }],
+    duration: 240,
+    easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)',
+  },
+  max90: {
+    keyframes: [{ transform: 'scale(1.16)' }, { transform: 'scale(1)' }],
+    duration: 180,
+    easing: 'ease-out',
+  },
+  good: {
+    keyframes: [{ transform: 'scale(1.06)' }, { transform: 'scale(1)' }],
+    duration: 140,
+    easing: 'ease-out',
+  },
+  miss: {
+    keyframes: [
+      { transform: 'translate(-5px, 1px) scale(0.96)' },
+      { transform: 'translate(4px, 2px) scale(0.96)', offset: 0.32 },
+      { transform: 'translate(-2px, 3px) scale(0.98)', offset: 0.65 },
+      { transform: 'translate(0, 3px) scale(1)' },
+    ],
+    duration: 220,
+    easing: 'ease-out',
+  },
+};
+const FEVER_CUTIN_MS = 740;
 /**
  * Text lying on the track is drawn longer along it (like a road marking) until it looks at least
  * this tall for its width, so it still reads where the camera flattens the track; at most 2.6 times.
@@ -409,6 +445,10 @@ export class Hud {
   private readonly fever: HTMLElement;
   private readonly feverFill: HTMLElement;
   private readonly feverText: HTMLElement;
+  private readonly feverCutin: HTMLElement;
+  private readonly feverCutinMult: HTMLElement;
+  private readonly judgeGlint: HTMLElement;
+  private readonly comboRing: HTMLElement;
   private readonly lamp: HTMLElement;
   private readonly lampText: HTMLElement;
   private readonly lampFly: HTMLElement;
@@ -428,11 +468,19 @@ export class Hud {
   private readonly survival: boolean;
   private readonly counter: boolean;
   private readonly judgeOpacity: string;
+  private readonly reducedFlash: boolean;
   /** Off with the reduced-flash setting, as the judgement's pop is. */
   private readonly bumpCombo: boolean;
   private readonly feverManualKey: string | null;
   private comboBump: Animation | null = null;
+  private comboRingAnim: Animation | null = null;
   private judgeBump: Animation | null = null;
+  private judgeGlintAnim: Animation | null = null;
+  private feverCutinAnim: Animation | null = null;
+  private feverCutinAt = -Infinity;
+  private lastFeverActive = false;
+  private lastFeverMult = 1;
+  private lastJudgeGrade: HitGrade | '' = '';
   /** The judgement's words as last written (showJudge writes them only when they change). */
   private lastJudge = '';
   private lastJudgeSub = '';
@@ -469,6 +517,7 @@ export class Hud {
     this.root = root;
     this.type = info.type;
     this.showErrorMs = showErrorMs;
+    this.reducedFlash = reducedFlash;
     this.bumpCombo = !reducedFlash;
     this.feverManualKey = info.feverManualKey;
     this.gaugeClearShare = Math.min(1, Math.max(0, info.gaugeClear / 100));
@@ -481,8 +530,8 @@ export class Hud {
         <div class="hud-time hud-progress-time" data-testid="hud-time"><span class="hud-elapsed" data-testid="hud-elapsed">0:00</span><span class="hud-total" data-testid="hud-total"></span><span class="hud-progress" data-testid="hud-progress"><i class="hud-progress-fill"></i></span><span class="hud-remaining" data-testid="hud-remaining" hidden></span></div>
       </div>
       <div class="hud-plane">
-        <div class="hud-judge"><div class="hud-judge-pop"><div class="hud-judge-text"><span class="hud-judge-label"></span></div><i class="hud-judge-bar"></i><div class="hud-judge-sub"><span class="hud-judge-fs"></span><span class="hud-judge-ms"></span></div></div></div>
-        <div class="hud-combo"><div class="hud-combo-num"></div><div class="hud-combo-label">COMBO</div></div>
+        <div class="hud-judge"><div class="hud-judge-pop"><div class="hud-judge-text"><span class="hud-judge-label"></span><i class="hud-judge-glint" aria-hidden="true"></i></div><i class="hud-judge-bar"></i><div class="hud-judge-sub"><span class="hud-judge-fs"></span><span class="hud-judge-ms"></span></div></div></div>
+        <div class="hud-combo"><i class="hud-combo-ring" aria-hidden="true"></i><div class="hud-combo-num"></div><div class="hud-combo-label">COMBO</div></div>
         <div class="hud-fever" data-testid="hud-fever"><span class="hud-fever-text"></span><span class="hud-fever-bar"><i class="hud-fever-fill"></i></span></div>
         <div class="hud-speed"><span class="hud-label">SPEED</span><span class="hud-num hud-speed-num" data-testid="hud-speed"></span><span class="hud-label hud-bpm" data-testid="hud-bpm">BPM <b class="hud-bpm-num"></b></span></div>
         <div class="hud-gauge"><i class="hud-gauge-fill"></i></div>
@@ -500,11 +549,12 @@ export class Hud {
           <div class="hud-row hud-counter-item"><span class="hud-label">FAST · SLOW</span><span class="hud-num" data-testid="hud-fast-slow"><span class="hud-fast">0</span> · <span class="hud-slow">0</span></span></div>
         </div>
       </div>
+      <div class="hud-fever-cutin" data-testid="hud-fever-cutin" aria-hidden="true"><i class="hud-fever-cutin-emblem"></i><span class="hud-fever-cutin-tag">FEVER</span><b class="hud-fever-cutin-mult"></b></div>
       <div class="hud-toast" data-testid="hud-toast"></div>
       <div class="hud-skip" data-testid="hud-skip"><kbd></kbd> 건너뛰기</div>
       <div class="hud-end-keys" data-testid="hud-end-keys"></div>
       <div class="hud-lamp-fly" aria-hidden="true"></div>
-      <div class="hud-lamp"><i class="hud-lamp-ring"></i><i class="hud-lamp-burst"></i><span class="hud-lamp-seal"><i class="hud-lamp-half top"><i class="hud-lamp-mark"></i></i><i class="hud-lamp-half bottom"><i class="hud-lamp-mark"></i></i></span><span class="hud-lamp-sparks"></span><span class="hud-lamp-text"></span><i class="hud-lamp-art"></i></div>`;
+      <div class="hud-lamp"><i class="hud-lamp-emblem" aria-hidden="true"></i><i class="hud-lamp-ring"></i><i class="hud-lamp-burst"></i><span class="hud-lamp-seal"><i class="hud-lamp-half top"><i class="hud-lamp-mark"></i></i><i class="hud-lamp-half bottom"><i class="hud-lamp-mark"></i></i></span><span class="hud-lamp-sparks"></span><span class="hud-lamp-text"></span><i class="hud-lamp-art"></i></div>`;
     const q = (sel: string) => root.querySelector(sel) as HTMLElement;
     q('.hud-title').textContent = info.title;
     q('.hud-artist').textContent = info.artist;
@@ -665,6 +715,14 @@ export class Hud {
     this.fever.style.display = info.feverEnabled ? '' : 'none';
     this.feverFill = q('.hud-fever-fill');
     this.feverText = q('.hud-fever-text');
+    this.feverCutin = q('.hud-fever-cutin');
+    this.feverCutinMult = q('.hud-fever-cutin-mult');
+    this.judgeGlint = q('.hud-judge-glint');
+    this.comboRing = q('.hud-combo-ring');
+    // Phase 5 Gemini 2K emblem mask CSS URLs (BASE_URL-safe)
+    this.root.style.setProperty('--emblem-fever', `url("${emblemUrl('fever')}")`);
+    this.root.style.setProperty('--emblem-clear', `url("${emblemUrl('clear')}")`);
+    this.root.style.setProperty('--emblem-crash', `url("${emblemUrl('crash')}")`);
     this.lamp = q('.hud-lamp');
     this.lampText = q('.hud-lamp-text');
     this.lampFly = q('.hud-lamp-fly');
@@ -1134,12 +1192,33 @@ export class Hud {
       this.judgeMs.textContent = ms;
       this.judgeSub.className = `hud-judge-sub ${kind}`;
     }
+    const grade = classifyHitGrade(e.percent, e.isBreak);
+    if (grade !== this.lastJudgeGrade) {
+      this.lastJudgeGrade = grade;
+      this.judgeBox.dataset.grade = grade;
+    }
     if (error !== null && this.errorBar) markError(this.errorBar, error);
-    if (this.bumpCombo) {
-      // the pop starts over, as a transform animation: nothing is laid out for it (taking a class off, reading
-      // a width and putting the class back had the whole HUD laid out at every judgement, in the middle of a frame)
+    if (this.bumpCombo && !this.still) {
+      // Grade-specific compositor transform motion (zero layout per hit)
+      const spec = JUDGE_MOTION[grade];
       this.judgeBump?.cancel();
-      this.judgeBump = this.judgePop.animate(JUDGE_POP, { duration: JUDGE_POP_MS, easing: 'ease-out' });
+      this.judgeBump = this.judgePop.animate(spec.keyframes, { duration: spec.duration, easing: spec.easing });
+    }
+    if (!this.still && grade !== 'miss') {
+      // Metallic/holographic sweep glint across MAX 100% / MAX 90% / GOOD (strictly compositor transform+opacity)
+      const peak = (grade === 'max100' ? 0.85 : grade === 'max90' ? 0.62 : 0.28) * (this.reducedFlash ? 0.28 : 1);
+      const dur = grade === 'max100' ? 280 : grade === 'max90' ? 220 : 180;
+      this.judgeGlintAnim?.cancel();
+      this.judgeGlintAnim = this.judgeGlint.animate(
+        [
+          { transform: 'translateX(-135%) skewX(-24deg)', opacity: 0 },
+          { transform: 'translateX(0%) skewX(-24deg)', opacity: peak, offset: 0.45 },
+          { transform: 'translateX(135%) skewX(-24deg)', opacity: 0 },
+        ],
+        { duration: dur, easing: 'cubic-bezier(0.22, 0.85, 0.36, 1)' },
+      );
+    } else {
+      this.judgeGlintAnim?.cancel();
     }
     if (!this.judgeShown) {
       // there at once, whole: the box's transition (0.15 s) is for its going. Coming in with it, the judgement of
@@ -1162,16 +1241,71 @@ export class Hud {
 
   setCombo(combo: number): void {
     if (combo === this.lastCombo) return;
-    const rose = combo > this.lastCombo && combo >= 2;
+    const prev = this.lastCombo;
+    const rose = combo > prev && combo >= 2;
+    const milestone = comboMilestoneReached(Math.max(0, prev), combo);
     this.lastCombo = combo;
     const text = combo >= 2 ? String(combo) : '';
     this.comboNum.textContent = text;
     if (this.type.fill) this.comboNum.dataset.text = text;
     this.comboBox.style.visibility = combo >= 2 ? 'visible' : 'hidden';
-    if (rose && this.bumpCombo) {
+    if (combo < 50) {
+      delete this.comboBox.dataset.milestone;
+      delete this.comboBox.dataset.milestoneTier;
+    } else if (milestone !== null) {
+      const tier = milestoneTierOf(milestone);
+      this.comboBox.dataset.milestone = String(milestone);
+      this.comboBox.dataset.milestoneTier = String(tier);
+      if (!this.still) {
+        const ringAlpha = this.reducedFlash ? 0.22 : 0.72;
+        this.comboRingAnim?.cancel();
+        this.comboRingAnim = this.comboRing.animate(
+          [
+            { transform: 'translate(-50%, -50%) scale(0.55)', opacity: ringAlpha },
+            { transform: 'translate(-50%, -50%) scale(1.95)', opacity: 0 },
+          ],
+          { duration: 480, easing: 'cubic-bezier(0.18, 0.88, 0.32, 1)' },
+        );
+      }
+    }
+    if (rose && this.bumpCombo && !this.still) {
       // a transform animation: runs on the compositor, no layout per hit
       this.comboBump?.cancel();
-      this.comboBump = this.comboNum.animate(COMBO_BUMP, { duration: COMBO_BUMP_MS, easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)' });
+      this.comboBump = milestone !== null
+        ? this.comboNum.animate(COMBO_MILESTONE_BUMP, { duration: COMBO_MILESTONE_BUMP_MS, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)' })
+        : this.comboNum.animate(COMBO_BUMP, { duration: COMBO_BUMP_MS, easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)' });
+    }
+  }
+
+  /** Shows the arcade FEVER activation / multiplier-up cut-in banner (compositor-only, WCAG-safe). */
+  triggerFeverCutin(multiplier: number, perfNow: number): void {
+    const mult = Math.max(2, Math.min(5, Math.round(multiplier)));
+    this.feverCutinAt = perfNow;
+    this.feverCutinMult.textContent = `x${mult}`;
+    this.feverCutin.className = `hud-fever-cutin show x${mult}`;
+    this.feverCutin.dataset.feverCutin = `x${mult}`;
+    const peakOpacity = this.reducedFlash ? 0.52 : 0.9;
+    this.feverCutinAnim?.cancel();
+    if (this.still) {
+      this.feverCutinAnim = this.feverCutin.animate(
+        [
+          { opacity: 0 },
+          { opacity: peakOpacity, offset: 0.16 },
+          { opacity: peakOpacity, offset: 0.74 },
+          { opacity: 0 },
+        ],
+        { duration: FEVER_CUTIN_MS, easing: 'ease-out', fill: 'both' },
+      );
+    } else {
+      this.feverCutinAnim = this.feverCutin.animate(
+        [
+          { transform: 'translateX(-50%) scaleX(0.62) scaleY(0.85)', opacity: 0 },
+          { transform: 'translateX(-50%) scaleX(1.03) scaleY(1.02)', opacity: peakOpacity, offset: 0.18 },
+          { transform: 'translateX(-50%) scaleX(1) scaleY(1)', opacity: peakOpacity, offset: 0.72 },
+          { transform: 'translateX(-50%) scaleX(1.12) scaleY(0.92)', opacity: 0 },
+        ],
+        { duration: FEVER_CUTIN_MS, easing: 'cubic-bezier(0.18, 0.88, 0.32, 1)', fill: 'both' },
+      );
     }
   }
 
@@ -1206,8 +1340,23 @@ export class Hud {
     noteTrail('hud:reset');
     this.comboBump?.cancel();
     this.comboBump = null;
+    this.comboRingAnim?.cancel();
+    this.comboRingAnim = null;
     this.judgeBump?.cancel();
     this.judgeBump = null;
+    this.judgeGlintAnim?.cancel();
+    this.judgeGlintAnim = null;
+    this.feverCutinAnim?.cancel();
+    this.feverCutinAnim = null;
+    this.feverCutinAt = -Infinity;
+    this.feverCutin.className = 'hud-fever-cutin';
+    delete this.feverCutin.dataset.feverCutin;
+    this.lastFeverActive = false;
+    this.lastFeverMult = 1;
+    this.lastJudgeGrade = '';
+    delete this.judgeBox.dataset.grade;
+    delete this.comboBox.dataset.milestone;
+    delete this.comboBox.dataset.milestoneTier;
     this.setCombo(0);
     this.judgeAt = -Infinity;
     this.hideJudge();
@@ -1315,6 +1464,16 @@ export class Hud {
       activeTrail()?.watch('hud:skip', stats.skip ? 1 : 0);
     }
     const f = stats.fever;
+    if (f.active && (!this.lastFeverActive || f.multiplier > this.lastFeverMult)) {
+      this.triggerFeverCutin(f.multiplier, perfNow);
+    }
+    this.lastFeverActive = f.active;
+    this.lastFeverMult = f.active ? f.multiplier : 1;
+    if (this.feverCutinAt > -Infinity && perfNow - this.feverCutinAt > FEVER_CUTIN_MS + 40) {
+      this.feverCutinAt = -Infinity;
+      this.feverCutin.className = 'hud-fever-cutin';
+      delete this.feverCutin.dataset.feverCutin;
+    }
     const fill = f.active ? f.remaining : f.gauge;
     const text = f.active ? `FEVER x${f.multiplier}` : f.ready && this.feverManualKey ? `FEVER READY · ${this.feverManualKey}` : 'FEVER';
     const key = `${text}|${Math.round(fill * 200)}|${f.active}|${f.ready}`;

@@ -1,10 +1,12 @@
 import instrumentsJson from '@config/instruments.json';
 import { AudioClock, type SongClock } from './clock';
+import { loadFxCore } from './fxCore';
+import { SfxBank, type AnnouncerCueId, type GameSfxId, type HitSoundPack } from './sfxBank';
 import { scheduleStemCut } from './stemKeysounds';
 
 /** Scheduling margin so `start()` never asks Web Audio to begin in the past. */
 const START_MARGIN_SEC = 0.1;
-const ANALYSER_FFT = 512;
+const ANALYSER_FFT = 1024;
 /** Ramp where a stem leaves or rejoins the mix (config/instruments.json). */
 const CUT_FADE_SEC = instrumentsJson.keysound.fadeMs / 1000;
 /** Note keysounds play this much louder than their own level, so a hit stands out over the song. */
@@ -85,6 +87,16 @@ export class AudioEngine implements SongClock {
   readonly analyser: AnalyserNode;
   /** Note keysounds join the music here (music volume and visualizer), at setKeysoundGain's level. */
   readonly keysoundBus: GainNode;
+  /**
+   * The menus' sounds join the output here (ui/uiSound.ts), at their own level: beside the music and a play's
+   * effects, under the same limiter. One context for all the app's sound: a second one for the menus kept a
+   * second stream to the speakers open for the whole run.
+   */
+  readonly uiBus: GainNode;
+  /** Gameplay SFX, hit packs, and announcer voices join here (under sfxVolume & softLimiter, bypassing FxRack). */
+  readonly sfxBus: GainNode;
+  /** Mastered SFX & announcer sound bank sharing this single AudioContext. */
+  readonly sfx: SfxBank;
   private readonly musicGain: GainNode;
   private readonly sfxGain: GainNode;
   private buffer: AudioBuffer | null = null;
@@ -99,9 +111,12 @@ export class AudioEngine implements SongClock {
   private sourceFilter: BiquadFilterNode | null = null;
   private anchorSec = 0;
   private pausedSongMs: number | null = 0;
+  /** Context time from which the music carries the song as it plays from its last start (see playingSince). */
+  private startedSec = 0;
   /**
-   * What the song passes through on its way to the music's level (null: nothing): a play's FX rack
-   * (audio/fxRack.ts). The note keysounds and the effects' sounds are not under it.
+   * What the music passes through after its level, on its way to the visualizer (null: nothing): a play's FX
+   * rack (audio/fxRack.ts). The song and the note keysounds are under it together; the effects' sounds and the
+   * menus' are not.
    */
   private insert: { input: AudioNode; output: AudioNode } | null = null;
 
@@ -112,7 +127,7 @@ export class AudioEngine implements SongClock {
     this.sfxGain = this.ctx.createGain();
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = ANALYSER_FFT;
-    this.analyser.smoothingTimeConstant = 0.75;
+    this.analyser.smoothingTimeConstant = 0.62;
     this.keysoundBus = this.ctx.createGain();
     this.setKeysoundGain(1);
     const output = softLimiter(this.ctx, this.ctx.destination);
@@ -120,11 +135,18 @@ export class AudioEngine implements SongClock {
     this.musicGain.connect(this.analyser);
     this.analyser.connect(output);
     this.sfxGain.connect(output);
+    this.sfxBus = this.sfxGain;
+    this.sfx = new SfxBank(this.ctx, this.sfxGain);
+    this.uiBus = this.ctx.createGain();
+    this.uiBus.connect(output);
+    // FX 사운드's worklet (audio/fxCore.ts), ready by the time a play starts; a play without it uses Web Audio's own nodes
+    void loadFxCore(this.ctx);
   }
 
   /** Must be called from a user gesture before playback (autoplay policy). */
   async unlock(): Promise<void> {
     if (this.ctx.state !== 'running') await this.ctx.resume();
+    void this.sfx.preload();
   }
 
   async load(url: string): Promise<AudioBuffer> {
@@ -155,13 +177,26 @@ export class AudioEngine implements SongClock {
   }
 
   /**
-   * Puts `insert` between the song and the music's level (null: takes it out): from the next start() the song
-   * goes in at its `input` and comes out of its `output`. Set before a play starts, taken out as it is left.
+   * Context time from which the music carries the song as it plays from its last start: the song is laid anew on
+   * the context's time at each start (a pause's restart), and before this the music held something else.
+   */
+  get playingSince(): number {
+    return this.startedSec;
+  }
+
+  /**
+   * Puts `insert` between the music's level and the visualizer (null: takes it out): the song and the note
+   * keysounds go in at its `input` and come out of its `output` from now on. Set as a play starts, taken out as it
+   * is left.
    */
   setInsert(insert: { input: AudioNode; output: AudioNode } | null): void {
+    this.musicGain.disconnect();
     this.insert?.output.disconnect();
     this.insert = insert;
-    insert?.output.connect(this.musicGain);
+    if (insert) {
+      this.musicGain.connect(insert.input);
+      insert.output.connect(this.analyser);
+    } else this.musicGain.connect(this.analyser);
   }
 
   /** Song time at which the buffer ends. */
@@ -179,6 +214,7 @@ export class AudioEngine implements SongClock {
     const { originMs, rate } = this.placement;
     const when = this.ctx.currentTime + START_MARGIN_SEC + leadInMs / 1000;
     this.anchorSec = when - fromMs / 1000 / rate;
+    this.startedSec = when;
     this.pausedSongMs = null;
     this.clock.sample();
     if (!this.buffer) return;
@@ -190,7 +226,7 @@ export class AudioEngine implements SongClock {
     src.buffer = this.buffer;
     const gain = this.ctx.createGain();
     src.connect(gain);
-    gain.connect(this.insert ? this.insert.input : this.musicGain);
+    gain.connect(this.musicGain);
     const at = when + Math.max(0, -bufferSec);
     src.start(at, offsetSec);
     this.source = src;
@@ -313,20 +349,19 @@ export class AudioEngine implements SongClock {
     this.keysoundBus.gain.value = gain * KEYSOUND_BOOST;
   }
 
-  /** Short percussive tick for optional hit sounds. */
-  playHitSound(): void {
-    const t = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const env = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(1800, t);
-    osc.frequency.exponentialRampToValueAtTime(600, t + 0.03);
-    env.gain.setValueAtTime(0.35, t);
-    env.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
-    osc.connect(env);
-    env.connect(this.sfxGain);
-    osc.start(t);
-    osc.stop(t + 0.06);
+  /** Short 0 ms-attack percussive hit sound from one of the 5 commercial hit sound packs. */
+  playHitSound(pack: HitSoundPack = 'arcade'): void {
+    this.sfx.playHit(pack);
+  }
+
+  /** Play a gameplay, cinematic, or result screen SFX on `sfxBus` (bypasses FxRack). */
+  playGameSfx(id: GameSfxId, opts?: { pitch?: number; gain?: number }): void {
+    this.sfx.playGameSfx(id, opts);
+  }
+
+  /** Play a monophonic announcer cue on `sfxBus` when `enabled` is true. */
+  playAnnouncer(cue: AnnouncerCueId, enabled: boolean): boolean {
+    return this.sfx.playAnnouncer(cue, enabled);
   }
 
   private stopSource(): void {

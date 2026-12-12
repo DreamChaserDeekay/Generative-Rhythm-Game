@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GEAR_STYLES, paintDeck, PANEL_MARKS, type DeckMark, type DeckSpec } from './deckArt';
-import { beatClock, DECK_PICTURE_PX, GEAR_LIGHTS, type BeatClock } from './gearLights';
+import { beatClock, computeGearLightOpacity, DECK_PICTURE_PX, GEAR_LIGHTS, type BeatClock } from './gearLights';
 
 /** The rows every deck's lights lie in (deck picture px, 2048 across: the shallowest deck's picture has as many). */
 const PICTURE_ROWS = 541;
@@ -108,5 +108,29 @@ describe.each(GEAR_STYLES.map((gear) => ({ gear })))('the $gear gear’s lights'
 
   it('light every part its panel’s picture marks for them, each part one light’s', () => {
     for (const name of Object.keys(PANEL_MARKS[gear] ?? {})) expect(set.lights.filter((l) => l.mark === name), name).toHaveLength(1);
+  });
+});
+
+describe('Phase 7B dynamic FFT audio & FEVER gear lighting modulation', () => {
+  it('boosts opacity under live FFT bass/onset + FEVER, stays calm under reducedFlash, freezes under still, and stays deterministic when paused', () => {
+    const base = 0.35;
+    // Paused (moving=false): strictly returns base untouched
+    expect(computeGearLightOpacity(base, { bass: 0.95, onset: 0.9, feverLevel: 1, still: false, moving: false }, false, 0.9)).toBeCloseTo(base, 6);
+    // Still (prefers-reduced-motion): returns calm steady value independent of base oscillations
+    const s0 = computeGearLightOpacity(0.1, { bass: 0.95, onset: 0.9, feverLevel: 0, still: true, moving: true }, false, 0.9);
+    const s1 = computeGearLightOpacity(0.95, { bass: 0.95, onset: 0.9, feverLevel: 0, still: true, moving: true }, false, 0.9);
+    expect(s0).toBeCloseTo(s1, 6);
+    expect(s0).toBeLessThanOrEqual(0.45);
+    // Active live gameplay with FFT bass + FEVER x5 visibly lifts above base and stays clamped <= 1
+    const liveQuiet = computeGearLightOpacity(base, { bass: 0, onset: 0, feverLevel: 0, still: false, moving: true }, false, 0);
+    const liveDrop = computeGearLightOpacity(base, { bass: 0.9, onset: 0.85, feverLevel: 1.0, still: false, moving: true }, false, 0.85);
+    expect(liveQuiet).toBeCloseTo(base, 6);
+    expect(liveDrop).toBeGreaterThan(liveQuiet + 0.25);
+    expect(liveDrop).toBeLessThanOrEqual(1);
+    // reducedFlash (calm): ignores sudden onset spikes and keeps modulation gentle
+    const calmNoOnset = computeGearLightOpacity(base, { bass: 0.8, onset: 0, feverLevel: 0.5, still: false, moving: true }, true, 0.5);
+    const calmBigOnset = computeGearLightOpacity(base, { bass: 0.8, onset: 1.0, feverLevel: 0.5, still: false, moving: true }, true, 0.5);
+    expect(calmBigOnset).toBeCloseTo(calmNoOnset, 6);
+    expect(calmBigOnset).toBeLessThan(liveDrop);
   });
 });

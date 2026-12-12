@@ -21,7 +21,24 @@ ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "_src" / "gear-concepts"
 OUT = ROOT / "gear-concepts"
 MODEL = "gemini-nano-banana-2.1"
-URL = f"https://aiplatform.googleapis.com/v1/projects/85168768924/locations/global/publishers/google/models/{MODEL}:generateContent"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+VERTEX_URL = "https://aiplatform.googleapis.com/v1/projects/{project}/locations/{location}/publishers/google/models/{model}:generateContent"
+
+
+def endpoint(model: str, env=None) -> str:
+    """Where a request for `model` goes, by the environment, never this file's (as make_backdrops.py):
+    GRG_IMAGE_ENDPOINT whole (with {model} in it); Vertex AI with GOOGLE_CLOUD_PROJECT set (its place is
+    GOOGLE_CLOUD_LOCATION, "global" as it comes; a Vertex-only key needs it); else the Gemini API."""
+    env = os.environ if env is None else env
+    if env.get("GRG_IMAGE_ENDPOINT"):
+        return env["GRG_IMAGE_ENDPOINT"].format(model=model)
+    project = env.get("GOOGLE_CLOUD_PROJECT")
+    if project:
+        return VERTEX_URL.format(project=project, location=env.get("GOOGLE_CLOUD_LOCATION") or "global", model=model)
+    return GEMINI_URL.format(model=model)
+
+
+URL = endpoint(MODEL)
 MADE = "2026-11-11"
 TAIL = " Original design: it must not resemble any existing game. No text, no letters, no numbers, no logos, no watermark, no characters, no people."
 

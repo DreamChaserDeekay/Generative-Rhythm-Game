@@ -227,11 +227,22 @@ function fromSections(sections: readonly ChartSection[], bars: readonly Bar[]): 
     .sort((a, b) => a.startBeat - b.startBeat)
     .map((s, i, all) => ({ s, bar0: barAtBeat(bars, Math.max(0, s.startBeat)), bar1: barAtBeat(bars, s.endBeat ?? all[i + 1]?.startBeat ?? Infinity) }))
     .filter((x) => x.bar1 > x.bar0);
+  // no bar is left between two sections, and none is in two: each starts where the one kept before it ends, and one
+  // that then has no bar of its own (it lies inside the one before, or they overlap by all of it) is left out. (A
+  // section started where the one before ends without this had a stretch that ended before it began, and the one
+  // after it then began inside the one before: two scenes over the same bars.)
+  const apart: typeof cut = [];
+  for (const x of cut) {
+    const before = apart[apart.length - 1];
+    if (before) x.bar0 = before.bar1;
+    if (x.bar1 > x.bar0) apart.push(x);
+  }
+  cut.length = 0;
+  cut.push(...apart);
   if (cut.length === 0) return [];
-  // the first reaches back to the first bar, the last on to the last, and no bar is left between two
+  // the first reaches back to the first bar, the last on to the last
   cut[0].bar0 = 0;
   cut[cut.length - 1].bar1 = bars.length;
-  for (let i = 1; i < cut.length; i++) cut[i].bar0 = cut[i - 1].bar1;
   const density = cut.map((x) => meanDensity(bars, x.bar0, x.bar1));
   const most = Math.max(1e-6, quantile(density, 0.9));
   const heat = cut.map((x, i) => clamp01(0.5 * clamp01(x.s.energy) + 0.5 * clamp01(density[i] / most)));

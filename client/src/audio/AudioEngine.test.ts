@@ -110,13 +110,18 @@ describe('AudioEngine output', () => {
     expect(bus.out).toHaveLength(1);
     expect(music.out).toEqual([e.analyser as unknown as FakeNode]);
     expect((e.analyser as unknown as FakeNode).out).toEqual([limiter]);
+    // (and the menus' sounds, at their own level: one context for all the app's sound, one limiter)
+    const menus = e.uiBus as unknown as FakeGain;
+    expect(menus.out).toEqual([limiter]);
     const feeds = ctx.nodes.filter((n) => n.out.includes(limiter));
-    expect(feeds).toHaveLength(2);
-    const sfx = feeds.find((n) => n !== (e.analyser as unknown as FakeNode)) as FakeGain;
+    expect(feeds).toHaveLength(3);
+    const sfx = feeds.find((n) => n !== (e.analyser as unknown as FakeNode) && n !== menus) as FakeGain;
     e.setSfxVolume(0.3);
     expect(sfx.gain.value).toBe(0.3);
     e.setMusicVolume(0.7);
     expect(music.gain.value).toBe(0.7);
+    // (neither is the menus' level: that is 메뉴 소리's own)
+    expect(menus.gain.value).toBe(1);
   });
 
   it('plays the note keysounds 1.2 times their own level', () => {
@@ -291,6 +296,27 @@ describe('AudioEngine: how a song goes out', () => {
     expect(after.at(-1)?.[1]).toBe(0);
     expect(sources[1].playbackRate.log).toEqual(sources[0].playbackRate.log);
     expect(sources[1].stopAt).toBeCloseTo(11.35, 6);
+  });
+
+  it('puts a play’s FX rack after the music’s level: the song and the note keysounds through it together, on to the visualizer', () => {
+    const { e, sourceGain, music } = playing();
+    const rack = { input: new WiredGain(), output: new WiredGain() };
+    e.setInsert(rack as unknown as { input: AudioNode; output: AudioNode });
+    expect(sourceGain.out).toEqual([music]);
+    expect((e.keysoundBus as unknown as FakeNode).out).toEqual([music]);
+    expect(music.out).toEqual([rack.input]);
+    expect(rack.output.out).toEqual([e.analyser as unknown as FakeNode]);
+    // taken out: the music straight to the visualizer again
+    e.setInsert(null);
+    expect(music.out).toEqual([e.analyser as unknown as FakeNode]);
+    expect(rack.output.out).toEqual([]);
+  });
+
+  it('knows from when the music carries the song as it plays from its last start (the FX worklet keeps no older music of it)', () => {
+    const { e } = playing();
+    expect(e.playingSince).toBeCloseTo(10.1, 9);
+    e.start(5000, 500);
+    expect(e.playingSince).toBeCloseTo(10.6, 9);
   });
 
   it('does nothing of either with no song playing', () => {

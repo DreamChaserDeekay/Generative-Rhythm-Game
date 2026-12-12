@@ -530,21 +530,58 @@ function standardPlate(g: CanvasRenderingContext2D, s: DeckSpec): void {
   const st = s.stretch;
   g.fillStyle = '#111216';
   g.fillRect(0, 0, s.width, s.depth);
-  // the key caps: a graphite cap in each lane, its top edge catching the light, its foot in shade
+  // the key caps: 3D beveled arcade microswitch buttons with recessed socket, chamfered metallic face,
+  // glossy upper bevel ridge, and subtle recessed optical LED diffuser slit along the timing edge
   const kh = STD.keys * st;
   for (const lane of s.lanes) {
-    const cap: Box = { x: lane.left + 2, y: 2 * st, w: lane.width - 4, h: kh - 4 * st };
+    const sock: Box = { x: lane.left + 1, y: 1 * st, w: lane.width - 2, h: kh - 2 * st };
+    rounded(g, sock, 3.5, st);
+    g.fillStyle = '#07090d';
+    g.fill();
+
+    const cap: Box = { x: lane.left + 2.5, y: 2.2 * st, w: lane.width - 5, h: kh - 4.4 * st };
     rounded(g, cap, 3, st);
-    const face = g.createLinearGradient(0, cap.y, 0, cap.y + cap.h);
-    face.addColorStop(0, '#4a4e58');
-    face.addColorStop(0.5, '#363940');
-    face.addColorStop(1, '#282a30');
+    const outer = g.createLinearGradient(0, cap.y, 0, cap.y + cap.h);
+    if (lane.kind === 'white') {
+      outer.addColorStop(0, '#5a6375');
+      outer.addColorStop(0.5, '#3b414f');
+      outer.addColorStop(1, '#20242d');
+    } else {
+      outer.addColorStop(0, '#445368');
+      outer.addColorStop(0.5, '#2b3444');
+      outer.addColorStop(1, '#181e28');
+    }
+    g.fillStyle = outer;
+    g.fill();
+
+    // Raised inner machined keycap crown (gives sculpted 3D chamfer depth)
+    const bx = Math.min(4.5, cap.w * 0.08);
+    const by = Math.min(3.4 * st, cap.h * 0.14);
+    const crown: Box = { x: cap.x + bx, y: cap.y + by * 0.72, w: Math.max(4, cap.w - bx * 2), h: Math.max(4, cap.h - by * 1.95) };
+    rounded(g, crown, 2, st);
+    const face = g.createLinearGradient(0, crown.y, 0, crown.y + crown.h);
+    if (lane.kind === 'white') {
+      face.addColorStop(0, '#555d6e');
+      face.addColorStop(0.45, '#3d424e');
+      face.addColorStop(1, '#2b2f39');
+    } else {
+      face.addColorStop(0, '#3e4c60');
+      face.addColorStop(0.45, '#2b3444');
+      face.addColorStop(1, '#1e2430');
+    }
     g.fillStyle = face;
     g.fill();
-    g.fillStyle = white(0.2);
-    g.fillRect(cap.x + 3, cap.y, cap.w - 6, Math.max(1, 0.9 * st));
-    g.fillStyle = black(0.5);
-    g.fillRect(cap.x + 3, cap.y + cap.h - 1.6 * st, cap.w - 6, 1.6 * st);
+
+    // Crisp upper optical bevel catchlight + recessed timing-edge LED slit
+    g.fillStyle = white(0.32);
+    g.fillRect(crown.x + 2, crown.y, Math.max(2, crown.w - 4), Math.max(1, 0.9 * st));
+    const slitW = Math.max(4, crown.w * 0.62);
+    const slitX = crown.x + (crown.w - slitW) / 2;
+    g.fillStyle = lane.kind === 'white' ? 'rgba(205, 240, 255, 0.42)' : shade(CYAN, 1.05, 0.48);
+    g.fillRect(slitX, crown.y + 1.6 * st, slitW, Math.max(1, 1.15 * st));
+    // Deep lower 3D button skirt shadow
+    g.fillStyle = black(0.62);
+    g.fillRect(cap.x + 2, cap.y + cap.h - 2.1 * st, Math.max(2, cap.w - 4), 2.1 * st);
   }
   // the seam under the caps
   g.fillStyle = '#050608';
@@ -910,16 +947,28 @@ export function paintLitKey(g: CanvasRenderingContext2D, w: number, h: number, k
     g.fill();
     return;
   }
+  // Tactile backlit translucent arcade keycap illumination: vibrant LED diffuser core + glossy specular sheen + crisp outer bevel
+  const rad = Math.min(w, h) * 0.12;
   g.beginPath();
-  g.roundRect(0, 0, w, h, Math.min(w, h) * 0.12);
+  g.roundRect(0, 0, w, h, rad);
   const glow = g.createLinearGradient(0, 0, 0, h);
-  glow.addColorStop(0, shade(colour, 1.25, 0.95));
-  glow.addColorStop(0.5, shade(colour, 1, 0.75));
-  glow.addColorStop(1, shade(colour, 0.8, 0.6));
+  glow.addColorStop(0, shade(colour, 1.38, 0.98));
+  glow.addColorStop(0.42, shade(colour, 1.08, 0.84));
+  glow.addColorStop(1, shade(colour, 0.82, 0.68));
   g.fillStyle = glow;
   g.fill();
-  g.lineWidth = Math.max(2, w * 0.06);
-  g.strokeStyle = white(0.85);
+  // Bright central optical LED diffuser hotspot
+  const core = g.createRadialGradient(w * 0.5, h * 0.28, 0, w * 0.5, h * 0.42, Math.max(w, h) * 0.58);
+  core.addColorStop(0, white(0.72));
+  core.addColorStop(0.45, shade(colour, 1.25, 0.36));
+  core.addColorStop(1, shade(colour, 1, 0));
+  g.fillStyle = core;
+  g.fill();
+  // Glossy upper bevel highlight strip
+  g.fillStyle = white(0.85);
+  g.fillRect(w * 0.12, h * 0.05, w * 0.76, Math.max(2, h * 0.07));
+  g.lineWidth = Math.max(2, w * 0.055);
+  g.strokeStyle = white(0.92);
   g.stroke();
 }
 
@@ -3369,32 +3418,63 @@ function fill(g: CanvasRenderingContext2D, pic: Picture | undefined, w: number, 
 
 /** Each gear's frame, from its pictures (in code where one is missing). */
 const GEAR_FRAMES: Record<GearStyle, (art: GearArt) => SideLook> = {
-  // brushed graphite with the cyan line down its inner edge
+  // sculpted anodized titanium cyber-rail with precision micro-ticks and dual-layer optical cyan laser conduit
   standard: (art) => ({
-    body: '#2a2c31',
+    body: '#1e222b',
     width: 14,
     tile: 56,
     height: 14,
-    // brushed graphite along the track, the cyan light just under its top edge
+    // brushed anodized titanium vertical face with double optical cyan guide (intensifies in FEVER)
     face: (g, w, h, k, lit) => {
       const rand = seeded(17);
       for (let y = 0; y < h; y += k) {
-        g.fillStyle = white(0.012 + rand() * 0.025);
+        g.fillStyle = white(0.014 + rand() * 0.026);
         g.fillRect(0, y, w, 0.6 * k);
       }
-      g.fillStyle = shade(CYAN, lit ? 1.15 : 1, lit ? 0.95 : 0.55);
-      g.fillRect(0, 2 * k, w, 1.1 * k);
+      // Precision machined panel seam accent
+      g.fillStyle = black(0.32);
+      g.fillRect(0, 0, Math.min(w, 1.2 * k), h);
+      // Soft diffuser halo + razor-bright upper optical laser strip
+      g.fillStyle = shade(CYAN, 1, lit ? 0.36 : 0.16);
+      g.fillRect(0, 1.4 * k, w, 2.5 * k);
+      g.fillStyle = shade(CYAN, lit ? 1.2 : 1.05, lit ? 1 : 0.72);
+      g.fillRect(0, 2.0 * k, w, 1.15 * k);
+      if (lit) {
+        g.fillStyle = white(0.85);
+        g.fillRect(0, 2.3 * k, w, 0.55 * k);
+      }
     },
     paint: (g, w, h, k, lit) => {
-      fill(g, art.frame, w, h, '#2a2c31');
-      g.fillStyle = black(0.55);
+      fill(g, art.frame, w, h, '#1e222b');
+      // Sculpted metallic bevel cross-section (outer dark lip -> brushed titanium crest -> recessed optical trench)
+      const metal = g.createLinearGradient(0, 0, w, 0);
+      metal.addColorStop(0, '#0c0e13');
+      metal.addColorStop(0.14, '#2a303d');
+      metal.addColorStop(0.46, '#3a4252');
+      metal.addColorStop(0.68, '#1a1e27');
+      metal.addColorStop(0.82, '#0a0d12');
+      metal.addColorStop(1, '#1e2530');
+      g.fillStyle = metal;
+      g.fillRect(0, 0, w, h);
+      // Outer chamfer shadow + machined metallic crest highlight
+      g.fillStyle = black(0.62);
       g.fillRect(0, 0, k, h);
-      g.fillStyle = white(0.1);
-      g.fillRect(w - 3.6 * k, 0, 0.8 * k, h);
-      g.fillStyle = shade(CYAN, 1, lit ? 0.35 : 0.14);
-      g.fillRect(w - 2.8 * k, 0, 1.8 * k, h);
-      g.fillStyle = shade(CYAN, lit ? 1.15 : 1, lit ? 1 : 0.8);
-      g.fillRect(w - 2.2 * k, 0, 0.7 * k, h);
+      g.fillStyle = white(0.18);
+      g.fillRect(w - 5.8 * k, 0, 0.7 * k, h);
+      // Precision repeating CNC micro-tick notches along the anodized rail crest
+      const step = h / 4;
+      for (let i = 0; i < 4; i++) {
+        const ty = i * step + step * 0.42;
+        g.fillStyle = shade(CYAN, 1.1, lit ? 0.62 : 0.24);
+        g.fillRect(2.4 * k, ty, 3.2 * k, Math.max(1, 0.85 * k));
+      }
+      // Dual-layer optical cyan neon tube inside inner rail channel (halo + tube + white-hot core)
+      g.fillStyle = shade(CYAN, 1, lit ? 0.48 : 0.2);
+      g.fillRect(w - 3.6 * k, 0, 2.8 * k, h);
+      g.fillStyle = shade(CYAN, lit ? 1.2 : 1.05, lit ? 1 : 0.88);
+      g.fillRect(w - 2.6 * k, 0, 1.15 * k, h);
+      g.fillStyle = white(lit ? 0.96 : 0.68);
+      g.fillRect(w - 2.25 * k, 0, 0.45 * k, h);
     },
   }),
   // the piano's rim: polished ebony lacquer with a long reflection down it, a brass line along the

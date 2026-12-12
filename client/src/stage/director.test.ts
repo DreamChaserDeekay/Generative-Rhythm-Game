@@ -115,6 +115,42 @@ describe('the director', () => {
     }
   });
 
+  it('a miss on a miss goes on from where the first has the picture: a run of misses never throws it back for a frame', () => {
+    // (a moment of the chorus with the lane leaning; the song's clock held still, so only the misses move the picture)
+    const probe = director();
+    let lean = 0;
+    for (let t = 17_000; t < 31_000 && lean === 0; t += 125) if (Math.abs(probe.frame(t, 0).roll) > 2) lean = t;
+    const d = director();
+    const before = { ...d.frame(lean, 0) };
+    // a stream let go: a miss every 60 ms (each comes while the one before it is nearly all there)
+    const misses = [16, 76, 136, 196, 256];
+    const sats: number[] = [];
+    const rolls: number[] = [];
+    for (let t = 16; t <= 400; t += 4) {
+      if (misses.includes(t)) d.onCombo(0, true, t);
+      const now = d.frame(lean, t);
+      sats.push(now.sat);
+      rolls.push(Math.abs(now.roll));
+    }
+    // the colour only goes, and the lean only levels, until the last miss is all there: never back up between two
+    const last = (misses[misses.length - 1] + 80 - 16) / 4;
+    for (let i = 1; i <= last; i++) {
+      expect(sats[i], `sat at frame ${i}`).toBeLessThanOrEqual(sats[i - 1] + 1e-9);
+      expect(rolls[i], `lean at frame ${i}`).toBeLessThanOrEqual(rolls[i - 1] + 1e-9);
+    }
+    // from the first miss in, the picture stays drained and level right through the run
+    const firstIn = (16 + 80 - 16) / 4;
+    for (let i = firstIn; i <= last; i++) {
+      expect(sats[i]).toBeLessThan(before.sat * 0.62);
+      expect(rolls[i]).toBeLessThan(Math.abs(before.roll) * 0.45);
+    }
+    // and no frame moves it by much anywhere (4 ms apart: far less than a miss's whole way)
+    for (let i = 1; i < sats.length; i++) expect(Math.abs(sats[i] - sats[i - 1])).toBeLessThan(0.08 * before.sat);
+    // a new run starts with none of it
+    d.reset();
+    expect(d.frame(lean, 1000).sat).toBeCloseTo(before.sat, 6);
+  });
+
   it('lifts the light while FEVER lasts', () => {
     const d = director();
     const plain = d.frame(1000, 0).glow;

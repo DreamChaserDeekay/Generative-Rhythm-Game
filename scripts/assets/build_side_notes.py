@@ -26,7 +26,7 @@ import sys
 import numpy as np
 from PIL import Image
 
-from build_styles import MEDIA, SRC, blobs, load, paste, save_rgba, value
+from build_styles import MEDIA, SRC, blobs, load, paste, save_rgba, seamless_rows, value
 
 LANE = 0.72
 #: side/bar.png's parts: (y, rows) in its 1024 × 512
@@ -76,15 +76,30 @@ def build_bar() -> dict:
     # the tap, whole
     tap = matched(v[ty, tx], r[rty, rtx])
     paste(atlas, tint(resize(tap, 1024, BAR_TAP[1]), GAIN["tap"]), 0, BAR_TAP[0])
-    # the long note: its end band (its top, as deep as the reference's), and a stretch of its body's middle
+    # the long note: its end band (start at the bright solid end bar, skipping any faint outer halo rows)
     long, ref = v[ly, lx], r[rly, rlx]
-    band = max(4, int(np.flatnonzero(ref[:, ref.shape[1] // 2] < ref[2, ref.shape[1] // 2] * 0.7)[0] * long.shape[1] / ref.shape[1]))
-    paste(atlas, tint(resize(long[:band], 1024, BAR_END[1]), GAIN["end"]), 0, BAR_END[0])
+    band = max(8, int(np.flatnonzero(ref[:, ref.shape[1] // 2] < ref[2, ref.shape[1] // 2] * 0.7)[0] * long.shape[1] / ref.shape[1]))
+    top_profile = long[: min(long.shape[0] // 4, band * 3), long.shape[1] // 4 : (3 * long.shape[1]) // 4].mean(axis=1)
+    bright_rows = np.flatnonzero(top_profile >= float(top_profile.max()) * 0.72)
+    end_top = int(bright_rows[0]) if bright_rows.size > 0 else 0
+    end_stop = int(bright_rows[-1]) + 1 if bright_rows.size > 0 else band
+    end_slice = long[end_top : max(end_top + 6, min(long.shape[0], max(end_stop, end_top + band)))]
+    paste(atlas, tint(resize(end_slice, 1024, BAR_END[1]), GAIN["end"]), 0, BAR_END[0])
     h = long.shape[0]
-    body = matched(long[int(h * 0.4): int(h * 0.6)], ref[int(ref.shape[0] * 0.4): int(ref.shape[0] * 0.6)])
-    # alike all along: each column its mean down the stretch (the body repeats; a sheen across it would step)
-    body = np.repeat(body.mean(axis=0, keepdims=True), 8, axis=0)
-    paste(atlas, tint(resize(body, 1024, BAR_BODY[1]), GAIN["body"]), 0, BAR_BODY[0])
+    body = matched(long[int(h * 0.25): int(h * 0.75)], ref[int(ref.shape[0] * 0.25): int(ref.shape[0] * 0.75)])
+    # Preserve holographic weave / micro-scanline detail as a vertically seamless tile (instead of smearing to flat stripes).
+    # Keep outer laser rails at full punch while giving the translucent glass center a clean SDVX transparency window so
+    # key notes falling underneath an actively held FX long note maintain >= 7.0:1 WCAG contrast.
+    body_rgba = tint(resize(body, 1024, BAR_BODY[1] + 16), GAIN["body"])
+    x = np.linspace(0.0, 1.0, body_rgba.shape[1], dtype=np.float32)
+    edge_dist = np.minimum(x, 1.0 - x)
+    # 1.0 on the glowing left/right rails (edge_dist <= 0.04), smoothly easing to 0.56 across the translucent interior
+    rail_keep = np.clip((0.085 - edge_dist) / 0.045, 0.0, 1.0)
+    rail_keep = rail_keep * rail_keep * (3.0 - 2.0 * rail_keep)
+    center_alpha_scale = 0.56 + 0.44 * rail_keep
+    body_rgba[..., 3] = np.clip(body_rgba[..., 3] * center_alpha_scale[None, :], 0.0, 1.0)
+    body_tile = seamless_rows(body_rgba, BAR_BODY[1], 16)
+    paste(atlas, body_tile, 0, BAR_BODY[0])
     save_rgba(atlas, MEDIA / "side" / "bar.png")
     return {"side/bar": {"file": "side/bar.png", "bundle": "notes", "size": [1024, 512]}}
 

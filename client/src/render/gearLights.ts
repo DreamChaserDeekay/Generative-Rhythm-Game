@@ -115,7 +115,7 @@ function standardLights(): GearLightSet {
         colour: CYAN,
         level: (c, calm) => (c.fever ? 0.7 : calm ? 0.3 + 0.15 * swell(c.bar, 1) : 0.2 + 0.4 * fade(frac(c.beat), 3)),
         mark: 'strip',
-        grow: [1.04, 1],
+        grow: [1.1, 2.4],
       },
     ],
   };
@@ -530,6 +530,48 @@ interface LightMesh {
   on: boolean;
 }
 
+/** Real-time FFT audio & FEVER modulation fed into `GearLightLayer.update()` (Phase 7B). */
+export interface GearLightReactive {
+  /** Real-time FFT bass energy 0..1 (0 when paused or unavailable). */
+  bass: number;
+  /** Real-time FFT onset flux 0..1 (0 when paused or unavailable). */
+  onset: number;
+  /** FEVER evolution level 0..1 (0 inactive, 0.25..1.0 across x2..x5). */
+  feverLevel: number;
+  /** prefers-reduced-motion: freezes all pulsing and moving deck lights. */
+  still: boolean;
+  /** Whether gameplay is actively running (false when paused / static probes). */
+  moving: boolean;
+}
+
+/**
+ * Pure opacity combiner for a single gear light under beat-clock + real-time FFT audio + FEVER.
+ * - `still`: returns a calm steady baseline (`0.28 + 0.14 * feverLevel`), zero flicker.
+ * - `!moving`: returns raw `baseLevel` untouched (100% deterministic when paused or in static probes).
+ * - `calm` (`reducedFlash`): smooth gentle bass/FEVER lift capped tightly with no onset spikes.
+ * - Normal gameplay: dynamic FFT bass/onset punch + FEVER tier progression, clamped to `[0, 1]`.
+ */
+export function computeGearLightOpacity(
+  baseLevel: number,
+  reactive: GearLightReactive | undefined,
+  calm: boolean,
+  smoothedAudio: number,
+): number {
+  const base = Math.max(0, Math.min(1, baseLevel));
+  if (!reactive) return base;
+  const fev = Math.max(0, Math.min(1, reactive.feverLevel));
+  if (reactive.still) return Math.min(1, 0.28 + fev * 0.14);
+  if (!reactive.moving) return base;
+  const audio = Math.max(0, Math.min(1, smoothedAudio));
+  if (calm) {
+    // Smooth breathing without sudden onset jumps
+    return Math.max(0, Math.min(1, base * (1 + audio * 0.12 + fev * 0.14) + fev * 0.06));
+  }
+  const onset = Math.max(0, Math.min(1, reactive.onset));
+  const boosted = base * (1 + audio * 0.28 + onset * 0.16 + fev * 0.28) + audio * 0.1 + fev * 0.12;
+  return Math.max(0, Math.min(1, boosted));
+}
+
 /**
  * A gear's lights over its deck: built once; laid where the deck's picture shows its parts, or on the
  * parts its plate drawn in code marked (`place`); lit for the clock each frame (`update`).
@@ -540,6 +582,7 @@ export class GearLightLayer {
   private placement: DeckPlacement | null = null;
   private readonly calm: boolean;
   private readonly owned: { dispose(): void }[] = [];
+  private audioEnv = 0;
 
   constructor(set: GearLightSet, geometry: THREE.BufferGeometry, calm: boolean) {
     this.calm = calm;
@@ -585,15 +628,22 @@ export class GearLightLayer {
     mesh.position.set(p.left + (q.x + q.w / 2) * p.across, p.y + 0.0008, p.top + (q.y + q.h / 2) * p.along);
   }
 
-  /** Lights them for `c`. */
-  update(c: BeatClock): void {
+  /** Lights them for `c` (optionally modulated by live FFT audio & FEVER tier). */
+  update(c: BeatClock, reactive?: GearLightReactive): void {
     if (!this.placement) return;
+    if (reactive?.moving && !reactive.still) {
+      const target = Math.max(0, Math.min(1, reactive.bass));
+      const rate = this.calm ? 0.08 : target > this.audioEnv ? 0.35 : 0.16;
+      this.audioEnv += (target - this.audioEnv) * rate;
+    } else if (reactive?.still) {
+      this.audioEnv = 0;
+    }
     for (const l of this.lights) {
       const { light, mesh, material } = l;
-      material.opacity = l.on ? Math.max(0, Math.min(1, light.level(c, this.calm))) : 0;
+      material.opacity = l.on ? computeGearLightOpacity(light.level(c, this.calm), reactive, this.calm, this.audioEnv) : 0;
       mesh.visible = material.opacity > 0.003;
-      // one that moves, over the deck's picture
-      if (light.at && mesh.visible) {
+      // one that moves, over the deck's picture (frozen in still mode)
+      if (light.at && mesh.visible && !reactive?.still) {
         const [x, y] = light.at(c);
         this.put(mesh, { x: x - light.w / 2, y: y - light.h / 2, w: light.w, h: light.h });
       }

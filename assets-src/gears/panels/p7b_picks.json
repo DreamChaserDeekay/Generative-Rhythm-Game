@@ -1,0 +1,223 @@
+{
+  "aqua": {
+    "gear": "aqua",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      3061,
+      1312
+    ],
+    "out": "assets-src/gears/panels/aqua.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      2048,
+      876
+    ],
+    "sha256": "e4a15d4b0a80dec1",
+    "size_tier": "2K",
+    "tokens": 3867
+  },
+  "astral": {
+    "gear": "astral",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      3061,
+      1312
+    ],
+    "out": "assets-src/gears/panels/astral.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      2048,
+      876
+    ],
+    "sha256": "40b82294d2b0a6ed",
+    "size_tier": "2K",
+    "tokens": 5069
+  },
+  "claude": {
+    "gear": "claude",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      3061,
+      1312
+    ],
+    "out": "assets-src/gears/panels/claude.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      2048,
+      876
+    ],
+    "sha256": "1d4eea83ec3a489d",
+    "size_tier": "2K",
+    "tokens": 4384
+  },
+  "fire": {
+    "gear": "fire",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      3061,
+      1312
+    ],
+    "out": "assets-src/gears/panels/fire.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      2048,
+      876
+    ],
+    "sha256": "e405cf3a90e5b54b",
+    "size_tier": "2K",
+    "tokens": 6079
+  },
+  "gemini": {
+    "gear": "gemini",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      3061,
+      1312
+    ],
+    "out": "assets-src/gears/panels/gemini.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      2048,
+      876
+    ],
+    "sha256": "98431ef86569fbdf",
+    "size_tier": "2K",
+    "tokens": 3917
+  },
+  "gpt": {
+    "gear": "gpt",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      3061,
+      1312
+    ],
+    "out": "assets-src/gears/panels/gpt.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      2048,
+      876
+    ],
+    "sha256": "6119d8845b47d73a",
+    "size_tier": "2K",
+    "tokens": 4240
+  },
+  "grok": {
+    "gear": "grok",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      3061,
+      1312
+    ],
+    "out": "assets-src/gears/panels/grok.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      2048,
+      876
+    ],
+    "sha256": "ec2a36fc9b72e496",
+    "size_tier": "2K",
+    "tokens": 3881
+  },
+  "noir": {
+    "gear": "noir",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      3061,
+      1312
+    ],
+    "out": "assets-src/gears/panels/noir.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      2048,
+      876
+    ],
+    "sha256": "8a846fef24ddc0ed",
+    "size_tier": "2K",
+    "tokens": 4091
+  },
+  "prism": {
+    "gear": "prism",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      3061,
+      1312
+    ],
+    "out": "assets-src/gears/panels/prism.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      2048,
+      869
+    ],
+    "sha256": "c919e9ec789e820f",
+    "size_tier": "2K",
+    "tokens": 3658
+  },
+  "sky": {
+    "gear": "sky",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      3061,
+      1312
+    ],
+    "out": "assets-src/gears/panels/sky.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      2048,
+      977
+    ],
+    "sha256": "88449ab477ff37e2",
+    "size_tier": "2K",
+    "tokens": 5320
+  },
+  "standard": {
+    "gear": "standard",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      3061,
+      1312
+    ],
+    "out": "assets-src/gears/panels/standard.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      2048,
+      876
+    ],
+    "sha256": "0168c2f93630d509",
+    "size_tier": "2K",
+    "tokens": 4381
+  },
+  "steel": {
+    "gear": "steel",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      3061,
+      1312
+    ],
+    "out": "assets-src/gears/panels/steel.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      2048,
+      876
+    ],
+    "sha256": "3fc53f3e160cb93a",
+    "size_tier": "2K",
+    "tokens": 4280
+  },
+  "wire": {
+    "gear": "wire",
+    "model": "gemini-nano-banana-3",
+    "orig_size": [
+      3061,
+      1312
+    ],
+    "out": "assets-src/gears/panels/wire.jpg",
+    "provider": "vertex:gemini-nano-banana-3",
+    "saved_size": [
+      2048,
+      876
+    ],
+    "sha256": "80dbfcba1d88a675",
+    "size_tier": "2K",
+    "tokens": 5492
+  }
+}

@@ -163,6 +163,9 @@ class Library:
     def analysis_path(self, song_id: str) -> Path:
         return self.song_dir(song_id) / "analysis.json"
 
+    def stage_script_path(self, song_id: str) -> Path:
+        return self.song_dir(song_id) / "stage_script.json"
+
     def cover_path(self, song_id: str) -> Path | None:
         for p in self.song_dir(song_id).glob("cover.*"):
             return p
@@ -422,6 +425,23 @@ class Library:
     def load_analysis(self, song_id: str) -> dict[str, Any] | None:
         p = self.analysis_path(song_id)
         return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+
+    # ---------- AI stage script ----------
+    def save_stage_script(self, song_id: str, script: dict[str, Any]) -> None:
+        p = self.stage_script_path(song_id)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(p)
+
+    def load_stage_script(self, song_id: str) -> dict[str, Any] | None:
+        p = self.stage_script_path(song_id)
+        if not p.exists():
+            return None
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
 
     # ---------- stems ----------
     def mapper_timing_path(self, song_id: str) -> Path:

@@ -1,0 +1,172 @@
+{
+  "items": {
+    "sky": {
+      "file": "assets-src/styles/longs/sky.jpg",
+      "model": "gemini-nano-banana-3",
+      "size": "2K",
+      "origPx": [
+        2048,
+        2048
+      ],
+      "sha256": "80ea0ceffc222036",
+      "tokens": 4105
+    },
+    "prism": {
+      "file": "assets-src/styles/longs/prism.jpg",
+      "model": "gemini-nano-banana-3",
+      "size": "2K",
+      "origPx": [
+        2048,
+        2048
+      ],
+      "sha256": "9d78d1cb1c0cc9f2",
+      "tokens": 5752
+    },
+    "aqua": {
+      "file": "assets-src/styles/longs/aqua.jpg",
+      "model": "gemini-nano-banana-3",
+      "size": "2K",
+      "origPx": [
+        2048,
+        2048
+      ],
+      "sha256": "a6a3a6a491462072",
+      "tokens": 4691
+    },
+    "fire": {
+      "file": "assets-src/styles/longs/fire.jpg",
+      "model": "gemini-nano-banana-3",
+      "size": "2K",
+      "origPx": [
+        2048,
+        2048
+      ],
+      "sha256": "1eae78a1cf3e6223",
+      "tokens": 6353
+    },
+    "solid": {
+      "file": "assets-src/styles/longs/solid.jpg",
+      "model": "gemini-nano-banana-3",
+      "size": "2K",
+      "origPx": [
+        2048,
+        2048
+      ],
+      "sha256": "2dd0a54527c0e612",
+      "tokens": 6446
+    },
+    "steel": {
+      "file": "assets-src/styles/longs/steel.jpg",
+      "model": "gemini-nano-banana-3",
+      "size": "2K",
+      "origPx": [
+        2048,
+        2048
+      ],
+      "sha256": "170aa37b49bfa3a8",
+      "tokens": 5008
+    },
+    "noir": {
+      "file": "assets-src/styles/longs/noir.jpg",
+      "model": "gemini-nano-banana-3",
+      "size": "2K",
+      "origPx": [
+        2048,
+        2048
+      ],
+      "sha256": "484a654989126a6a",
+      "tokens": 5771
+    },
+    "wire": {
+      "file": "assets-src/styles/longs/wire.jpg",
+      "model": "gemini-nano-banana-3",
+      "size": "2K",
+      "origPx": [
+        2048,
+        2048
+      ],
+      "sha256": "e13d791132d9a93a",
+      "tokens": 4092
+    },
+    "astral": {
+      "file": "assets-src/styles/longs/astral.jpg",
+      "model": "gemini-nano-banana-3",
+      "size": "2K",
+      "origPx": [
+        2048,
+        2048
+      ],
+      "sha256": "3261e16f79e57d16",
+      "tokens": 5018
+    },
+    "gpt": {
+      "file": "assets-src/styles/longs/gpt.jpg",
+      "model": "gemini-nano-banana-3",
+      "size": "2K",
+      "origPx": [
+        2048,
+        2048
+      ],
+      "sha256": "a22291212ff96bfc",
+      "tokens": 3022
+    },
+    "gemini": {
+      "file": "assets-src/styles/longs/gemini.jpg",
+      "model": "gemini-nano-banana-3",
+      "size": "2K",
+      "origPx": [
+        2048,
+        2048
+      ],
+      "sha256": "e51b1e4acabf481a",
+      "tokens": 2879
+    },
+    "grok": {
+      "file": "assets-src/styles/longs/grok.jpg",
+      "model": "gemini-nano-banana-3",
+      "size": "2K",
+      "origPx": [
+        2048,
+        2048
+      ],
+      "sha256": "1f80696de362682b",
+      "tokens": 3448
+    },
+    "claude": {
+      "file": "assets-src/styles/longs/claude.jpg",
+      "model": "gemini-nano-banana-3",
+      "size": "2K",
+      "origPx": [
+        2048,
+        2048
+      ],
+      "sha256": "7dd520e1609fa30d",
+      "tokens": 2907
+    },
+    "side:bar": {
+      "file": "assets-src/styles/side/bar.jpg",
+      "model": "gemini-nano-banana-3",
+      "size": "2K",
+      "origPx": [
+        2048,
+        2048
+      ],
+      "sha256": "6080de3ab06216bf",
+      "tokens": 4245
+    },
+    "side:dots": {
+      "file": "assets-src/styles/side/dots.jpg",
+      "model": "gemini-nano-banana-3",
+      "size": "2K",
+      "origPx": [
+        2048,
+        2048
+      ],
+      "sha256": "a76d2a33112e686e",
+      "tokens": 3986
+    }
+  },
+  "model": "gemini-nano-banana-3",
+  "size": "2K",
+  "updatedAt": "2026-12-12 16:39:16"
+}

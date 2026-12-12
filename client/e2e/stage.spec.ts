@@ -55,8 +55,11 @@ async function brightestFlash(page: Page, untilMs: number): Promise<number> {
     const w = window as unknown as { __flash?: number; __flashWatch?: number };
     w.__flash = 0;
     const flash = document.querySelector<HTMLElement>('.stage-back .stage-flash');
+    const canvas = document.querySelector<HTMLElement>('.play-canvas');
     const watch = () => {
-      w.__flash = Math.max(w.__flash ?? 0, Number(flash?.style.opacity || 0));
+      const domFlash = Number(flash?.style.opacity || 0);
+      const gpuFlash = Number(canvas?.dataset.stageFlash || 0);
+      w.__flash = Math.max(w.__flash ?? 0, domFlash, gpuFlash);
       w.__flashWatch = requestAnimationFrame(watch);
     };
     watch();
@@ -73,16 +76,20 @@ test('the stage puts on a show over the song: the bars of its intro, a flash on 
   await startPlay(page, {});
   const canvas = page.locator('.play-canvas');
   await expect(canvas).toHaveAttribute('data-stage-fx', 'standard');
+  // Phase 1: old DOM/SVG .play-stage filter and separate bg-stage canvas are completely gone
+  await expect(page.locator('svg.stage-defs')).toHaveCount(0);
+  await expect(page.locator('.play-stage')).toHaveCSS('filter', 'none');
+  await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveCount(0);
   if (await graphicsCard(page)) {
-    // the backdrop is drawn over the jacket's still field, and the jacket is not laid in the middle
+    // the backdrop is integrated directly inside the HDR WebGL2 canvas, and the still jacket is hidden
+    await expect(canvas).toHaveAttribute('data-post-fx', 'hdr');
     await expect(canvas).toHaveAttribute('data-stage-backdrop', 'on');
-    await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveCount(1);
     await expect(page.locator('.play-bg > .bg-cover-art')).toBeHidden();
-    await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveAttribute('data-picture', 'jacket');
+    await expect(canvas).toHaveAttribute('data-stage-picture', 'jacket');
   } else {
-    // no graphics card: no backdrop (it would halve the lane's frames), the jacket's still field as before
+    // no graphics card: GPU post-fx & backdrop bypass automatically, the jacket's still field stays
+    await expect(canvas).toHaveAttribute('data-post-fx', 'bypass');
     await expect(canvas).toHaveAttribute('data-stage-backdrop', 'off');
-    await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveCount(0);
     await expect(page.locator('.play-bg > .bg-cover-art')).toBeVisible();
   }
   // the intro: the bars at the top and bottom are closed
@@ -159,19 +166,147 @@ test('the backdrop draws its picture: the jacket’s, and a house picture’s fo
   expect(names.size).toBe(4);
 });
 
+test('the backdrop turns the way the lane does: clockwise on the screen for a lean of more than nothing', async ({ page }) => {
+  // (the camera turns the lane clockwise for a roll of more than nothing: src/render/cameraFx.test.ts. The backdrop
+  // was drawn turned the other way: the lane leaned one way and its backdrop the other.)
+  const song = await stageSong(page);
+  await page.goto('/');
+  const errors = await page.evaluate(async (coverUrl) => {
+    const { StageBackdrop, backdropRoll } = (await import('/src/stage/backdrop.ts' as string)) as typeof import('../src/stage/backdrop');
+    const { restState } = (await import('/src/stage/sample.ts' as string)) as typeof import('../src/stage/sample');
+    const backdrop = new StageBackdrop({ coverUrl, seed: 7, brightness: 1, always: true });
+    for (let i = 0; i < 100 && backdrop.canvas.dataset.picture === 'colors'; i++) await new Promise((r) => setTimeout(r, 50));
+    // a square picture drawn round its own middle: what is laid over the picture by the screen (the corners' shade) is the same however it is turned
+    backdrop.resize(360, 360);
+    backdrop.setCenter(0.5, 0.5);
+    const N = 120;
+    const LEAN = 25;
+    const shot = (roll: number): Uint8ClampedArray => {
+      // the jacket in slanted panes, standing still (the song is not moving: nothing flows between the two pictures)
+      const state = { ...restState(), backdrop: 'prism' as const, backdropFrom: 'prism' as const, glow: 0.9, sat: 1, roll };
+      for (let i = 0; i < 6; i++) backdrop.draw(state, i * 16, false);
+      const copy = document.createElement('canvas');
+      copy.width = N;
+      copy.height = N;
+      const g = copy.getContext('2d')!;
+      g.drawImage(backdrop.canvas, 0, 0, N, N);
+      return g.getImageData(0, 0, N, N).data;
+    };
+    const level = shot(0);
+    const leaned = shot(LEAN);
+    const turn = backdropRoll(LEAN, 0);
+    /** How far the leaned picture is from the level one turned `angle` (radians, clockwise on the screen) about the middle: the mean difference of their light over a disc. */
+    const error = (angle: number): number => {
+      const [c, s] = [Math.cos(angle), Math.sin(angle)];
+      let sum = 0;
+      let count = 0;
+      for (let y = 0; y < N; y++) {
+        for (let x = 0; x < N; x++) {
+          const [dx, dy] = [x - (N - 1) / 2, y - (N - 1) / 2];
+          if (dx * dx + dy * dy > 42 * 42) continue;
+          // (y is down on the screen: a point of the level picture at p shows, turned clockwise by the angle, at
+          // (px c - py s, px s + py c); so the point seen here was at this one turned back)
+          const px = Math.round(dx * c + dy * s + (N - 1) / 2);
+          const py = Math.round(-dx * s + dy * c + (N - 1) / 2);
+          const [a, b] = [(y * N + x) * 4, (py * N + px) * 4];
+          for (let k = 0; k < 3; k++) sum += Math.abs(leaned[a + k] - level[b + k]);
+          count += 3;
+        }
+      }
+      return sum / count;
+    };
+    backdrop.dispose();
+    return { clockwise: error(turn), other: error(-turn), none: error(0), degrees: (turn * 180) / Math.PI };
+  }, `/api/songs/${song.id}/cover`);
+  // a share of the lane's lean, the same way round: the leaned picture is the level one turned clockwise, and
+  // nothing like it turned the other way (or not turned)
+  expect(errors.degrees).toBeCloseTo(15, 6);
+  expect(errors.none, JSON.stringify(errors)).toBeGreaterThan(2);
+  expect(errors.clockwise, JSON.stringify(errors)).toBeLessThan(0.5 * errors.other);
+  expect(errors.clockwise, JSON.stringify(errors)).toBeLessThan(0.5 * errors.none);
+});
+
+test('a jacket that does not load leaves the song its house picture, and a house picture’s colours are turned as it is drawn', async ({ page }) => {
+  await stageSong(page);
+  await page.goto('/');
+  // no such jacket, and an address that is no picture: the house picture of the song's number (3: the fourth), not the bare colours
+  for (const url of ['/api/songs/no-such-song/cover', '/api/health']) {
+    const drawn = await drawnBackdrop(page, url, 3);
+    expect(drawn.picture, url).toBe('ink');
+    expect(drawn.spread, url).toBeGreaterThan(8);
+  }
+  // two songs with the same house picture, one as it is (512) and one turned 60 degrees back (0): the picture's
+  // colours are turned by the graphics card as it is drawn, as far as palette.ts turns the song's own colours
+  const hues = await page.evaluate(async () => {
+    const { StageBackdrop } = (await import('/src/stage/backdrop.ts' as string)) as typeof import('../src/stage/backdrop');
+    const { restState } = (await import('/src/stage/sample.ts' as string)) as typeof import('../src/stage/sample');
+    const { housePicture } = (await import('/src/stage/housePictures.ts' as string)) as typeof import('../src/stage/housePictures');
+    const out: { name: string; turn: number; hue: number; vivid: number }[] = [];
+    for (const seed of [512, 0]) {
+      const backdrop = new StageBackdrop({ coverUrl: null, seed, brightness: 1, always: true });
+      for (let i = 0; i < 100 && backdrop.canvas.dataset.picture === 'colors'; i++) await new Promise((r) => setTimeout(r, 50));
+      backdrop.resize(320, 180);
+      backdrop.setCenter(0.5, 0.5);
+      // the picture as a soft field: its own colours, with nothing of a scene's over them
+      const state = { ...restState(), backdrop: 'drift' as const, backdropFrom: 'drift' as const, glow: 0.9, sat: 1 };
+      for (let i = 0; i < 6; i++) backdrop.draw(state, i * 16, false);
+      const copy = document.createElement('canvas');
+      copy.width = 64;
+      copy.height = 36;
+      const g = copy.getContext('2d')!;
+      g.drawImage(backdrop.canvas, 0, 0, 64, 36);
+      const px = g.getImageData(0, 0, 64, 36).data;
+      let [r, gr, b] = [0, 0, 0];
+      for (let i = 0; i < px.length; i += 4) {
+        r += px[i];
+        gr += px[i + 1];
+        b += px[i + 2];
+      }
+      // the hue of the picture's mean colour (degrees), and how far that colour is from grey
+      const [max, min] = [Math.max(r, gr, b), Math.min(r, gr, b)];
+      const d = max - min || 1;
+      const hue = (60 * (max === r ? ((gr - b) / d + 6) % 6 : max === gr ? (b - r) / d + 2 : (r - gr) / d + 4)) % 360;
+      const { name, turn } = housePicture(seed);
+      out.push({ name, turn, hue, vivid: d / max });
+      backdrop.dispose();
+    }
+    return out;
+  });
+  const [plain, turned] = hues;
+  expect([plain.name, plain.turn, turned.name, turned.turn]).toEqual(['aurora', 0, 'aurora', -60]);
+  expect(plain.vivid, JSON.stringify(hues)).toBeGreaterThan(0.15);
+  // (the turned one's hue is 60 degrees back from the plain one's, give or take what two songs' fields differ by)
+  const back = (((plain.hue - turned.hue) % 360) + 360) % 360;
+  expect(back, JSON.stringify(hues)).toBeGreaterThan(35);
+  expect(back, JSON.stringify(hues)).toBeLessThan(85);
+});
+
 test('번쩍임 줄이기: the drop’s flash is faint, and the picture is never in negative nor its colours pulled apart', async ({ page }) => {
   await startPlay(page, { reducedFlash: true, stageFx: 'high' });
   await page.evaluate(() => {
-    const w = window as unknown as { __filters: Set<string> };
+    const w = window as unknown as { __filters: Set<string>; __chroma: number; __invert: boolean };
     w.__filters = new Set();
+    w.__chroma = 0;
+    w.__invert = false;
     const stage = document.querySelector<HTMLElement>('.play-stage')!;
+    const canvas = document.querySelector<HTMLElement>('.play-canvas')!;
     new MutationObserver(() => w.__filters.add(stage.style.filter)).observe(stage, { attributes: true, attributeFilter: ['style'] });
+    new MutationObserver(() => {
+      w.__chroma = Math.max(w.__chroma, Number(canvas.dataset.postChroma || 0));
+      if (canvas.dataset.postInvert === '1') w.__invert = true;
+    }).observe(canvas, { attributes: true, attributeFilter: ['data-post-chroma', 'data-post-invert'] });
   });
   const flash = await brightestFlash(page, DROP_MS + 600);
   expect(flash).toBeGreaterThan(0);
   expect(flash).toBeLessThan(0.5);
-  const filters = await page.evaluate(() => [...(window as unknown as { __filters: Set<string> }).__filters]);
-  for (const filter of filters) expect(filter).not.toMatch(/invert|url\(/);
+  const res = await page.evaluate(() => {
+    const w = window as unknown as { __filters: Set<string>; __chroma: number; __invert: boolean };
+    return { filters: [...w.__filters], chroma: w.__chroma, invert: w.__invert };
+  });
+  for (const filter of res.filters) expect(filter).not.toMatch(/invert|url\(/);
+  expect(res.chroma).toBe(0);
+  expect(res.invert).toBe(false);
+  await expect(page.locator('svg.stage-defs')).toHaveCount(0);
 });
 
 test('스테이지 연출 끔: no show, the play as it was', async ({ page }) => {
@@ -204,10 +339,9 @@ test('a song with no jacket has one of the stage’s house pictures for its back
     return;
   }
   await expect(page.locator('.play-canvas')).toHaveAttribute('data-stage-backdrop', 'on');
-  const backdrop = page.locator('.play-bg > canvas.bg-stage');
-  await expect(backdrop).toHaveAttribute('data-picture', /^(aurora|bokeh|crystal|ink|lasers|liquid|nebula|neon)$/, { timeout: 30_000 });
+  await expect(page.locator('.play-canvas')).toHaveAttribute('data-stage-picture', /^(aurora|bokeh|crystal|ink|lasers|liquid|nebula|neon)$/, { timeout: 30_000 });
   // the picture is in the game's own files
-  const name = await backdrop.getAttribute('data-picture');
+  const name = await page.locator('.play-canvas').getAttribute('data-stage-picture');
   expect((await page.request.get(`/backdrops/${name}.webp`)).ok()).toBe(true);
 });
 
@@ -224,11 +358,13 @@ test('the settings have the stage’s rows, kept for the next play', async ({ pa
   await page.goto('/');
   await page.getByTestId('open-settings').click();
   await settingsTab(page, 'fx');
+  await expect(page.getByTestId('opt-fx-quality')).toHaveAttribute('data-value', 'high');
   await expect(page.getByTestId('opt-stage-fx')).toHaveAttribute('data-value', 'standard');
+  await chooseSetting(page, 'opt-fx-quality', 'ultra');
   await chooseSetting(page, 'opt-stage-fx', 'high');
   await page.getByTestId('opt-stage-backdrop').focus();
   await page.keyboard.press('Enter');
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('grg.settings.v1') ?? '{}'))).toMatchObject({ stageFx: 'high', stageBackdrop: false });
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('grg.settings.v1') ?? '{}'))).toMatchObject({ fxQuality: 'ultra', stageFx: 'high', stageBackdrop: false });
 });
 
 test('FX 사운드: a side long note puts its effect on the song while it is held, and none is left on after it', async ({ page }) => {
@@ -242,13 +378,15 @@ test('FX 사운드: a side long note puts its effect on the song while it is hel
   await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
   const canvas = page.locator('.play-canvas');
   await expect(canvas).toHaveAttribute('data-fx', '');
-  // the chart's first side long note is on the left (8 s in, three beats): a filter; the next on the right (15.5 s in): a gate
+  // the chart's side long notes come every 16 beats, three beats each, left and right in turn, and their effects
+  // change with the 32-beat phrase they are in: the first on the left (beat 16, 8 s in): a filter; the next on the
+  // right (beat 32, 15.5 s in, in the second phrase, key notes under it): a sidechain
   await expect(canvas).toHaveAttribute('data-fx', 'filter', { timeout: 30_000 });
   await expect(canvas).toHaveAttribute('data-fx', '', { timeout: 10_000 });
-  await expect(canvas).toHaveAttribute('data-fx', 'gate', { timeout: 30_000 });
+  await expect(canvas).toHaveAttribute('data-fx', 'sidechain', { timeout: 30_000 });
   await expect(canvas).toHaveAttribute('data-fx', '', { timeout: 10_000 });
-  // a pause takes whatever is on off (here: the moment the next effect comes on), and once the play is back
-  // where it stopped the note still held has its effect again, until it ends
+  // a pause takes whatever is on off (here: the moment the next effect comes on, the left one at beat 48: a
+  // high-pass), and once the play is back where it stopped the note still held has its effect again, until it ends
   await page.evaluate(() => {
     const w = window as unknown as { __fxSeen: string[] };
     w.__fxSeen = [];
@@ -267,10 +405,10 @@ test('FX 사운드: a side long note puts its effect on the song while it is hel
   await expect(canvas).toHaveAttribute('data-fx', '');
   const seen = () => page.evaluate(() => (window as unknown as { __fxSeen: string[] }).__fxSeen);
   const before = (await seen()).length;
-  expect((await seen()).filter((fx) => fx !== '')).toEqual(['filter']);
+  expect((await seen()).filter((fx) => fx !== '')).toEqual(['hpf']);
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('pause-menu')).toHaveCount(0);
-  await expect.poll(async () => (await seen()).slice(before).includes('filter'), { timeout: 30_000 }).toBe(true);
+  await expect.poll(async () => (await seen()).slice(before).includes('hpf'), { timeout: 30_000 }).toBe(true);
   await expect(canvas).toHaveAttribute('data-fx', '', { timeout: 10_000 });
 });
 

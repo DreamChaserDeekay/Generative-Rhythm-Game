@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChartSection, ChartTiming } from '../engine/types';
-import { restState, sampleShow } from './sample';
+import { restState, sampleShow, trackAt } from './sample';
 import { BEAT_MIN_MS, FLASH_GAP_MS, NEUTRAL, planShow, seedOf, seeded, themeOf, TRACKS, type Show, type StageLevel } from './show';
 import { structureOf, type StageNote } from './structure';
 
@@ -138,6 +138,35 @@ describe('the quiet stretches', () => {
     const last = 50 * bar;
     expect(hitsOf(show, 'burst').some((h) => h.t === last)).toBe(true);
     expect(at(show, last + 3000).sat).toBeLessThan(0.7);
+  });
+
+  it('a last note held on has two moments: the hit where it is struck, and a close of its own where it is let go', () => {
+    // a verse, then one long note from bar 8's line, held for two bars: the play ends where it is let go
+    const beat = 500;
+    const bar = 2000;
+    const [struck, letGo] = [8 * bar, 10 * bar];
+    const notes = [...fill(0, 8, 2, beat), { t: struck, endT: letGo, lane: 1 }];
+    const s = structureOf({ notes, lanes: keys4, timing: timingAt(120), durationMs: 10 * bar + 500 });
+    expect(s.lastMs).toBe(letGo);
+    const show = planShow(s, { level: 'standard', seed: 7 });
+    const kinds = (t: number) => show.hits.filter((h) => h.t === t).map((h) => h.kind).sort();
+    // the hit on its start is the song's: a white light, the view thrown in, the burst
+    expect(kinds(struck)).toEqual(expect.arrayContaining(['bump', 'burst', 'flash', 'pulse']));
+    expect(show.hits.find((h) => h.t === struck && h.kind === 'flash')).toMatchObject({ tone: 0 });
+    // and its end has light out of the lane's far end and a breath of the song's colour: less than the hit, never white
+    expect(kinds(letGo)).toEqual(['bump', 'burst', 'flash', 'pulse']);
+    const [first, close] = [struck, letGo].map((t) => Object.fromEntries(show.hits.filter((h) => h.t === t).map((h) => [h.kind, h])));
+    expect(close.flash.tone).toBe(1);
+    expect(close.flash.a).toBeLessThan(first.flash.a);
+    expect(close.bump.a).toBeLessThan(first.bump.a);
+    expect(at(show, letGo + 60).burstLight).toBeGreaterThan(0.5);
+    // nothing is performed after it, and the colour goes from there
+    expect(show.hits.filter((h) => h.t > letGo + 1 && h.kind !== 'pulse')).toEqual([]);
+    expect(at(show, letGo + 3000).sat).toBeLessThan(0.7);
+    // a last note that is a tap, or held for less than a beat, has the one moment
+    const tap = structureOf({ notes: [...fill(0, 8, 2, beat), { t: struck, endT: struck + 300, lane: 1 }], lanes: keys4, timing: timingAt(120), durationMs: 10 * bar });
+    const short = planShow(tap, { level: 'standard', seed: 7 });
+    expect(short.hits.filter((h) => h.kind === 'burst' && h.t >= struck).map((h) => h.t)).toEqual([struck]);
   });
 });
 
@@ -284,16 +313,92 @@ describe('a move the one before it left no room for', () => {
 
   it('takes a moment all the same: the bars of an intro of one bar open, they do not snap', () => {
     // a quiet first phrase read off the notes after a busy pickup makes no such scene; the sections can: a
-    // one-bar intro after a verse (a second "intro" in the song), its look still coming as it ends
+    // one-bar intro after a verse (a second "intro" in the song), its look still coming as it ends. What comes
+    // after it here is the song going along (a verse of three bars: too short to be taken for a peak).
+    const beat = 500;
+    const bar = 2000;
+    const sections = [section('verse', 0, 4, 0.8), section('intro', 4, 5, 0.1), section('verse', 5, 8, 0.8)];
+    const notes = [...fill(0, 4, 2, beat), ...fill(5, 8, 2, beat)];
+    const s = structureOf({ notes, lanes: keys4, timing: timingAt(120), sections, durationMs: 8 * bar });
+    expect(s.scenes.map((x) => x.kind).slice(-2)).toEqual(['intro', 'groove']);
+    const show = planShow(s, { level: 'standard', seed: 7 });
+    expect(jumps(show, 'letterbox', 4 * bar, 8 * bar)).toEqual([]);
+    // (the bars are still closing as the intro ends, and open in a moment after it)
+    expect(at(show, 5 * bar - 1).letterbox).toBeGreaterThan(0.5);
+    expect(at(show, 5 * bar + 400).letterbox).toBe(0);
+    for (const track of ['zoom', 'sat', 'glow', 'vignette', 'speed'] as const) expect(jumps(show, track, 4 * bar + 1, 5 * bar - 1), track).toEqual([]);
+  });
+
+  it('never holds a drop’s look back: the bars of a one-bar intro before a drop are open on the drop’s first beat', () => {
+    // the same one-bar intro, with a drop after it (a verse of four bars with the song's most is its peak). The
+    // intro's own opening had no room and was to end a moment after the drop began: the drop's look is a jump,
+    // and is there on its first beat whatever the move before it still had to do.
     const beat = 500;
     const bar = 2000;
     const sections = [section('verse', 0, 4, 0.8), section('intro', 4, 5, 0.1), section('verse', 5, 9, 0.8)];
     const notes = [...fill(0, 4, 2, beat), ...fill(5, 9, 2, beat)];
     const s = structureOf({ notes, lanes: keys4, timing: timingAt(120), sections, durationMs: 9 * bar });
+    expect(s.scenes.map((x) => x.kind).slice(-2)).toEqual(['intro', 'peak']);
     const show = planShow(s, { level: 'standard', seed: 7 });
-    expect(jumps(show, 'letterbox', 4 * bar, 9 * bar)).toEqual([]);
-    // (up to the next scene's first beat, which may be a drop with its own burst of colour)
-    for (const track of ['zoom', 'sat', 'glow', 'vignette', 'speed'] as const) expect(jumps(show, track, 4 * bar + 1, 5 * bar - 1), track).toEqual([]);
+    const drop = 5 * bar;
+    expect(at(show, drop - 1).letterbox).toBeGreaterThan(0.5);
+    expect(at(show, drop).letterbox).toBe(0);
+    expect(at(show, drop).dim).toBe(0);
+    // every track still in time order
+    for (const track of TRACKS) {
+      const keys = show.tracks[track];
+      for (let i = 1; i < keys.length; i++) expect(keys[i].t, track).toBeGreaterThanOrEqual(keys[i - 1].t);
+    }
+  });
+
+  it('whatever the song: every drop has its look on its first beat, and no two scenes share a bar', () => {
+    // songs made up by number: tempos, metres, tempo changes, sections of one bar to eight in any order
+    let drops = 0;
+    for (let seed = 1; seed <= 150; seed++) {
+      const r = seeded(seed);
+      const beats = [3, 4, 4, 4, 5, 7][Math.floor(r() * 6)];
+      const tempoMap = [{ beat: 0, bpm: 80 + Math.floor(r() * 160) }];
+      for (let k = Math.floor(r() * 4); k > 0; k--) tempoMap.push({ beat: Math.floor(8 + r() * 200), bpm: 60 + Math.floor(r() * 200) });
+      tempoMap.sort((a, b) => a.beat - b.beat);
+      const timing: ChartTiming = { offsetMs: Math.floor(r() * 400), tempoMap, meter: [{ measure: 0, beatsPerMeasure: beats }] };
+      const msOf = (beat: number) => {
+        let ms = timing.offsetMs;
+        tempoMap.forEach((m, i) => {
+          const to = tempoMap[i + 1]?.beat ?? Infinity;
+          if (beat > m.beat) ms += ((Math.min(beat, to) - m.beat) * 60_000) / m.bpm;
+        });
+        return ms;
+      };
+      const labels = ['intro', 'verse', 'pre-chorus', 'chorus', 'bridge', 'drop', 'outro', 'verse', 'chorus'];
+      const sections: ChartSection[] = [];
+      let bar = 0;
+      for (let k = 3 + Math.floor(r() * 9); k > 0; k--) {
+        const length = 1 + Math.floor(r() * 8);
+        const label = sections.length === 0 ? 'intro' : labels[Math.floor(r() * labels.length)];
+        sections.push({ label, startBeat: bar * beats, endBeat: (bar + length) * beats, energy: label === 'chorus' || label === 'drop' ? 0.8 + 0.2 * r() : 0.7 * r() });
+        bar += length;
+      }
+      const notes: StageNote[] = [];
+      for (const x of sections) {
+        const step = x.energy > 0.75 ? 0.5 : x.energy > 0.4 ? 1 : 2;
+        for (let b = x.startBeat; b < (x.endBeat ?? 0); b += step) if (r() < 0.9) notes.push({ t: msOf(b), lane: Math.floor(r() * 4) });
+      }
+      if (notes.length === 0) continue;
+      for (const withSections of [true, false]) {
+        const s = structureOf({ notes, lanes: keys4, timing, sections: withSections ? sections : undefined, durationMs: msOf(bar * beats) + 2000 });
+        for (let i = 1; i < s.scenes.length; i++) expect(s.scenes[i].bar0, `seed ${seed}`).toBe(s.scenes[i - 1].bar1);
+        const show = planShow(s, { level: 'standard', seed });
+        for (const scene of s.scenes) {
+          if (scene.kind !== 'peak') continue;
+          drops++;
+          const what = `seed ${seed}, a peak at ${Math.round(scene.t0)} ms`;
+          expect(trackAt(show.tracks.dim, scene.t0, 0), what).toBe(0);
+          expect(trackAt(show.tracks.letterbox, scene.t0, 0), what).toBe(0);
+          expect(trackAt(show.tracks.glow, scene.t0, 0), what).toBeCloseTo(0.75, 9);
+        }
+      }
+    }
+    expect(drops).toBeGreaterThan(200);
   });
 });
 

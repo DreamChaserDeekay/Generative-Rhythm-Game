@@ -186,6 +186,18 @@ describe('the camera framed for the judge line', () => {
     return new THREE.Vector2(((v.x + 1) / 2) * W, ((1 - v.y) / 2) * H);
   };
 
+  it('a roll of more than nothing turns the track clockwise on the screen: the line’s right end comes down, its left goes up', () => {
+    // (the stage's backdrop turns the same way by the same number: stage/backdrop.ts backdropRoll, readAt)
+    for (const id of Object.keys(cameraConfig.presets)) {
+      const level = framed(id, 1, 0);
+      const rolled = framed(id, 1, (5 * Math.PI) / 180);
+      expect(px(rolled, 2, 0).y, id).toBeGreaterThan(px(level, 2, 0).y + 1);
+      expect(px(rolled, -2, 0).y, id).toBeLessThan(px(level, -2, 0).y - 1);
+      // and the track's far end, above the line, goes to the right
+      expect(px(rolled, 0, -cameraConfig.trackLength).x, id).toBeGreaterThan(px(level, 0, -cameraConfig.trackLength).x + 1);
+    }
+  });
+
   it('keeps the whole judge line in its place through a dive, the track beyond it lying flatter', () => {
     for (const id of Object.keys(cameraConfig.presets)) {
       const pose = cameraPose(cameraConfig.presets[id]);

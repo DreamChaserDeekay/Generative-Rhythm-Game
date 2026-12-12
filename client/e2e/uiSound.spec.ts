@@ -9,10 +9,21 @@ const last = (page: Page) => page.evaluate(() => document.documentElement.datase
 async function openSelect(page: Page, settings: Record<string, unknown> = {}): Promise<void> {
   const song = await stageSong(page);
   await serveStageCharts(page, song);
+  // the list holds the stage song alone: a song another file left on the server would be the one
+  // picked, and Enter would not play the charts served here
+  await page.route(
+    (url) => url.pathname === '/api/songs',
+    async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const res = await route.fetch();
+      const body = (await res.json()) as { songs: { id: string }[] };
+      return route.fulfill({ response: res, json: { ...body, songs: body.songs.filter((s) => s.id === song.id) } });
+    },
+  );
   await page.addInitScript((v) => localStorage.setItem('grg.settings.v1', JSON.stringify(v)), { lastKeyMode: '4K', lastDifficulty: 'HARD', ...settings });
   await page.goto('/');
   await expect(page.locator('.select-screen')).toBeVisible();
-  await expect(page.getByTestId('song-item').first()).toBeVisible();
+  await expect(page.getByTestId('song-item')).toHaveCount(1);
 }
 
 test('the menus sound for what a key changes, and stay silent for a key that changes nothing', async ({ page }) => {
@@ -64,9 +75,45 @@ test('the menus sound for what a key changes, and stay silent for a key that cha
   await expect(page.getByTestId('play-screen')).toBeVisible();
   await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
   await press('d', null);
-  await press('Escape', null);
+  // its pause menu is a menu again: it opens as a sheet does, its buttons tick, and it closes as going back
+  await press('Escape', 'open');
   await expect(page.getByTestId('pause-menu')).toBeVisible();
-  await press('ArrowDown', null);
+  await press('ArrowDown', 'move');
+  await press('F8', null);
+  await press('Escape', 'back');
+  await expect(page.getByTestId('pause-menu')).toHaveCount(0);
+  // (the play is on again: its keys are its own)
+  await press('d', null);
+  // started over from the pause menu, the play sounds as one that starts; left from it, as going back
+  await press('Escape', 'open');
+  await press('r', 'start');
+  await expect(page.getByTestId('pause-menu')).toHaveCount(0);
+  await press('Escape', 'open');
+  await press('q', 'back');
+  await expect(page.locator('.select-screen')).toBeVisible();
+});
+
+test('the menus and a play sound on one audio context: the menus open no second stream to the speakers', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { AudioContext: typeof AudioContext; __contexts: number };
+    const Real = w.AudioContext;
+    w.__contexts = 0;
+    w.AudioContext = class extends Real {
+      constructor(options?: AudioContextOptions) {
+        super(options);
+        w.__contexts++;
+      }
+    };
+  });
+  await openSelect(page);
+  const contexts = () => page.evaluate(() => (window as unknown as { __contexts: number }).__contexts);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => last(page)).toBe('1:move');
+  expect(await contexts()).toBe(1);
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('play-screen')).toBeVisible();
+  await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
+  expect(await contexts()).toBe(1);
 });
 
 test('메뉴 소리 끔, and all sound off: the menus are silent', async ({ page }) => {

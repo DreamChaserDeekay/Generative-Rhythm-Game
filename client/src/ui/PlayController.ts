@@ -2,8 +2,11 @@ import { api } from '../api/client';
 import { getAudioEngine } from '../audio/AudioEngine';
 import type { BufferPlacement } from '../audio/AudioEngine';
 import { audibleEndSec } from '../audio/audibleEnd';
+import { AudioReactor } from '../audio/audioReactor';
+import { feverPitch, milestonePitch } from '../audio/sfxBank';
 import { eventSpan, KeysoundVoices, type KeysoundBank } from '../audio/keysounds';
 import { MUFFLED_CUTOFF_HZ } from '../audio/songPreview';
+import { createFxCore } from '../audio/fxCore';
 import { FxRack, planFx, type FxCue } from '../audio/fxRack';
 import { emptyPressNote, planStemKeysounds, StemKeysoundVoices, type StemKeysoundPlan } from '../audio/stemKeysounds';
 import { AutoPlayer } from '../engine/autoplay';
@@ -21,7 +24,9 @@ import { InputManager } from '../input/InputManager';
 import { PadPlayControls, type PadPlayAction } from '../input/padPlay';
 import { laneTakes, playActionsOf, type PlayAction } from '../input/playKeys';
 import { CameraFx, type CameraPoseFx } from '../render/cameraFx';
+import { comboMilestoneReached, type EndingCinematicKind, type EndingCinematicState } from '../render/cinematicFx';
 import { guard } from '../render/frameWatch';
+import { classifyHitGrade } from '../render/hitVfx';
 import { hexString } from '../render/noteColors';
 import { GRADE_COLORS } from '../render/palette';
 import type { SkinArt } from '../render/skinArt';
@@ -45,12 +50,19 @@ import {
   type StagePose,
 } from '../render/stageFx';
 import { hudTypeFor } from '../render/gearHud';
-import { StageBackdrop } from '../stage/backdrop';
 import { StageDirector } from '../stage/director';
+import {
+  fallbackStageScript,
+  restStageDirective,
+  sampleStageScript,
+  sanitizeStageScript,
+  type StageDirective,
+  type StageScript,
+} from '../stage/aiDirector';
 import { StageLayers, type StageRoots } from '../stage/layers';
 import { cssColor, jacketPalette, type Palette } from '../stage/palette';
 import { seedOf } from '../stage/show';
-import { HUD_UNIT, TrackRenderer, type TrackFrame } from '../render/TrackRenderer';
+import { HUD_UNIT, TrackRenderer, type PostStageFrame, type TrackFrame } from '../render/TrackRenderer';
 import { LONG_OF } from '../render/tintArt';
 import {
   activeCovers,
@@ -108,6 +120,8 @@ export interface PlaySetup {
   art?: SkinArt | null;
   /** The replay of the best play (BEST pacemaker), when it was kept and loaded. */
   bestReplay?: ReplayData | null;
+  /** Force HDR post-processing even on software renderers (tests / captures). */
+  forcePostFx?: boolean;
 }
 
 export interface PlayOutcome {
@@ -273,8 +287,17 @@ export class PlayController {
    */
   private readonly director: StageDirector | null;
   private readonly layers: StageLayers | null;
-  /** The show's backdrop behind the lane (null: off, a background video in its place, or no WebGL 2 for it). */
-  private backdrop: StageBackdrop | null = null;
+  /** Phase 3 real-time 4-band FFT + onset flux reactor feeding the 3D cyber arena stage. */
+  private readonly audioReactor: AudioReactor;
+  /** Phase 3 per-song AI Stage Director script (instant deterministic fallback, upgraded asynchronously via Gemini API). */
+  private stageScript: StageScript | null = null;
+  private readonly stageDirective: StageDirective = restStageDirective();
+  private lastAudioPerfMs = 0;
+  private disposed = false;
+  /** Song main palette RGB (0..1) passed to the GPU post-processing wash pass. */
+  private readonly washColor: [number, number, number] = [0.22, 0.89, 1];
+  /** Preallocated frame payload for TrackRenderer's unified HDR post-processing pass. */
+  private readonly postFrame: PostStageFrame = { state: null, washColor: [0.22, 0.89, 1], moving: false };
   /**
    * FX 사운드: the effects the chart's side long notes put on the song while they are held (audio/fxRack.ts;
    * null: off, or a chart with no side long note), and each such note's effect by the note's index.
@@ -380,6 +403,11 @@ export class PlayController {
    * play's wave.
    */
   private ending: { at: number; songMs: number; failed: boolean; text: string; kind: string; lampAt: number; shown: boolean; wave: number } | null = null;
+  /** Zero-allocation scratch object passed as `track.ending` during Phase 5 ending / TRACK CRASH cinematics. */
+  private readonly endingCinematic: EndingCinematicState = { kind: 'none', elapsedMs: 0 };
+  private lastMilestoneCombo = 0;
+  private lastFeverActive = false;
+  private lastFeverMult = 1;
   /** What the canvas says of it (data-stage; not shown). */
   private stageName = '';
   /** The camera's pose by the chart's cues in the last frame, and what a start or an end added to it (null: nothing). */
@@ -413,12 +441,26 @@ export class PlayController {
     const camera = cameraConfig.presets[settings.cameraPreset] ?? cameraConfig.presets[cameraConfig.default];
     const skin = skinOf(settings);
     const laneColors = laneColorsOf(settings, this.chart.meta.keyMode);
+    this.still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const forcePostFx =
+      setup.forcePostFx ??
+      (import.meta.env.DEV && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('forcePostFx') === '1');
     this.renderer = new TrackRenderer(setup.canvas, {
       mode,
       camera,
       trackWidth: cameraConfig.trackWidth * settings.laneWidthScale,
       trackLength: cameraConfig.trackLength,
       reducedFlash: settings.reducedFlash,
+      still: this.still,
+      fxQuality: settings.fxQuality,
+      forcePostFx,
+      onPostQualityChange: (_quality, hdrActive) => {
+        if (!hdrActive) {
+          setup.bgRoot.dataset.stage = 'off';
+          setup.canvas.dataset.stageBackdrop = 'off';
+          this.layers?.setGpuPost(false);
+        }
+      },
       covers: activeCovers(settings),
       skin,
       art: setup.art,
@@ -487,7 +529,6 @@ export class PlayController {
     this.tempo = tempo;
     this.barTimes = tempo.barLines(this.durationMs);
     this.bpmChanges = tempo.bpmChanges();
-    this.still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     this.cameraStrength = this.still ? 0 : Math.min(1, Math.max(0, settings.cameraFx * (settings.reducedFlash ? 0.5 : 1)));
     // The stage's show: it directs the camera itself from the whole of the song, so the chart's own camera
     // cues are left out with it (the play's own part of the camera stays: a pulse every hundred combo, level
@@ -498,7 +539,28 @@ export class PlayController {
           new StageDirector(placed.chart, mode.lanes, this.durationMs, { level: settings.stageFx, camera: settings.cameraFx, reducedFlash: settings.reducedFlash, still: this.still })
         : null;
     this.cameraFx = new CameraFx(this.director ? [] : (this.chart.effects ?? []), this.chart.timing, settings.cameraFx * (settings.reducedFlash ? 0.5 : 1));
-    this.layers = this.director && setup.stageRoots ? new StageLayers(setup.stageRoots, { main: '#37e2ff', accent: '#37e2ff' }) : null;
+    this.layers =
+      this.director && setup.stageRoots
+        ? new StageLayers(setup.stageRoots, { main: '#37e2ff', accent: '#37e2ff' }, false, settings.reducedFlash)
+        : null;
+    this.audioReactor = new AudioReactor(setup.buffer ? this.engine.analyser : null);
+    if (this.director) {
+      const initialScript = fallbackStageScript(this.songId ?? this.chart.meta.chartId, this.chart);
+      this.stageScript = initialScript;
+      setup.canvas.dataset.stageDirector = initialScript.source;
+      if (this.songId) {
+        void api
+          .stageScript(this.songId)
+          .then(({ script }) => {
+            if (this.disposed || !this.stageScript) return;
+            this.stageScript = sanitizeStageScript(script, this.stageScript);
+            this.setup.canvas.dataset.stageDirector = this.stageScript.source;
+          })
+          .catch(() => {
+            // Offline or server without stage-script support: deterministic fallback remains active
+          });
+      }
+    }
     setup.canvas.dataset.stageFx = this.director ? settings.stageFx : 'off';
     // the start's and the end's pictures: the light of a lane coming on, and the cracks of a play that fails
     // halfway where this one can
@@ -556,28 +618,29 @@ export class PlayController {
     );
     this.hud.setSpeed(settings.hiSpeed);
     if (request.syncTest) this.hud.setSyncOffsets(settings.visualOffsetMs, settings.inputOffsetMs);
-    // The show's backdrop, made of the song's jacket: where the song has no background video (that is its
-    // backdrop then). The show's light takes the song's colours from the jacket either way.
+    // The show's backdrop, integrated directly into TrackRenderer's HDR WebGL2 pipeline where the song has no
+    // background video and hardware HDR is active. Palette colors feed both StageLayers and GPU wash.
+    let integratedBackdrop = false;
     if (this.director) {
       const seed = seedOf(this.songId ?? this.chart.meta.chartId);
-      const colors = (p: Palette) => this.layers?.setColors({ main: cssColor(p.main), accent: cssColor(p.accent) });
+      const colors = (p: Palette) => {
+        this.washColor[0] = p.main[0];
+        this.washColor[1] = p.main[1];
+        this.washColor[2] = p.main[2];
+        this.layers?.setColors({ main: cssColor(p.main), accent: cssColor(p.accent) });
+      };
       const video = settings.bga && Boolean(request.background?.bgaUrl || request.background?.bgaYoutube);
-      if (settings.stageBackdrop && !video) {
-        // (where the frames stay slow with it at its smallest, it goes: the jacket's still field is the background again)
-        const gone = () => {
-          setup.bgRoot.dataset.stage = 'off';
-          setup.canvas.dataset.stageBackdrop = 'off';
-        };
-        const backdrop = new StageBackdrop({ coverUrl, seed, brightness: settings.bgBrightness, onPalette: colors, onOff: gone });
-        if (backdrop.ok) {
-          setup.bgRoot.appendChild(backdrop.canvas);
-          setup.bgRoot.dataset.stage = 'on';
-          this.backdrop = backdrop;
-        } else backdrop.dispose();
+      if (settings.stageBackdrop && !video && this.renderer.hdrActive) {
+        this.renderer.setBackdrop({ coverUrl, seed, brightness: settings.bgBrightness, reducedFlash: settings.reducedFlash, onPalette: colors });
+        setup.bgRoot.dataset.stage = 'on';
+        integratedBackdrop = true;
+      } else {
+        this.renderer.setBackdrop(null);
       }
-      if (!this.backdrop) void jacketPalette(coverUrl, seed).then(colors);
+      this.layers?.setGpuPost(integratedBackdrop);
+      if (!integratedBackdrop) void jacketPalette(coverUrl, seed).then(colors);
     }
-    setup.canvas.dataset.stageBackdrop = this.backdrop ? 'on' : 'off';
+    setup.canvas.dataset.stageBackdrop = integratedBackdrop ? 'on' : 'off';
     // the practice's rate and stretch (and its loop, see beginEnding) show for a moment
     if (this.practice) this.hud.showToast(this.practiceLabel() ?? '', performance.now());
 
@@ -598,6 +661,7 @@ export class PlayController {
     if (!this.fx) return;
     this.fx.releaseAll();
     this.setup.canvas.dataset.fx = '';
+    this.setup.canvas.dataset.fxVisual = '';
   }
 
   /** A play that starts while the window is away (left during the loading) starts paused. */
@@ -647,6 +711,7 @@ export class PlayController {
   }
 
   dispose(): void {
+    this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.teardownRun();
     this.engine.stop();
@@ -658,12 +723,23 @@ export class PlayController {
     delete this.setup.canvas.dataset.stage;
     delete this.setup.canvas.dataset.stageFx;
     delete this.setup.canvas.dataset.stageBackdrop;
+    delete this.setup.canvas.dataset.stagePicture;
     delete this.setup.canvas.dataset.stageScene;
+    delete this.setup.canvas.dataset.stageFlash;
+    delete this.setup.canvas.dataset.stageDirector;
+    delete this.setup.canvas.dataset.cyberStage;
+    delete this.setup.canvas.dataset.stageArch;
+    delete this.setup.canvas.dataset.stageWarp;
+    delete this.setup.canvas.dataset.postFx;
+    delete this.setup.canvas.dataset.fxQuality;
+    delete this.setup.canvas.dataset.postChroma;
+    delete this.setup.canvas.dataset.postInvert;
+    delete this.setup.canvas.dataset.backdropPx;
     delete this.setup.canvas.dataset.fx;
+    delete this.setup.canvas.dataset.fxVisual;
     this.fx?.dispose();
     this.engine.setInsert(null);
     delete this.setup.bgRoot.dataset.stage;
-    this.backdrop?.dispose();
     this.layers?.dispose();
     this.renderer.dispose();
     this.hud.dispose();
@@ -720,6 +796,11 @@ export class PlayController {
     });
     this.renderer.reset();
     this.director?.reset();
+    this.audioReactor.reset();
+    this.lastAudioPerfMs = 0;
+    this.lastMilestoneCombo = 0;
+    this.lastFeverActive = false;
+    this.lastFeverMult = 1;
     this.unsubscribe = this.session.on(this.onSessionEvent);
     this.laneNotes.length = 0;
     for (const n of this.session.notes) (this.laneNotes[n.lane] ??= []).push(n.index);
@@ -751,17 +832,30 @@ export class PlayController {
     this.stemVoices = plan ? new StemKeysoundVoices(this.engine.ctx, this.engine.keysoundBus, plan, stems, bufferPlacement) : null;
     const cuts = plan ? plan.stems.map((stem) => ({ buffer: stems.get(stem) as AudioBuffer, ranges: plan.ranges[stem] ?? [] })) : [];
     this.engine.setBuffer(buffer, bufferPlacement, cuts);
-    // FX 사운드: the song goes through the rack from this start on (a chart with a side long note, and audio to put an effect on)
+    // FX 사운드: the music (the song and its keysounds) goes through the rack from this start on (a chart with a
+    // side long note, and music to put an effect on)
     this.fx?.dispose();
     this.fx = null;
-    // (no retrigger where the notes' own sounds are cut out of the song for keysounds: the buffer it would repeat is not what is heard)
-    this.fxCues = settings.fxSound && buffer ? planFx(this.session.notes, keyModes[keyMode].lanes, (t) => this.tempo.beatToMs(this.tempo.msToBeat(t) + 1) - t, { retrigger: cuts.length === 0 }) : new Map();
-    if (this.fxCues.size > 0) this.fx = new FxRack(this.engine.ctx, this.engine);
+    const core = settings.fxSound && (buffer || this.voices) ? createFxCore(this.engine.ctx) : null;
+    // (a retrigger repeats the music itself through the worklet; without it, the song's buffer, which is not what
+    // is heard where the notes' own sounds are cut out of the song for keysounds)
+    this.fxCues =
+      settings.fxSound && (buffer || this.voices)
+        ? planFx(this.session.notes, keyModes[keyMode].lanes, (t) => this.tempo.beatToMs(this.tempo.msToBeat(t) + 1) - t, {
+            retrigger: core !== null || (!!buffer && cuts.length === 0),
+            core: core !== null,
+            beatAt: (t) => this.tempo.msToBeat(t),
+          })
+        : new Map();
+    if (this.fxCues.size > 0) this.fx = new FxRack(this.engine.ctx, this.engine, core);
+    else core?.dispose();
     this.engine.setInsert(this.fx);
     this.fxHeld.clear();
     this.setup.canvas.dataset.fx = '';
+    this.setup.canvas.dataset.fxVisual = '';
     this.engine.setMusicVolume(musicLevel(settings));
     this.engine.setSfxVolume(sfxLevel(settings));
+    void this.engine.sfx.preload();
     if (this.practice) {
       // time to get ready before the first note, and before it comes into sight (silence where the
       // song has no music that early)
@@ -796,6 +890,9 @@ export class PlayController {
     this.intro = planIntro(quiet ? [] : this.lit, lanes, this.runFromMs, this.firstInSight, this.rate, this.tempo);
     this.introOver = introEnd(this.intro, this.rate);
     this.entry = quiet || this.retrying ? 0 : this.cameraStrength * entryShare(room);
+    if (!quiet && !this.retrying && !this.practice && sfxLevel(this.settings) > 0) {
+      this.engine.playAnnouncer('ready', this.settings.announcerVoice);
+    }
     this.retrying = false;
   }
 
@@ -1050,11 +1147,6 @@ export class PlayController {
     this.redrawPaused = true;
     // the plate keeps clear of the track at the chart's peak tilt and zoom, not only as it is now
     this.hud.fit(this.renderer.hudPlaneAt(this.director?.moves ? addPose(this.cameraFx.peak(), this.director.heldPose(), { roll: 0, fovScale: 1 }) : this.cameraFx.peak()));
-    if (this.backdrop) {
-      const end = this.renderer.trackEndOnScreen();
-      this.backdrop.resize(rect.width, rect.height);
-      this.backdrop.setCenter(end.x, end.y);
-    }
     this.placeHud();
   }
 
@@ -1174,8 +1266,52 @@ export class PlayController {
         track.fever.active = session.fever.active;
         track.fever.multiplier = session.fever.multiplier;
         track.fever.remaining = session.fever.remaining(judgeNow);
+        if (session.fever.active && (!this.lastFeverActive || session.fever.multiplier > this.lastFeverMult)) {
+          this.renderer.triggerFeverShock(session.fever.multiplier, perfNow);
+          if (sfxLevel(this.settings) > 0) {
+            this.engine.playGameSfx('fever_start', { pitch: feverPitch(session.fever.multiplier) });
+            this.engine.playAnnouncer('fever', this.settings.announcerVoice);
+          }
+        }
+        this.lastFeverActive = session.fever.active;
+        this.lastFeverMult = session.fever.active ? session.fever.multiplier : 1;
         track.camera = camera;
         track.stage = stage;
+        if (this.ending) {
+          const e = this.ending;
+          let kind: EndingCinematicKind = 'none';
+          if (e.failed) kind = 'crashed';
+          else if (e.kind === 'failed') kind = 'failed';
+          else if (e.kind === 'perfect') kind = 'perfect';
+          else if (e.kind === 'maxcombo') kind = 'maxcombo';
+          else if (e.kind === 'hard' || e.kind === 'exhard') kind = 'hard';
+          else if (e.kind === 'clear' || e.kind === 'easy' || e.kind === 'assist') kind = 'clear';
+          if (kind !== 'none') {
+            this.endingCinematic.kind = kind;
+            this.endingCinematic.elapsedMs = Math.max(0, perfNow - e.at);
+            track.ending = this.endingCinematic;
+          } else {
+            track.ending = null;
+          }
+        } else {
+          track.ending = null;
+        }
+        this.postFrame.state = this.director ? this.director.state : null;
+        this.postFrame.washColor = this.washColor;
+        const stageMoving = this.state === 'running' || (this.state === 'ending' && !failed);
+        this.postFrame.moving = stageMoving;
+        const audioDt = this.lastAudioPerfMs > 0 ? Math.min(100, Math.max(1, perfNow - this.lastAudioPerfMs)) : 16;
+        this.lastAudioPerfMs = perfNow;
+        this.postFrame.audio = this.audioReactor.sample(stageMoving, audioDt);
+        if (this.director && this.stageScript) {
+          const showMs = drawMs + this.visualOffset();
+          const beatNow = this.tempo.msToBeat(showMs);
+          this.postFrame.directive = sampleStageScript(this.stageScript, beatNow, this.director.sceneAt(showMs), this.stageDirective);
+        } else {
+          this.postFrame.directive = null;
+        }
+        this.postFrame.fx = this.fx && stageMoving ? this.fx.visualAt(songNow) : null;
+        track.post = this.postFrame;
         this.renderer.render(track, perfNow);
         // the HUD lying on the track follows the camera's tilt and zoom
         if (this.renderer.hudVersion !== this.hudVersion) {
@@ -1184,7 +1320,6 @@ export class PlayController {
         }
         guard('frame:layers', () => {
           if (this.director && this.layers) this.layers.update(this.director.state, perfNow, this.screenHeight);
-          if (this.director && this.backdrop) this.backdrop.draw(this.director.state, perfNow, this.state === 'running' || (this.state === 'ending' && !failed));
         });
       }
     });
@@ -1310,6 +1445,10 @@ export class PlayController {
       this.stemVoices?.stopAll();
       this.engine.tapeStop(TAPE_MS);
       this.failedLook(true);
+      if (sfxLevel(this.settings) > 0) {
+        this.engine.playGameSfx('crash');
+        this.engine.playAnnouncer('crash', this.settings.announcerVoice);
+      }
     } else {
       // the lanes go out (stageAt) and the song goes out muffled instead of stopping dead
       this.engine.muffleOut(MUFFLE_MS, MUFFLED_CUTOFF_HZ);
@@ -1349,6 +1488,21 @@ export class PlayController {
     e.shown = true;
     this.hud.showLamp(e.text, e.kind, e.failed);
     if (e.kind === 'failed' && !e.failed) this.hud.drainGauge();
+    if (!e.failed && sfxLevel(this.settings) > 0) {
+      if (e.kind === 'perfect') {
+        this.engine.playGameSfx('allperfect');
+        this.engine.playAnnouncer('allperfect', this.settings.announcerVoice);
+      } else if (e.kind === 'maxcombo') {
+        this.engine.playGameSfx('fullcombo');
+        this.engine.playAnnouncer('fullcombo', this.settings.announcerVoice);
+      } else if (e.kind === 'failed') {
+        this.engine.playGameSfx('crash', { gain: 0.85 });
+        this.engine.playAnnouncer('crash', this.settings.announcerVoice);
+      } else if (e.kind !== 'aided') {
+        this.engine.playGameSfx('clear');
+        this.engine.playAnnouncer('clear', this.settings.announcerVoice);
+      }
+    }
   }
 
   /**
@@ -1425,10 +1579,21 @@ export class PlayController {
       if (e.kind !== 'tail' && e.errorMs !== null) this.pressJudged = e.noteIndex;
       this.hud.showJudge(e, now);
       // the camera answers the play: level for a moment after a miss, a pulse every hundred combo
-      if (e.isBreak) this.cameraFx.miss();
-      else this.cameraFx.combo(e.combo);
+      if (e.isBreak) {
+        this.cameraFx.miss();
+        this.lastMilestoneCombo = 0;
+      } else {
+        this.cameraFx.combo(e.combo);
+        const ms = comboMilestoneReached(this.lastMilestoneCombo, e.combo);
+        if (ms !== null) {
+          this.renderer.triggerComboMilestone(ms, now);
+          if (sfxLevel(this.settings) > 0) this.engine.playGameSfx('milestone', { pitch: milestonePitch(ms) });
+        }
+        this.lastMilestoneCombo = e.combo;
+      }
       this.director?.onCombo(e.combo, e.isBreak, now);
-      if (!e.isBreak) this.renderer.hitEffect(e.lane, GRADE_COLORS[e.cls] ?? 0xffffff, now);
+      if (e.isBreak) this.renderer.missEffect(e.lane, now);
+      else this.renderer.hitEffect(e.lane, GRADE_COLORS[e.cls] ?? 0xffffff, now, classifyHitGrade(e.percent, false));
       if (this.stemVoices && !this.setup.request.autoPlay && e.kind !== 'tail' && e.errorMs !== null) {
         // a hit plays its slice of the stem right away; a missed note leaves it silent, and a press
         // judged BREAK sounds like an empty press (the start of its slice over the song)
@@ -1439,6 +1604,12 @@ export class PlayController {
     } else if (e.type === 'tick') {
       this.hud.setCombo(e.combo);
       this.cameraFx.combo(e.combo);
+      const ms = comboMilestoneReached(this.lastMilestoneCombo, e.combo);
+      if (ms !== null) {
+        this.renderer.triggerComboMilestone(ms, now);
+        if (sfxLevel(this.settings) > 0) this.engine.playGameSfx('milestone', { pitch: milestonePitch(ms) });
+      }
+      this.lastMilestoneCombo = e.combo;
       this.director?.onCombo(e.combo, false, now);
       this.renderer.holdTick(e.lane, now);
     } else if (e.type === 'holdStart' || e.type === 'holdEnd') {
@@ -1448,14 +1619,16 @@ export class PlayController {
         if (e.type === 'holdStart') {
           this.fxHeld.add(e.noteIndex);
           this.fx.engage(cue);
+          if (sfxLevel(this.settings) > 0) this.engine.playGameSfx('fx_engage', { gain: 0.72 });
         } else {
           this.fxHeld.delete(e.noteIndex);
           this.fx.release(e.noteIndex);
+          if (sfxLevel(this.settings) > 0) this.engine.playGameSfx('fx_release', { gain: 0.62 });
         }
         this.setup.canvas.dataset.fx = this.fx.names;
       }
     } else if (e.type === 'key' && e.down && this.settings.hitSound && !this.voices && !this.stemVoices) {
-      this.engine.playHitSound();
+      this.engine.playHitSound(this.settings.hitSoundPack);
     } else if (e.type === 'fail') {
       this.beginEnding(now, true);
     }

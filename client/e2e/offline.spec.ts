@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { fakeSongs } from './songSelect';
+import { fakeSongs, songInfo } from './songSelect';
 
 function trackErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -25,10 +25,15 @@ test('with no server the select says how to start it, its buttons work by keys, 
   await expect(hints).toContainText('누르기');
   await expect(hints).not.toContainText('플레이 옵션');
   await expect(page.getByTestId('song-list')).toContainText('서버에 연결되면 곡을 추가할 수 있습니다');
-  // 곡 추가 cannot be pressed, and looks it (a quiet button's colours alone are those of a disabled one)
-  const add = page.getByTestId('add-menu');
+  // 곡 추가 (a row of the Esc menu) cannot be pressed, and looks it (a quiet row's colours alone are
+  // those of a disabled one); the menu closed, the focus is on 다시 연결 again
+  await page.getByTestId('hint-menu').click();
+  const add = page.getByTestId('menu-add');
   await expect(add).toBeDisabled();
   expect(Number(await add.evaluate((el) => getComputedStyle(el).opacity))).toBeLessThan(1);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('sheet-menu')).toHaveCount(0);
+  await expect(page.getByTestId('reconnect')).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await expect(page.getByTestId('offline-sync-test')).toBeFocused();
   await page.keyboard.press('ArrowRight');
@@ -67,6 +72,9 @@ test('with no server a panel opened over the offline one has its own hints, and 
   await expect(page.getByTestId('reconnect')).toBeFocused();
   const hints = page.locator('.hintbar');
   await page.keyboard.press('KeyI');
+  await expect(page.getByTestId('song-info')).toBeVisible();
+  // (the sync test is on the song info's 도구 page)
+  await songInfo(page, 'tools');
   await expect(page.getByTestId('sync-auto')).toBeVisible();
   await expect(hints).toContainText('닫기');
   await expect(hints).not.toContainText('버튼');
@@ -98,11 +106,14 @@ test('an empty library: the hints name 곡 추가 and the song tools, nothing to
   // the sync test and the calibration need no song: the song info's tools are a key away
   await expect(page.getByTestId('hint-info')).toBeVisible();
   await page.keyboard.press('KeyI');
+  await expect(page.getByTestId('song-info')).toBeVisible();
+  await songInfo(page, 'tools');
   await expect(page.getByTestId('sync-auto')).toBeVisible();
   await page.keyboard.press('KeyI');
   await page.getByTestId('hint-add').click();
   await expect(page.getByTestId('upload-button')).toBeFocused();
-  await expect(hints).toContainText('고르기');
+  // (the sheet names its own keys at its foot)
+  await expect(page.getByTestId('sheet-add')).toContainText('고르기');
   expect(errors).toEqual([]);
 });
 
@@ -137,12 +148,11 @@ test('an empty library starts from a music file, the demo song or the judgement 
   await expect(page.getByTestId('calib-start')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('first-upload')).toBeFocused();
-  // + then Esc leaves the focus on 곡 추가: ↓ brings it back to the first button
+  // + then Esc: the 곡 추가 sheet closed, the focus is back on the first button
   await page.keyboard.press('Shift+Equal');
   await expect(page.getByTestId('upload-button')).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(page.getByTestId('add-menu')).toBeFocused();
-  await page.keyboard.press('ArrowDown');
+  await expect(page.getByTestId('sheet-add')).toHaveCount(0);
   await expect(page.getByTestId('first-upload')).toBeFocused();
 
   // ↑ (round to the last) ↑: the demo song; once it is in, the buttons are gone and the song is chosen
