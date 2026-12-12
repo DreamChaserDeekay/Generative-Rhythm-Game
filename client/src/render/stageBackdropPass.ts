@@ -156,11 +156,14 @@ vec3 tunnel(vec2 p, float t, float v, out vec3 emissive) {
   }
   r = max(r, 1e-3);
   float depth = 0.3 / r;
-  vec2 uv = vec2(a / PI, depth * 0.35 + t * 0.22);
-  vec3 c = pic(uv, 1.0 + 1.3 * log2(1.0 + depth));
+  // WCAG 2.3.1 safety margin: above default brightness (0.35 -> uBright 0.66), smoothly soften
+  // high-frequency tunnel scroll contrast and ring pulses so even checker jackets stay well below 3 flashes/s.
+  float hiBright = smoothstep(0.72, 1.0, uBright);
+  vec2 uv = vec2(a / PI, depth * 0.35 + t * mix(0.22, 0.12, hiBright));
+  vec3 c = pic(uv, 1.0 + 1.3 * log2(1.0 + depth) + 2.8 * hiBright);
   float fog = smoothstep(0.03, 0.6, r);
   c *= fog;
-  float ring = pow(0.5 + 0.5 * sin(depth * 7.0 - t * 4.2), 10.0);
+  float ring = pow(0.5 + 0.5 * sin(depth * 7.0 - t * mix(4.2, 2.4, hiBright)), 10.0) * mix(1.0, 0.32, hiBright);
   float portal = exp(-r * 7.5);
   // Emissive HDR tunnel rings & horizon portal glow
   emissive = uColC * ring * 0.95 * fog * (0.55 + 0.9 * uPulse) + mix(uColA, vec3(1.0), 0.5) * portal * (0.65 + 1.0 * uPulse);

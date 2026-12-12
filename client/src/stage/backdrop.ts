@@ -223,12 +223,14 @@ vec3 tunnel(vec2 p, float t, float v) {
   }
   r = max(r, 1e-3);
   float depth = 0.3 / r;
-  vec2 uv = vec2(a / PI, depth * 0.35 + t * 0.22);
-  vec3 c = pic(uv, 1.0 + 1.3 * log2(1.0 + depth));
+  // WCAG 2.3.1 safety margin: soften high-frequency tunnel contrast & scroll speed at high brightness
+  float hiBright = smoothstep(0.72, 1.0, uBright);
+  vec2 uv = vec2(a / PI, depth * 0.35 + t * mix(0.22, 0.12, hiBright));
+  vec3 c = pic(uv, 1.0 + 1.3 * log2(1.0 + depth) + 2.8 * hiBright);
   float fog = smoothstep(0.03, 0.6, r);
   c *= fog;
   // rings of light coming up the tunnel, and the light at its far end
-  float ring = pow(0.5 + 0.5 * sin(depth * 7.0 - t * 4.2), 8.0);
+  float ring = pow(0.5 + 0.5 * sin(depth * 7.0 - t * mix(4.2, 2.4, hiBright)), 8.0) * mix(1.0, 0.32, hiBright);
   c += uColC * ring * 0.3 * fog * (0.5 + uPulse);
   c += mix(uColA, vec3(1.0), 0.45) * exp(-r * 8.0) * (0.5 + 0.8 * uPulse);
   return c;

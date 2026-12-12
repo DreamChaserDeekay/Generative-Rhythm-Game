@@ -15,15 +15,25 @@ from rhythm_server.api.app import create_app
 from rhythm_server.api.library import Library
 from rhythm_server.stage_director import (
     ARCHITECTURES,
+    DEFAULT_GEMINI_MODEL,
     LASER_PATTERNS,
     MOODS,
     STAGE_SCRIPT_VERSION,
+    _extract_json_text,
     _resolve_gemini_endpoint,
     build_fallback_stage_script,
     generate_stage_script_with_gemini,
     get_or_create_stage_script,
+    reset_gemini_backoff,
     sanitize_stage_script,
 )
+
+
+@pytest.fixture(autouse=True)
+def _clean_gemini_backoff() -> Any:
+    reset_gemini_backoff()
+    yield
+    reset_gemini_backoff()
 
 SAMPLE_SONG = {"id": "0123456789abcdef", "title": "Cyber Horizon", "artist": "SynthLab", "bpm": 172.0, "durationMs": 120_000}
 SAMPLE_ANALYSIS = {
@@ -172,6 +182,49 @@ def test_gemini_generation_parses_valid_json_and_falls_back_on_error(monkeypatch
     with patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")):
         fell_back = generate_stage_script_with_gemini(SAMPLE_SONG, SAMPLE_ANALYSIS, fb)
     assert fell_back["source"] == "fallback"
+
+
+def test_gemini3_default_model_thought_filtering_and_failure_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert DEFAULT_GEMINI_MODEL == "gemini-3-flash-preview"
+    # Reasoning thought parts emitted before JSON are skipped cleanly
+    extracted = _extract_json_text(
+        {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {"thought": True, "text": "Let me design the lighting..."},
+                            {"text": '{"mood": "cyber-surge"}'},
+                        ]
+                    }
+                }
+            ]
+        }
+    )
+    assert extracted == '{"mood": "cyber-surge"}'
+
+    fb = build_fallback_stage_script(SAMPLE_SONG, SAMPLE_ANALYSIS)
+    monkeypatch.setenv("GOOGLE_API_KEY", "fake-key")
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    monkeypatch.delenv("GRG_STAGE_MODEL", raising=False)
+
+    # First failure triggers in-memory backoff; immediate retry skips network call
+    with patch("urllib.request.urlopen", side_effect=TimeoutError("boom")) as mock_err:
+        res1 = generate_stage_script_with_gemini(SAMPLE_SONG, SAMPLE_ANALYSIS, fb)
+        res2 = generate_stage_script_with_gemini(SAMPLE_SONG, SAMPLE_ANALYSIS, fb)
+        assert res1["source"] == "fallback"
+        assert res2["source"] == "fallback"
+        assert mock_err.call_count == 1
+
+        # Request sent thinkingConfig minimal for gemini-3
+        sent_req = mock_err.call_args[0][0]
+        sent_body = json.loads(sent_req.data.decode("utf-8"))
+        assert sent_body["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "MINIMAL"}
+
+    # Explicit ignore_backoff (manual refresh) bypasses cooldown
+    with patch("urllib.request.urlopen", side_effect=TimeoutError("still down")) as mock_refresh:
+        generate_stage_script_with_gemini(SAMPLE_SONG, SAMPLE_ANALYSIS, fb, ignore_backoff=True)
+        assert mock_refresh.call_count == 1
 
 
 def test_stage_script_disk_cache_and_fastapi_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

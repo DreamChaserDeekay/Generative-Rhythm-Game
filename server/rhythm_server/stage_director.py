@@ -14,6 +14,8 @@ import json
 import logging
 import os
 import re
+import threading
+import time
 import urllib.error
 import urllib.request
 from typing import Any
@@ -21,8 +23,19 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 STAGE_SCRIPT_VERSION = 1
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
-REQUEST_TIMEOUT_SEC = 8.0
+DEFAULT_GEMINI_MODEL = "gemini-3-flash-preview"
+REQUEST_TIMEOUT_SEC = 10.0
+FAILURE_BACKOFF_SEC = 60.0
+
+_backoff_lock = threading.Lock()
+_backoff_until_mono = 0.0
+
+
+def reset_gemini_backoff() -> None:
+    """Reset the in-memory failure backoff timer (used in tests and manual retries)."""
+    global _backoff_until_mono
+    with _backoff_lock:
+        _backoff_until_mono = 0.0
 
 MOODS = ("cyber-surge", "neon-euphoria", "crimson-overdrive", "stellar-drift", "obsidian-pulse")
 ARCHITECTURES = ("cyber-cathedral", "neon-tunnel", "prism-grid", "orbital-ring")
@@ -312,10 +325,27 @@ def _extract_json_text(response_obj: dict[str, Any]) -> str | None:
     parts = candidates[0].get("content", {}).get("parts", [])
     if not isinstance(parts, list):
         return None
+    # Prefer non-thought text parts (Gemini 3 reasoning models may emit thought parts before the JSON answer)
+    fallback_text: str | None = None
     for part in parts:
-        if isinstance(part, dict) and isinstance(part.get("text"), str) and part["text"].strip():
-            return part["text"].strip()
-    return None
+        if not isinstance(part, dict):
+            continue
+        txt = part.get("text")
+        if not isinstance(txt, str) or not txt.strip():
+            continue
+        if part.get("thought") is True:
+            continue
+        fallback_text = txt.strip()
+        if fallback_text.startswith("{") or fallback_text.startswith("```"):
+            return fallback_text
+    return fallback_text
+
+
+def _backoff_seconds() -> float:
+    raw = os.environ.get("GRG_STAGE_BACKOFF_SEC")
+    if raw is None:
+        return FAILURE_BACKOFF_SEC
+    return _clamp(raw, 0.0, 3600.0, FAILURE_BACKOFF_SEC)
 
 
 def generate_stage_script_with_gemini(
@@ -324,21 +354,34 @@ def generate_stage_script_with_gemini(
     fallback: dict[str, Any],
     *,
     timeout_sec: float = REQUEST_TIMEOUT_SEC,
+    ignore_backoff: bool = False,
 ) -> dict[str, Any]:
     """Calls Gemini API if configured, validating & clamping into a safe StageScript; otherwise returns `fallback`."""
+    global _backoff_until_mono
     model = os.environ.get("GRG_STAGE_MODEL", DEFAULT_GEMINI_MODEL)
     resolved = _resolve_gemini_endpoint(model)
     if resolved is None:
         return fallback
+
+    now = time.monotonic()
+    if not ignore_backoff:
+        with _backoff_lock:
+            if now < _backoff_until_mono:
+                return fallback
+
     endpoint, api_key = resolved
+
+    gen_config: dict[str, Any] = {
+        "responseMimeType": "application/json",
+        "temperature": 0.65,
+        "maxOutputTokens": 2048,
+    }
+    if model.startswith("gemini-3"):
+        gen_config["thinkingConfig"] = {"thinkingLevel": "MINIMAL"}
 
     body = {
         "contents": [{"role": "user", "parts": [{"text": _build_prompt(song, analysis)}]}],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "temperature": 0.65,
-            "maxOutputTokens": 1400,
-        },
+        "generationConfig": gen_config,
     }
     req = urllib.request.Request(
         endpoint,
@@ -352,14 +395,20 @@ def generate_stage_script_with_gemini(
         text = _extract_json_text(payload)
         if not text:
             log.warning("Gemini stage script response had no text; using deterministic fallback")
+            with _backoff_lock:
+                _backoff_until_mono = time.monotonic() + _backoff_seconds()
             return fallback
         # Strip accidental markdown code fences if a model emits them despite responseMimeType
         if text.startswith("```"):
             text = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text).strip()
         parsed = json.loads(text)
+        with _backoff_lock:
+            _backoff_until_mono = 0.0
         return sanitize_stage_script(parsed, fallback, source="gemini", model=model)
     except (urllib.error.URLError, TimeoutError, ValueError, KeyError, OSError) as exc:
         log.warning("Gemini stage script request failed (%s); using deterministic fallback", type(exc).__name__)
+        with _backoff_lock:
+            _backoff_until_mono = time.monotonic() + _backoff_seconds()
         return fallback
 
 
@@ -387,7 +436,11 @@ def get_or_create_stage_script(
             )
             return sanitized, True
 
-    script = generate_stage_script_with_gemini(song, analysis, fallback) if allow_gemini else fallback
+    script = (
+        generate_stage_script_with_gemini(song, analysis, fallback, ignore_backoff=refresh)
+        if allow_gemini
+        else fallback
+    )
     if script.get("source") == "gemini":
         library.save_stage_script(song_id, script)
     return script, False
