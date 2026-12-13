@@ -188,7 +188,7 @@ vec3 drift(vec2 p, float t) {
   vec2 q = p * 0.28;
   q += 0.16 * vec2(sin(q.y * 2.3 + t * 0.21), cos(q.x * 2.1 - t * 0.17));
   q += 0.07 * vec2(sin(q.y * 5.1 - t * 0.13 + 1.7), cos(q.x * 4.7 + t * 0.19 + 0.4));
-  vec3 c = pic(q + 0.5 + vec2(t * 0.008, 0.0), 2.6);
+  vec3 c = pic(q + 0.5 + vec2(t * 0.008, 0.0), 5.4);
   vec2 a = vec2(0.9 * sin(t * 0.11 + 1.0), 0.45 * cos(t * 0.13));
   vec2 b = vec2(0.9 * sin(t * 0.09 + 3.0), 0.45 * cos(t * 0.07 + 2.0));
   c += uColA * 0.22 * exp(-2.2 * dot(p - a, p - a));
@@ -205,10 +205,10 @@ vec3 kaleido(vec2 p, float t, float v) {
   vec2 q = r * vec2(cos(a), sin(a));
   q = q * (0.42 + 0.03 * sin(t * 0.23)) + vec2(0.37 + t * 0.012, 0.21 + t * 0.008);
   float hiBright = smoothstep(0.72, 1.0, uBright);
-  vec3 c = pic(q, 1.35 + 1.45 * smoothstep(0.25, 1.45, r) + 3.2 * hiBright);
-  // Concentric orbital wave (replaces radial center-spoke fold lines)
-  float orb = pow(0.5 + 0.5 * sin(r * 11.5 - t * mix(2.8, 1.6, hiBright)), 12.0) * smoothstep(0.10, 0.45, r) * (1.0 - hiBright);
-  c += uColC * 0.16 * orb;
+  vec3 c = pic(q, 2.2 + 2.2 * smoothstep(0.25, 1.45, r) + 2.4 * hiBright);
+  // Subtle thin concentric orbital wave (replaces radial center-spoke fold lines)
+  float orb = pow(0.5 + 0.5 * sin(r * 11.5 - t * mix(2.6, 1.6, hiBright)), 26.0) * smoothstep(0.10, 0.35, r) * smoothstep(0.95, 0.40, r) * (1.0 - hiBright);
+  c += uColC * 0.14 * orb;
   c *= 0.55 + 0.45 * smoothstep(0.0, 0.25, r);
   return c;
 }
@@ -225,14 +225,15 @@ vec3 tunnel(vec2 p, float t, float v) {
   }
   r = max(r, 1e-3);
   float depth = 0.3 / r;
-  // WCAG 2.3.1 safety margin: soften high-frequency tunnel contrast & scroll speed at high brightness
+  // WCAG 2.3.1 safety margin: constant develop scroll cadence (0.22 / 0.12) & +1.0 mip compensation for 1024px texture
   float hiBright = smoothstep(0.72, 1.0, uBright);
-  vec2 uv = vec2(a / PI, depth * 0.35 + t * mix(0.26, 0.11, hiBright));
-  vec3 c = pic(uv, 1.05 + 1.4 * log2(1.0 + depth) + 3.8 * hiBright);
+  vec2 uv = vec2(a / PI, depth * 0.35 + t * mix(0.22, 0.12, hiBright));
+  vec3 c = pic(uv, 2.1 + 1.6 * log2(1.0 + depth) + 2.8 * hiBright);
   float fog = smoothstep(0.04, 0.56, r);
   c *= fog;
-  // Crisp expanding rings coming up the tunnel
-  float ring = pow(0.5 + 0.5 * sin(depth * 7.2 - t * mix(4.6, 2.0, hiBright)), 12.0) * mix(1.0, 0.14, hiBright);
+  // Crisp thin expanding rings coming up the tunnel
+  float ringMask = smoothstep(0.06, 0.24, r) * smoothstep(1.20, 0.50, r);
+  float ring = pow(0.5 + 0.5 * sin(depth * 7.0 - t * mix(4.0, 2.0, hiBright)), 22.0) * ringMask * mix(1.0, 0.18, hiBright);
   c += uColC * ring * 0.36 * fog * (0.55 + uPulse);
   c += mix(uColA, vec3(1.0), 0.45) * exp(-r * 8.5) * (0.4 + 0.65 * uPulse);
   return c;
@@ -248,7 +249,7 @@ vec3 prism(vec2 p, float t, float v) {
   float dir = mod(id, 2.0) < 0.5 ? 1.0 : -1.0;
   vec2 uv = vec2(p.x * 0.42 + h * 3.7, p.y * 0.42 + dir * t * (0.035 + 0.05 * h)) * (0.8 + 0.5 * h);
   float hiBright = smoothstep(0.72, 1.0, uBright);
-  float pLod = 1.35 + 1.4 * hiBright;
+  float pLod = 3.2 + 1.2 * hiBright;
   float split = 0.002 + 0.006 * uPulse;
   vec3 c = vec3(pic(uv + vec2(split, 0.0), pLod).r, pic(uv, pLod).g, pic(uv - vec2(split, 0.0), pLod).b);
   float edge = smoothstep(0.0, 0.05, f) * smoothstep(1.0, 0.95, f);

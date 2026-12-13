@@ -206,3 +206,41 @@ test('Stage OFF master gating: turning off stageBackdrop OR stageFx completely h
 
   expect(glErrors, glErrors.join('\n')).toEqual([]);
 });
+
+test('Default-brightness WCAG 2.3.1 gate: tunnel/drift/prism/kaleido x checker/mixed x brightness 0.35/0.72/1.0 x stageSpeed 1.0/2.5 x FEVER x5 x reducedFlash/still', async ({
+  page,
+}) => {
+  test.setTimeout(30 * 60_000);
+  const glErrors = watchWebGlErrors(page);
+  await page.goto('/');
+
+  const configs = await page.evaluate(async () => {
+    const mod = (await import('/e2e/cyberStageProbe.ts' as string)) as typeof import('./cyberStageProbe');
+    return [...mod.DEFAULT_BRIGHTNESS_WCAG_CONFIGS];
+  });
+  expect(configs.length).toBe(14);
+
+  const cases: Array<import('./cyberStageProbe').StageVelocityWcagCase> = [];
+  for (const cfg of configs) {
+    const c = await page.evaluate(async (one) => {
+      const mod = (await import('/e2e/cyberStageProbe.ts' as string)) as typeof import('./cyberStageProbe');
+      return await mod.runDefaultBrightnessWcagCase(one);
+    }, cfg);
+    cases.push(c);
+    const detail = `${c.name}: ${c.flashesPerSec}/s (max=${c.maxConcurrentPx}px win=${c.maxWindow})`;
+    console.log('STAGE_VELOCITY_WCAG_CASE', detail);
+    expect(c.flashesPerSec, detail).toBeLessThan(3.0);
+    if (c.still) {
+      expect(c.flashesPerSec, detail).toBe(0);
+    } else if (c.reducedFlash) {
+      expect(c.flashesPerSec, detail).toBeLessThanOrEqual(1.0);
+    } else if (c.scene === 'tunnel' && c.fever === 0) {
+      expect(c.flashesPerSec, detail).toBeLessThanOrEqual(1.5);
+    } else {
+      expect(c.flashesPerSec, detail).toBeLessThanOrEqual(2.0);
+    }
+  }
+
+  console.log('STAGE_VELOCITY_WCAG', JSON.stringify(cases));
+  expect(glErrors, glErrors.join('\n')).toEqual([]);
+});

@@ -172,6 +172,9 @@ describe('GLSL 300 es split-pass shader invariants', () => {
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uHdrScale');
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uFlash');
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uSpeed');
+    // Tunnel picture scroll stays decoupled from uSpeed (uses constant 0.22 / 0.12 develop cadence; speed applies to rings only)
+    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('t * mix(0.22, 0.12, hiBright)');
+    expect(BACKDROP_FRAGMENT).toContain('t * mix(0.22, 0.12, hiBright)');
     // Zero single-point radial spoke rays (Rising-Sun motif eliminated across both integrated & standalone shaders)
     for (const src of [INTEGRATED_BACKDROP_FRAGMENT, BACKDROP_FRAGMENT]) {
       expect(src).not.toContain('atan(p.y, p.x) * 32.0');

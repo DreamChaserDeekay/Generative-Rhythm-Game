@@ -31,8 +31,6 @@ export interface EndArt {
   index: EndArtIndex;
   /** Where a picture of the index is. */
   url(file: string): string;
-  /** The cracks, loaded. */
-  cracks: HTMLImageElement;
   /** The lane's light, loaded. */
   lane: HTMLImageElement;
 }
@@ -96,9 +94,11 @@ export function loadEndArt(): Promise<EndArt | null> {
           im.onerror = () => fail(new Error(file));
           im.src = endUrl(file);
         });
-      const shown = [...Object.values(index.words), ...Object.values(index.seals), index.ring, index.sparks, ...(index.burst ? [index.burst] : [])].map((p) => p.file);
-      const [cracks, lane] = await Promise.all([image(index.cracks.file), image(index.lane.file), ...shown.map(image)]);
-      loaded = { index, url: endUrl, cracks, lane };
+      // Preload only active assets: intro lane light, ending calligraphy words, and result-screen seals
+      // (legacy flat cracks, 2D ring, sparks, and combo burst sheets are retired in favor of Phase 5 CinematicFx3D)
+      const shown = [...Object.values(index.words), ...Object.values(index.seals)].map((p) => p.file);
+      const [lane] = await Promise.all([image(index.lane.file), ...shown.map(image)]);
+      loaded = { index, url: endUrl, lane };
       return loaded;
     } catch {
       return null;

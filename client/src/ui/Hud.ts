@@ -550,8 +550,7 @@ export class Hud {
       <div class="hud-toast" data-testid="hud-toast"></div>
       <div class="hud-skip" data-testid="hud-skip"><kbd></kbd> 건너뛰기</div>
       <div class="hud-end-keys" data-testid="hud-end-keys"></div>
-      <div class="hud-lamp-fly" aria-hidden="true"></div>
-      <div class="hud-lamp"><i class="hud-lamp-emblem" aria-hidden="true"></i><i class="hud-lamp-ring"></i><i class="hud-lamp-burst"></i><span class="hud-lamp-seal"><i class="hud-lamp-half top"><i class="hud-lamp-mark"></i></i><i class="hud-lamp-half bottom"><i class="hud-lamp-mark"></i></i></span><span class="hud-lamp-sparks"></span><span class="hud-lamp-text"></span><i class="hud-lamp-art"></i></div>`;
+      <div class="hud-lamp"><span class="hud-lamp-text"></span><i class="hud-lamp-art"></i></div>`;
     const q = (sel: string) => root.querySelector(sel) as HTMLElement;
     q('.hud-title').textContent = info.title;
     q('.hud-artist').textContent = info.artist;
@@ -722,30 +721,11 @@ export class Hud {
     this.root.style.setProperty('--emblem-crash', `url("${emblemUrl('crash')}")`);
     this.lamp = q('.hud-lamp');
     this.lampText = q('.hud-lamp-text');
-    const sparks = q('.hud-lamp-sparks');
-    for (let i = 0; i < LAMP_SPARKS; i++) {
-      const { dx, dy, delayMs } = lampSpark(i);
-      const spark = document.createElement('i');
-      spark.style.setProperty('--dx', `${dx.toFixed(2)}em`);
-      spark.style.setProperty('--dy', `${dy.toFixed(2)}em`);
-      spark.style.setProperty('--wait', `${delayMs}ms`);
-      sparks.append(spark);
-    }
     this.still = typeof window !== 'undefined' && (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
-    // the end's pictures: loaded while the song plays, long before they are shown
+    // Ending calligraphy words: loaded while the song plays, long before they are shown
     void loadEndArt().then((art) => {
       if (!art) return;
       this.endArt = art;
-      this.root.style.setProperty('--end-ring', `url("${art.url(art.index.ring.file)}")`);
-      this.root.style.setProperty('--end-ring-frames', String(art.index.ring.frames));
-      this.root.style.setProperty('--end-sparks', `url("${art.url(art.index.sparks.file)}")`);
-      this.root.style.setProperty('--end-sparks-frames', String(art.index.sparks.frames));
-      const burst = art.index.burst;
-      if (burst) {
-        this.root.style.setProperty('--end-burst', `url("${art.url(burst.file)}")`);
-        this.root.style.setProperty('--end-burst-frames', String(burst.frames));
-        this.root.dataset.burst = '';
-      }
     });
     this.skip = q('.hud-skip');
     this.endKeys = q('.hud-end-keys');

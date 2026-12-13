@@ -558,13 +558,10 @@ export class PlayController {
       }
     }
     setup.canvas.dataset.stageFx = this.director ? settings.stageFx : 'off';
-    // the start's and the end's pictures: the light of a lane coming on, and the cracks of a play that fails
-    // halfway where this one can
-    const failing = this.gaugeRule().failAtZero;
+    // The start's lane light picture (TRACK CRASH shatter is rendered exclusively by Phase 5 CinematicFx3D)
     void loadEndArt().then((art) => {
       if (!art) return;
       this.renderer.setLaneLight(art.lane);
-      if (failing) this.renderer.setCracks(art.cracks, art.index.cracks.frames ?? 1);
     });
     this.lit = lightOrder(this.renderer.geometry.lanes);
     this.falls = fallOrder(this.lit);

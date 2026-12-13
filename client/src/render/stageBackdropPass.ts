@@ -123,7 +123,8 @@ vec3 drift(vec2 p, float t) {
   vec2 q = p * 0.28;
   q += 0.16 * vec2(sin(q.y * 2.3 + t * 0.21), cos(q.x * 2.1 - t * 0.17));
   q += 0.07 * vec2(sin(q.y * 5.1 - t * 0.13 + 1.7), cos(q.x * 4.7 + t * 0.19 + 0.4));
-  vec3 c = pic(q + 0.5 + vec2(t * 0.008, 0.0), 2.6);
+  // +1.0 mip compensation for 1024px PICTURE_PX (parity with 512px/4.4 spatial softness)
+  vec3 c = pic(q + 0.5 + vec2(t * 0.008, 0.0), 5.4);
   vec2 a = vec2(0.9 * sin(t * 0.11 + 1.0), 0.45 * cos(t * 0.13));
   vec2 b = vec2(0.9 * sin(t * 0.09 + 3.0), 0.45 * cos(t * 0.07 + 2.0));
   c += uColA * 0.26 * exp(-2.2 * dot(p - a, p - a));
@@ -139,11 +140,11 @@ vec3 kaleido(vec2 p, float t, float v, out vec3 emissive) {
   a = abs(mod(a, 2.0 * seg) - seg);
   vec2 q = r * vec2(cos(a), sin(a));
   q = q * (0.42 + 0.03 * sin(t * 0.23)) + vec2(0.37 + t * 0.012, 0.21 + t * 0.008);
-  // Crisp 1024px detail at normal brightness, smoothly softened at extreme brightness=1.0 for WCAG 2.3.1 margin
+  // +1.0 mip compensation for 1024px PICTURE_PX + high-brightness WCAG 2.3.1 guard
   float hiBright = smoothstep(0.72, 1.0, uBright);
-  vec3 c = pic(q, 1.35 + 1.45 * smoothstep(0.25, 1.45, r) + 3.2 * hiBright);
+  vec3 c = pic(q, 2.2 + 2.2 * smoothstep(0.25, 1.45, r) + 2.4 * hiBright);
   c *= 0.55 + 0.45 * smoothstep(0.0, 0.25, r);
-  // Zero radial fold spokes; subtle concentric glow accent handled by unified ambient velocity rings below
+  // Zero radial fold spokes; subtle concentric velocity rings handled uniformly below
   emissive = vec3(0.0);
   return c;
 }
@@ -160,21 +161,22 @@ vec3 tunnel(vec2 p, float t, float v, out vec3 emissive) {
   }
   r = max(r, 1e-3);
   float depth = 0.3 / r;
-  // WCAG 2.3.1 safety margin: above default brightness (0.35 -> uBright 0.66), smoothly soften
-  // high-frequency tunnel scroll contrast and ring pulses (compensated +1.0 mip for 1024px texture).
+  // WCAG 2.3.1 safety: picture scroll stays at constant develop cadence (0.22 / 0.12) without HI_SPEED scaling,
+  // with +1.0 mip compensation for 1024px PICTURE_PX; speed sensation is carried by thin expanding rings & 3D streaks.
   float hiBright = smoothstep(0.72, 1.0, uBright);
-  float speedMul = mix(uSpeed, min(uSpeed, 1.0), hiBright);
-  vec2 uv = vec2(a / PI, depth * 0.35 + t * mix(0.26, 0.11, hiBright) * speedMul);
-  vec3 c = pic(uv, 1.05 + 1.4 * log2(1.0 + depth) + 3.8 * hiBright);
+  vec2 uv = vec2(a / PI, depth * 0.35 + t * mix(0.22, 0.12, hiBright));
+  vec3 c = pic(uv, 2.1 + 1.6 * log2(1.0 + depth) + 2.8 * hiBright);
   float fog = smoothstep(0.04, 0.56, r);
   c *= fog;
-  // Crisp dual-harmonic expanding velocity rings rushing out from the horizon
-  float ringPhase = depth * 7.2 - t * mix(4.6, 2.0, hiBright) * speedMul;
-  float ringPrimary = pow(0.5 + 0.5 * sin(ringPhase), 14.0);
-  float ringEcho = pow(0.5 + 0.5 * sin(ringPhase + 1.15), 22.0) * 0.45;
-  float ring = (ringPrimary + ringEcho) * mix(1.0, 0.14, hiBright) * (1.0 - 0.55 * uReducedFlash);
+  // Crisp thin velocity-synced expanding rings (foreground taper prevents wide corner floods)
+  float ringSpeed = mix(1.0, 1.32, clamp((uSpeed - 1.0) / 0.85, 0.0, 1.0));
+  float ringPhase = depth * 7.0 - t * mix(4.0, 2.0, hiBright) * mix(ringSpeed, 1.0, hiBright);
+  float ringMask = smoothstep(0.06, 0.24, r) * smoothstep(1.20, 0.50, r);
+  float ringPrimary = pow(0.5 + 0.5 * sin(ringPhase), 22.0);
+  float ringEcho = pow(0.5 + 0.5 * sin(ringPhase + 1.15), 28.0) * 0.35;
+  float ring = (ringPrimary + ringEcho) * ringMask * mix(1.0, 0.18, hiBright) * (1.0 - 0.72 * uReducedFlash);
   float portal = exp(-r * 8.5);
-  emissive = uColC * ring * 1.12 * fog * (0.6 + 0.85 * uPulse + 0.35 * uFever) + mix(uColA, vec3(1.0), 0.45) * portal * (0.45 + 0.65 * uPulse);
+  emissive = uColC * ring * 1.05 * fog * (0.6 + 0.8 * uPulse + 0.32 * uFever) + mix(uColA, vec3(1.0), 0.45) * portal * (0.45 + 0.65 * uPulse);
   return c;
 }
 
@@ -188,7 +190,8 @@ vec3 prism(vec2 p, float t, float v, out vec3 emissive) {
   float dir = mod(id, 2.0) < 0.5 ? 1.0 : -1.0;
   vec2 uv = vec2(p.x * 0.42 + h * 3.7, p.y * 0.42 + dir * t * (0.035 + 0.05 * h)) * (0.8 + 0.5 * h);
   float hiBright = smoothstep(0.72, 1.0, uBright);
-  float pLod = 1.35 + 1.4 * hiBright;
+  // +1.0 mip compensation for 1024px PICTURE_PX (geometric pane edges stay razor-sharp at native 1080p/1440p)
+  float pLod = 3.2 + 1.2 * hiBright;
   float split = 0.002 + 0.006 * uPulse;
   vec3 c = vec3(pic(uv + vec2(split, 0.0), pLod).r, pic(uv, pLod).g, pic(uv - vec2(split, 0.0), pLod).b);
   float edge = smoothstep(0.0, 0.045, f) * smoothstep(1.0, 0.955, f);
@@ -278,17 +281,17 @@ void main() {
     hdrEmissive += feverCol * streak * (1.45 * uFever * wing * uHdrScale);
   }
 
-  // Ambient velocity-synced concentric warp rings across non-tunnel scenes (vivid at normal brightness, tapers cleanly at brightness=1.0)
+  // Ambient velocity-synced thin concentric warp rings across non-tunnel scenes (tight corridor taper prevents wide corner floods)
   float isTunnel = mix(uSceneA == 2 ? 1.0 : 0.0, uSceneB == 2 ? 1.0 : 0.0, uMix);
   if (isTunnel < 0.98) {
     float rAmb = max(length(p), 0.06);
     float hiBrightAmb = smoothstep(0.72, 1.0, uBright);
-    float ambSpeed = mix(uSpeed, min(uSpeed, 1.0), hiBrightAmb);
+    float ambRingSpeed = mix(1.0, 1.30, clamp((uSpeed - 1.0) / 0.85, 0.0, 1.0));
     float ambDepth = 0.32 / rAmb;
-    float ambRing = pow(0.5 + 0.5 * sin(ambDepth * 6.2 - uFlow * mix(4.0, 2.0, hiBrightAmb) * ambSpeed), 18.0);
-    float ambMask = smoothstep(0.14, 0.52, rAmb) * smoothstep(1.65, 0.55, rAmb) * (1.0 - isTunnel);
-    float ambGain = (0.32 + 0.42 * uPulse + 0.38 * uFever) * (1.0 - uDim) * (1.0 - hiBrightAmb) * (1.0 - 0.65 * uReducedFlash);
-    hdrEmissive += srgbToLinear(mix(uColC, uColA, 0.35)) * (ambRing * ambMask * ambGain * 0.85 * uHdrScale);
+    float ambRing = pow(0.5 + 0.5 * sin(ambDepth * 6.4 - uFlow * mix(3.6, 2.0, hiBrightAmb) * mix(ambRingSpeed, 1.0, hiBrightAmb)), 34.0);
+    float ambMask = smoothstep(0.14, 0.32, rAmb) * smoothstep(0.88, 0.38, rAmb) * (1.0 - isTunnel);
+    float ambGain = (0.24 + 0.28 * uPulse + 0.26 * uFever) * (1.0 - uDim) * (1.0 - hiBrightAmb) * (1.0 - uReducedFlash);
+    hdrEmissive += srgbToLinear(mix(uColC, uColA, 0.35)) * (ambRing * ambMask * ambGain * 0.62 * uHdrScale);
   }
 
   // Drop burst: crisp concentric expanding shockwave ring crest (zero radial sunburst/spoke rays)
@@ -499,7 +502,7 @@ export class StageBackdropPass {
     const shock = shockwaveParams(s, this.options.reducedFlash, this.options.still ?? false);
     u.uShockRadius.value = shock.radius;
     u.uShockAmp.value = shock.amp;
-    u.uSpeed.value = this.options.still ? 1.0 : clampedSpeed;
+    u.uSpeed.value = this.options.still ? 1.0 : this.options.reducedFlash ? Math.min(clampedSpeed, 1.0) : clampedSpeed;
     u.uReducedFlash.value = this.options.reducedFlash ? 1 : 0;
 
     const prevClip = renderer.localClippingEnabled;

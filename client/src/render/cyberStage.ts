@@ -739,7 +739,8 @@ export class CyberStage3D {
     this.lastPerfMs = perfNow;
     const tSec = perfNow / 1000;
     const animSec = this.still ? 0 : tSec;
-    const speedFactor = Math.max(0.5, Math.min(2.2, stageSpeed));
+    const rawSpeedFactor = Math.max(0.5, Math.min(2.2, stageSpeed));
+    const speedFactor = this.reducedFlash ? Math.min(1.0, rawSpeedFactor) : rawSpeedFactor;
 
     // Quality-tier instance budgets (scales smoothly on medium/low/reducedFlash)
     const lowTier = quality === 'low' || !hdrActive;

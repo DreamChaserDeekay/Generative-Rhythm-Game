@@ -527,9 +527,8 @@ test('the end\'s pictures in play: unified Phase 5 ending wording without legacy
   await expect(lamp).toHaveClass(/pictured/);
   await expect(lamp).toHaveClass(/at-once/);
   await expect(lamp.locator('.hud-lamp-art')).toBeVisible();
-  await expect(lamp.locator('.hud-lamp-burst')).toHaveCSS('display', 'none');
-  await expect(lamp.locator('.hud-lamp-seal')).toHaveCSS('display', 'none');
-  await expect(lamp.locator('.hud-lamp-ring')).toHaveCSS('display', 'none');
+  await expect(lamp.locator('.hud-lamp-burst, .hud-lamp-seal, .hud-lamp-ring, .hud-lamp-sparks')).toHaveCount(0);
+  await expect(page.locator('.hud-lamp-fly')).toHaveCount(0);
   await page.screenshot({ path: 'test-results/phase5-shots/09-ending-unified-fc-ap.png' });
   await expect(page.getByTestId('result-screen')).toBeVisible({ timeout: 10_000 });
 
@@ -539,8 +538,7 @@ test('the end\'s pictures in play: unified Phase 5 ending wording without legacy
   await expect(lamp).toHaveAttribute('data-lamp', 'hard', { timeout: 30_000 });
   await expect(lamp).toHaveClass(/worded/);
   await expect(lamp).toHaveClass(/at-once/);
-  await expect(lamp.locator('.hud-lamp-seal')).toHaveCSS('display', 'none');
-  await expect(lamp.locator('.hud-lamp-burst')).toHaveCSS('display', 'none');
+  await expect(lamp.locator('.hud-lamp-seal, .hud-lamp-burst, .hud-lamp-ring')).toHaveCount(0);
   await page.screenshot({ path: 'test-results/phase5-shots/10-ending-unified-hard.png' });
   await expect(page.getByTestId('result-screen')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('result-lamp')).toHaveAttribute('data-lamp', 'HARD CLEAR');
