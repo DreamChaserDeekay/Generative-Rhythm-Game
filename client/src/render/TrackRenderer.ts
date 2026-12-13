@@ -378,27 +378,6 @@ interface DeckLayout {
 
 /** The flare of a lane as it lights (stageFx): its colour over its length, this strong at the judge line when it comes on. */
 const STAGE_FLARE = 0.38;
-/**
- * A lane of a failed play that has let go (stageFx): it drops this far under the track, its far end dipping and
- * the whole of it rolling about its length by up to these angles (radians), and fades over the last share of its drop.
- */
-const SHARD_DROP = 16;
-const SHARD_DIP = 0.2;
-const SHARD_ROLL = 0.42;
-const SHARD_FADE = 0.3;
-/** The picture of the cracks over the lanes (px across and along the track). */
-const CRACK_PX = [512, 2048] as const;
-
-/** A lane of a failed play as a piece of the track: its body, its lit edges, and its share of the cracks (`share`: where its left edge is across the track, 0 … 1). */
-interface Shard {
-  lane: number;
-  piece: THREE.Group;
-  body: THREE.MeshBasicMaterial;
-  rim: THREE.MeshBasicMaterial;
-  cracks: THREE.MeshBasicMaterial;
-  share: number;
-  roll: number;
-}
 
 export interface FeverFrame {
   active: boolean;
@@ -420,6 +399,12 @@ export interface PostStageFrame {
   directive?: StageDirective | null;
   /** Phase 4 live audio FX visual snapshot (`fx.visualAt(songNow)`, optional). */
   fx?: FxVisual | null;
+  /** Master visibility gate for outer 3D stage arena & shader backdrop (`stageFx !== 'off' && stageBackdrop`). */
+  stageArena?: boolean;
+  /** Gameplay stage FX gate (`stageFx !== 'off'`); when false, ending cinematics remain preserved. */
+  stageFxEnabled?: boolean;
+  /** Player HI_SPEED-derived velocity factor (0.4..2.5) synced to warp rings & slipstream particles. */
+  stageSpeed?: number;
 }
 
 export interface TrackFrame {
@@ -1167,15 +1152,6 @@ export class TrackRenderer {
   private stageLanes: { lane: number; shade: THREE.Mesh; flare: THREE.Mesh }[] | null = null;
   /** The light that rises along a lane as it comes on (setLaneLight); a plain fade without it. */
   private laneLight: THREE.Texture | null = null;
-  /** The lanes of a failed play as pieces that crack and drop away, made when first drawn. */
-  private shards: Shard[] | null = null;
-  /** The picture of the cracks over the lanes, when one was given (setCracks); without it they are drawn in code (crackCanvas). */
-  private crackPicture: HTMLImageElement | null = null;
-  /** How many frames of the cracks spreading the picture has in its row (1: one picture), and the one shown. */
-  private crackFrames = 1;
-  private crackFrame = -1;
-  /** A piece's colour as it lets go (the floor's) and once it has turned (lighter). */
-  private shardColors: [THREE.Color, THREE.Color] = [new THREE.Color(), new THREE.Color()];
   /** The last frame drew a start or an end: the next one without it puts the track back as it plays. */
   private staged = false;
   /** How far each lane has dropped away in this frame (a failed play's; null: none has): what is on a dropped lane is not drawn. */
@@ -2185,7 +2161,10 @@ export class TrackRenderer {
         if (staged && this.stagePlaced !== this.planeVersion) this.placeStandees();
 
         const postState = frame.post?.state ?? null;
-        const hasBackdrop = this.backdropPass !== null && this.post.active && postState !== null;
+        const stageArena = frame.post?.stageArena ?? (postState !== null);
+        const stageFxEnabled = frame.post?.stageFxEnabled ?? true;
+        const stageSpeed = frame.post?.stageSpeed ?? 1.0;
+        const hasBackdrop = this.backdropPass !== null && this.post.active && postState !== null && stageArena;
         const feverTier = feverTierOf(frame.fever.active, frame.fever.multiplier);
 
         this.cyberStage.update(
@@ -2198,6 +2177,8 @@ export class TrackRenderer {
           this.post.profile.emissiveScale,
           this.post.profile.quality,
           feverTier,
+          stageArena,
+          stageSpeed,
         );
         const cs = this.cyberStage.stats;
         const csState = cs.active ? 'on' : 'off';
@@ -2237,6 +2218,7 @@ export class TrackRenderer {
           this.post.active,
           this.post.profile.emissiveScale,
           this.post.profile.quality,
+          stageFxEnabled,
         );
         const cin = this.cinematicFx.stats;
         const cinTag = !cin.active
@@ -2288,6 +2270,7 @@ export class TrackRenderer {
               p.moving,
               this.post.profile.emissiveScale,
               fxVisual?.tapeStop ?? 0,
+              stageSpeed,
             );
             drewBackdrop = true;
           }
@@ -2648,7 +2631,6 @@ export class TrackRenderer {
       if (!this.staged) return;
       this.staged = false;
       for (const s of this.stageLanes ?? []) s.shade.visible = s.flare.visible = false;
-      for (const s of this.shards ?? []) s.piece.visible = false;
       this.judgeGroup.visible = true;
       this.judgeGroup.scale.x = 1;
       return;
@@ -2667,45 +2649,16 @@ export class TrackRenderer {
     }
     this.judgeGroup.visible = stage.line > 0.004;
     this.judgeGroup.scale.x = Math.max(stage.line, 0.004);
-    if (stage.crack <= 0) {
-      for (const s of this.shards ?? []) s.piece.visible = false;
-      return;
-    }
-    const shards = (this.shards ??= this.buildShards());
-    // the cracks spreading: the frame of the picture's row they are at
-    const frames = this.crackPicture ? this.crackFrames : 1;
-    const frame = Math.min(frames - 1, Math.floor(stage.crack * frames));
-    if (frames > 1 && frame !== this.crackFrame) {
-      this.crackFrame = frame;
-      for (const s of shards) (s.cracks.map as THREE.Texture).offset.x = (frame + s.share) / frames;
-    }
-    for (const s of shards) {
-      const drop = stage.drop[s.lane] ?? 0;
-      const left = Math.min(1, (1 - drop) / SHARD_FADE);
-      s.piece.visible = drop < 1;
-      // the cracks lie on the lane until it lets go; then the piece shows, in the lane's place at first
-      s.cracks.opacity = stage.crack * left;
-      s.body.opacity = drop > 0 ? left : 0;
-      // the piece is the lane's own colour as it lets go, and catches the light as it turns
-      const turned = Math.min(1, drop * 8);
-      s.body.color.copy(this.shardColors[0]).lerp(this.shardColors[1], turned);
-      s.rim.opacity = s.body.opacity * turned;
-      s.piece.position.y = 0.008 - drop * SHARD_DROP;
-      s.piece.rotation.set(-drop * SHARD_DIP, 0, drop * s.roll);
-    }
+    // Legacy flat-lane crack/drop shards are retired in favor of Phase 5 CinematicFx3D 3D crystal TRACK CRASH shatter
+    // so song-end failure never renders two overlapping break effects.
   }
 
   /**
-   * The picture of the cracks that run over the lanes of a play that fails halfway (light on nothing): given
-   * before any lane cracks, it is what the lanes show; later, or never, the cracks drawn in code stay. One picture
-   * lies over the whole track (its top at the far end); `frames` of them in a row are the cracks spreading, each
-   * from its point of impact on its bottom edge, laid from the far end to the judge line and shown in turn as the
-   * cracks run (StageFrame.crack).
+   * Retained as a compatibility no-op: TRACK CRASH shatter is rendered exclusively by Phase 5 `CinematicFx3D`
+   * (64 3D tumbling crystal shards + 48 electric sparks) without overlapping legacy flat-lane crack quads.
    */
-  setCracks(picture: HTMLImageElement, frames = 1): void {
-    if (this.disposed || this.shards) return;
-    this.crackPicture = picture;
-    this.crackFrames = Math.max(1, Math.floor(frames));
+  setCracks(_picture: HTMLImageElement, _frames = 1): void {
+    // intentionally no-op
   }
 
   /** The dark and the flare of each lane with a floor: over its floor, tint, dividers, bar lines and key beam, under the notes. */
@@ -2729,52 +2682,6 @@ export class TrackRenderer {
         flare.visible = false;
         this.scene.add(flare);
         return { lane: lane.index, shade, flare };
-      });
-  }
-
-  /**
-   * The lanes with a floor as pieces of the track, each with its share of one picture of cracks: drawn over the
-   * lane and the black left in its place whatever lies in the depth buffer (a piece drops under the track, which
-   * would hide it), and under the notes of the lanes still standing.
-   */
-  private buildShards(): Shard[] {
-    const { width, length, lanes } = this.geometry;
-    // frames of the cracks spreading: each lies from the far end to the judge line, its point of impact there
-    const frames = this.crackPicture ? this.crackFrames : 1;
-    this.crackFrame = -1;
-    const picture = this.own(this.crackPicture ? new THREE.Texture(this.crackPicture) : new THREE.CanvasTexture(crackCanvas(CRACK_PX[0], CRACK_PX[1])));
-    picture.colorSpace = THREE.SRGBColorSpace;
-    picture.needsUpdate = true;
-    // a piece shows against the black it leaves: the floor's colour, lighter as it turns away, its two long edges lit
-    const floor = new THREE.Color(hex(this.skin.colors.trackNear)).lerp(new THREE.Color(hex(this.skin.colors.trackFar)), 0.4);
-    this.shardColors = [floor, floor.clone().lerp(WHITE, 0.16)];
-    const edges = this.own(gradientTexture([[0, 'rgba(255,255,255,0.85)'], [0.07, 'rgba(255,255,255,0)'], [0.93, 'rgba(255,255,255,0)'], [1, 'rgba(255,255,255,0.85)']]));
-    return lanes
-      .filter((lane) => !lane.over)
-      .map((lane, i) => {
-        const map = this.own(picture.clone());
-        const share = (lane.x - lane.width / 2) / width + 0.5;
-        map.repeat.set(lane.width / width / frames, 1);
-        map.offset.set(share / frames, 0);
-        map.needsUpdate = true;
-        const body = new THREE.MeshBasicMaterial({ color: floor, transparent: true, opacity: 0, depthWrite: false, depthTest: false });
-        const rim = new THREE.MeshBasicMaterial({ map: edges, transparent: true, opacity: 0, depthWrite: false, depthTest: false });
-        const cracks = new THREE.MeshBasicMaterial({ map, transparent: true, opacity: 0, depthWrite: false, depthTest: false });
-        // it turns about its end at the judge line: the far end dips, one edge goes first
-        const piece = new THREE.Group();
-        [body, rim, cracks].forEach((material, k) => {
-          const mesh = new THREE.Mesh(this.flatGeometry, material);
-          // the frames of the cracks from the far end to the judge line; the rest the whole piece
-          const near = material === cracks && frames > 1 ? this.judgeZ : TRACK_TAIL;
-          mesh.scale.set(lane.width, 1, length + near);
-          mesh.position.set(0, k * 0.001, (near - length) / 2);
-          mesh.renderOrder = 2.7 + k * 0.01;
-          piece.add(mesh);
-        });
-        piece.position.set(lane.x, 0.008, 0);
-        piece.visible = false;
-        this.scene.add(piece);
-        return { lane: lane.index, piece, body, rim, cracks, share, roll: (i % 2 === 0 ? 1 : -1) * SHARD_ROLL * (0.6 + 0.1 * ((i * 7) % 5)) };
       });
   }
 

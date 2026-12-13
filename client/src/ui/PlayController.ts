@@ -196,9 +196,6 @@ const FAIL_LAMP_AT_MS = 220;
 const FAIL_END_MS = 1850;
 /** A retry's key once a failed play's tape has stopped (as the pause menu's 다시 하기). */
 const FAIL_RETRY_CODE = 'KeyR';
-/** An all-perfect play's end: the hit's effect on each lane in turn across the track and back, this far apart. */
-const WAVE_STEP_MS = 70;
-const WAVE_PASSES = 2;
 /** A start is over for the camera this long after the run began (its spring is at rest long before). */
 const ENTRY_OVER_MS = 6000;
 /**
@@ -398,11 +395,10 @@ export class PlayController {
   /** 동작 줄이기 (prefers-reduced-motion): nothing runs in turn or moves. */
   private readonly still: boolean;
   /**
-   * The end under way: when it began (real ms, and the song time), whether the play failed halfway, the
-   * lamp it shows (its words and class) from when, whether it shows yet, and the next lane of an all-perfect
-   * play's wave.
+   * The end under way: when it began (real ms, and the song time), whether the play failed halfway, and the
+   * lamp it shows (its words and class) from when and whether it shows yet.
    */
-  private ending: { at: number; songMs: number; failed: boolean; text: string; kind: string; lampAt: number; shown: boolean; wave: number } | null = null;
+  private ending: { at: number; songMs: number; failed: boolean; text: string; kind: string; lampAt: number; shown: boolean } | null = null;
   /** Zero-allocation scratch object passed as `track.ending` during Phase 5 ending / TRACK CRASH cinematics. */
   private readonly endingCinematic: EndingCinematicState = { kind: 'none', elapsedMs: 0 };
   private lastMilestoneCombo = 0;
@@ -562,13 +558,10 @@ export class PlayController {
       }
     }
     setup.canvas.dataset.stageFx = this.director ? settings.stageFx : 'off';
-    // the start's and the end's pictures: the light of a lane coming on, and the cracks of a play that fails
-    // halfway where this one can
-    const failing = this.gaugeRule().failAtZero;
+    // The start's lane light picture (TRACK CRASH shatter is rendered exclusively by Phase 5 CinematicFx3D)
     void loadEndArt().then((art) => {
       if (!art) return;
       this.renderer.setLaneLight(art.lane);
-      if (failing) this.renderer.setCracks(art.cracks, art.index.cracks.frames ?? 1);
     });
     this.lit = lightOrder(this.renderer.geometry.lanes);
     this.falls = fallOrder(this.lit);
@@ -636,9 +629,13 @@ export class PlayController {
         integratedBackdrop = true;
       } else {
         this.renderer.setBackdrop(null);
+        setup.bgRoot.dataset.stage = 'off';
       }
       this.layers?.setGpuPost(integratedBackdrop);
       if (!integratedBackdrop) void jacketPalette(coverUrl, seed).then(colors);
+    } else {
+      this.renderer.setBackdrop(null);
+      setup.bgRoot.dataset.stage = 'off';
     }
     setup.canvas.dataset.stageBackdrop = integratedBackdrop ? 'on' : 'off';
     // the practice's rate and stretch (and its loop, see beginEnding) show for a moment
@@ -1213,7 +1210,6 @@ export class PlayController {
       }
       if (this.state === 'ending' && this.ending) {
         if (!this.ending.shown && perfNow >= this.ending.lampAt) this.showLamp();
-        this.wave(perfNow);
         this.showEndKeys(perfNow);
         if (perfNow >= this.finishAtPerf) this.finish();
       }
@@ -1267,7 +1263,7 @@ export class PlayController {
         track.fever.multiplier = session.fever.multiplier;
         track.fever.remaining = session.fever.remaining(judgeNow);
         if (session.fever.active && (!this.lastFeverActive || session.fever.multiplier > this.lastFeverMult)) {
-          this.renderer.triggerFeverShock(session.fever.multiplier, perfNow);
+          if (this.director) this.renderer.triggerFeverShock(session.fever.multiplier, perfNow);
           if (sfxLevel(this.settings) > 0) {
             this.engine.playGameSfx('fever_start', { pitch: feverPitch(session.fever.multiplier) });
             this.engine.playAnnouncer('fever', this.settings.announcerVoice);
@@ -1300,6 +1296,9 @@ export class PlayController {
         this.postFrame.washColor = this.washColor;
         const stageMoving = this.state === 'running' || (this.state === 'ending' && !failed);
         this.postFrame.moving = stageMoving;
+        this.postFrame.stageArena = Boolean(this.director) && this.settings.stageBackdrop;
+        this.postFrame.stageFxEnabled = Boolean(this.director);
+        this.postFrame.stageSpeed = Math.max(0.4, Math.min(2.5, this.settings.hiSpeed / 4.0));
         const audioDt = this.lastAudioPerfMs > 0 ? Math.min(100, Math.max(1, perfNow - this.lastAudioPerfMs)) : 16;
         this.lastAudioPerfMs = perfNow;
         this.postFrame.audio = this.audioReactor.sample(stageMoving, audioDt);
@@ -1437,7 +1436,7 @@ export class PlayController {
     // autoplay and practice earn no lamp: plain words
     const aided = this.practice ? 'PRACTICE END' : this.setup.request.autoPlay ? 'AUTO PLAY' : null;
     const lampAt = perfNow + (failed ? FAIL_LAMP_AT_MS : aided ? 0 : LAMP_AT_MS);
-    this.ending = { at: perfNow, songMs: this.engine.songTimeAtPerf(perfNow), failed, text: aided ?? lamp, kind: aided ? 'aided' : LAMP_CLASS[lamp], lampAt, shown: false, wave: 0 };
+    this.ending = { at: perfNow, songMs: this.engine.songTimeAtPerf(perfNow), failed, text: aided ?? lamp, kind: aided ? 'aided' : LAMP_CLASS[lamp], lampAt, shown: false };
     this.finishAtPerf = perfNow + (failed ? FAIL_END_MS : aided ? AIDED_END_MS : END_MS);
     if (failed) {
       // the song runs down like a tape and everything loses its colour; the keysounds end with it
@@ -1505,31 +1504,6 @@ export class PlayController {
     }
   }
 
-  /**
-   * An all-perfect play's end: the hit's effect runs over the lanes like a wave, across the track and back,
-   * as large as 타격 효과 크기 has it (none with it off: Renderer.hitEffect).
-   */
-  private wave(perfNow: number): void {
-    const e = this.ending;
-    if (!e || e.kind !== 'perfect' || !e.shown || this.still) return;
-    const lanes = this.acrossLanes;
-    const total = lanes.length * WAVE_PASSES;
-    while (e.wave < total && perfNow >= e.lampAt + e.wave * WAVE_STEP_MS) {
-      const pass = Math.floor(e.wave / lanes.length);
-      const k = e.wave % lanes.length;
-      const lane = lanes[pass % 2 === 0 ? k : lanes.length - 1 - k];
-      // in the best judgement's colour, as every hit of such a play was
-      this.renderer.hitEffect(lane, GRADE_COLORS['g-max'], perfNow);
-      e.wave++;
-    }
-  }
-
-  /** The lanes with a floor of their own, from the left of the track to its right. */
-  private get acrossLanes(): number[] {
-    const lanes = this.renderer.geometry.lanes;
-    return [...this.lit].sort((a, b) => lanes[a].x - lanes[b].x);
-  }
-
   /** The judgement offsets of this play as they are now (a replay's as it kept them). */
   private playOffsets(): PlayOutcome['offsets'] {
     const replay = this.setup.request.replay;
@@ -1586,7 +1560,7 @@ export class PlayController {
         this.cameraFx.combo(e.combo);
         const ms = comboMilestoneReached(this.lastMilestoneCombo, e.combo);
         if (ms !== null) {
-          this.renderer.triggerComboMilestone(ms, now);
+          if (this.director) this.renderer.triggerComboMilestone(ms, now);
           if (sfxLevel(this.settings) > 0) this.engine.playGameSfx('milestone', { pitch: milestonePitch(ms) });
         }
         this.lastMilestoneCombo = e.combo;

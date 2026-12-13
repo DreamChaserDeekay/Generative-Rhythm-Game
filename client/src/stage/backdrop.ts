@@ -58,8 +58,8 @@ export interface BackdropOptions {
 }
 
 /** The canvas is this many pixels across at most, and the jacket's picture this many a side. */
-export const BACKDROP_PX = 960;
-const PICTURE_PX = 512;
+export const BACKDROP_PX = 1920;
+const PICTURE_PX = 1024;
 /** The palette is read off a copy of the jacket this small. */
 const SWATCH_PX = 24;
 /** How much of the lane's lean the backdrop takes. */
@@ -188,7 +188,7 @@ vec3 drift(vec2 p, float t) {
   vec2 q = p * 0.28;
   q += 0.16 * vec2(sin(q.y * 2.3 + t * 0.21), cos(q.x * 2.1 - t * 0.17));
   q += 0.07 * vec2(sin(q.y * 5.1 - t * 0.13 + 1.7), cos(q.x * 4.7 + t * 0.19 + 0.4));
-  vec3 c = pic(q + 0.5 + vec2(t * 0.008, 0.0), 4.6);
+  vec3 c = pic(q + 0.5 + vec2(t * 0.008, 0.0), 5.4);
   vec2 a = vec2(0.9 * sin(t * 0.11 + 1.0), 0.45 * cos(t * 0.13));
   vec2 b = vec2(0.9 * sin(t * 0.09 + 3.0), 0.45 * cos(t * 0.07 + 2.0));
   c += uColA * 0.22 * exp(-2.2 * dot(p - a, p - a));
@@ -204,10 +204,12 @@ vec3 kaleido(vec2 p, float t, float v) {
   a = abs(mod(a, 2.0 * seg) - seg);
   vec2 q = r * vec2(cos(a), sin(a));
   q = q * (0.42 + 0.03 * sin(t * 0.23)) + vec2(0.37 + t * 0.012, 0.21 + t * 0.008);
-  vec3 c = pic(q, 1.4 + 1.6 * smoothstep(0.2, 1.4, r));
-  // the folds catch the light
-  c += uColC * 0.16 * (smoothstep(0.035, 0.0, a) + smoothstep(seg - 0.035, seg, a)) * smoothstep(1.6, 0.2, r);
-  c *= 0.5 + 0.5 * smoothstep(0.0, 0.25, r);
+  float hiBright = smoothstep(0.72, 1.0, uBright);
+  vec3 c = pic(q, 2.2 + 2.2 * smoothstep(0.25, 1.45, r) + 2.4 * hiBright);
+  // Subtle thin concentric orbital wave (replaces radial center-spoke fold lines)
+  float orb = pow(0.5 + 0.5 * sin(r * 11.5 - t * mix(2.6, 1.6, hiBright)), 26.0) * smoothstep(0.10, 0.35, r) * smoothstep(0.95, 0.40, r) * (1.0 - hiBright);
+  c += uColC * 0.14 * orb;
+  c *= 0.55 + 0.45 * smoothstep(0.0, 0.25, r);
   return c;
 }
 
@@ -223,16 +225,17 @@ vec3 tunnel(vec2 p, float t, float v) {
   }
   r = max(r, 1e-3);
   float depth = 0.3 / r;
-  // WCAG 2.3.1 safety margin: soften high-frequency tunnel contrast & scroll speed at high brightness
+  // WCAG 2.3.1 safety margin: constant develop scroll cadence (0.22 / 0.12) & +1.0 mip compensation for 1024px texture
   float hiBright = smoothstep(0.72, 1.0, uBright);
   vec2 uv = vec2(a / PI, depth * 0.35 + t * mix(0.22, 0.12, hiBright));
-  vec3 c = pic(uv, 1.0 + 1.3 * log2(1.0 + depth) + 2.8 * hiBright);
-  float fog = smoothstep(0.03, 0.6, r);
+  vec3 c = pic(uv, 2.1 + 1.6 * log2(1.0 + depth) + 2.8 * hiBright);
+  float fog = smoothstep(0.04, 0.56, r);
   c *= fog;
-  // rings of light coming up the tunnel, and the light at its far end
-  float ring = pow(0.5 + 0.5 * sin(depth * 7.0 - t * mix(4.2, 2.4, hiBright)), 8.0) * mix(1.0, 0.32, hiBright);
-  c += uColC * ring * 0.3 * fog * (0.5 + uPulse);
-  c += mix(uColA, vec3(1.0), 0.45) * exp(-r * 8.0) * (0.5 + 0.8 * uPulse);
+  // Crisp thin expanding rings coming up the tunnel
+  float ringMask = smoothstep(0.06, 0.24, r) * smoothstep(1.20, 0.50, r);
+  float ring = pow(0.5 + 0.5 * sin(depth * 7.0 - t * mix(4.0, 2.0, hiBright)), 22.0) * ringMask * mix(1.0, 0.18, hiBright);
+  c += uColC * ring * 0.36 * fog * (0.55 + uPulse);
+  c += mix(uColA, vec3(1.0), 0.45) * exp(-r * 8.5) * (0.4 + 0.65 * uPulse);
   return c;
 }
 
@@ -245,8 +248,10 @@ vec3 prism(vec2 p, float t, float v) {
   float h = hash(id);
   float dir = mod(id, 2.0) < 0.5 ? 1.0 : -1.0;
   vec2 uv = vec2(p.x * 0.42 + h * 3.7, p.y * 0.42 + dir * t * (0.035 + 0.05 * h)) * (0.8 + 0.5 * h);
+  float hiBright = smoothstep(0.72, 1.0, uBright);
+  float pLod = 3.2 + 1.2 * hiBright;
   float split = 0.002 + 0.006 * uPulse;
-  vec3 c = vec3(pic(uv + vec2(split, 0.0), 2.2).r, pic(uv, 2.2).g, pic(uv - vec2(split, 0.0), 2.2).b);
+  vec3 c = vec3(pic(uv + vec2(split, 0.0), pLod).r, pic(uv, pLod).g, pic(uv - vec2(split, 0.0), pLod).b);
   float edge = smoothstep(0.0, 0.05, f) * smoothstep(1.0, 0.95, f);
   c *= 0.5 + 0.5 * edge;
   c += uColC * (1.0 - edge) * 0.22;
@@ -297,15 +302,13 @@ void main() {
   c *= 1.0 - 0.9 * dot(e, e);
   // darker beside the lane, where the score and the gauge lie on it: the light is at the screen's sides
   c *= 0.55 + 0.45 * smoothstep(0.16, 0.46, abs(vUv.x - uCenter.x));
-  // a burst: light thrown out of the lane's far end, in rays along the lane's own lines, running out to the edges
+  // Drop burst: crisp concentric expanding ring crest (zero radial sunburst/spoke rays)
   if (uBurstLight > 0.001) {
     float r = length(p);
-    float slot = atan(p.y, p.x) * 30.0 / PI;
-    float h = hash(floor(slot) + 31.0);
-    float ray = smoothstep(0.5, 0.1, abs(fract(slot) - 0.5)) * step(0.38, h) * (0.35 + 0.65 * h);
-    float front = 0.12 + 2.0 * uBurst;
-    float lit = smoothstep(front, front - 0.7, r) * smoothstep(0.0, 0.12, r);
-    c += mix(uColC, vec3(1.0), 0.5) * uBurstLight * (0.8 * ray * lit + 1.1 * exp(-5.0 * r));
+    float front = 0.14 + 1.65 * uBurst;
+    float crest = exp(-pow((r - front) * 8.5, 2.0)) * smoothstep(0.08, 0.26, r);
+    float secondCrest = exp(-pow((r - max(0.08, front - 0.26)) * 10.5, 2.0)) * smoothstep(0.08, 0.24, r) * 0.45;
+    c += mix(uColC, vec3(1.0), 0.5) * uBurstLight * (0.95 * (crest + secondCrest));
   }
   c *= uBright;
   c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;

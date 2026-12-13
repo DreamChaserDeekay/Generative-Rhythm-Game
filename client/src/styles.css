@@ -8639,42 +8639,35 @@ button.key-cap.clash:hover:not(:disabled) {
   letter-spacing: 0.06em;
 }
 
-/* Gemini 2K emblem halo behind end lamps (clear/maxcombo/perfect -> emblem_clear, crashed -> emblem_crash) */
-.hud-lamp-emblem {
-  display: none;
-  width: 2.8em;
-  height: 2.8em;
-  opacity: 0.28;
-  pointer-events: none;
-  background: radial-gradient(circle, #ffffff 12%, var(--lamp, #37e2ff) 72%);
-  -webkit-mask: var(--emblem-clear) center / contain no-repeat;
-  mask: var(--emblem-clear) center / contain no-repeat;
+/* Legacy 2D lamp seal/ring/burst/sparks & duplicate CSS emblem retired in favor of Phase 5 3D CinematicFx3D crest + embers/shards */
+.hud-lamp-emblem,
+.hud-lamp-seal,
+.hud-lamp-ring,
+.hud-lamp-burst,
+.hud-lamp-sparks,
+.hud-lamp-fly {
+  display: none !important;
 }
 
-.hud-lamp.show:not(.aided):not(.failed) .hud-lamp-emblem {
+.hud-lamp.worded:not(.failed):not(.pictured) .hud-lamp-text {
   display: block;
-  animation: lamp-emblem-rise 0.65s cubic-bezier(0.2, 0.85, 0.3, 1) both;
+  text-shadow:
+    0 0 18px color-mix(in srgb, var(--lamp) 72%, transparent),
+    0 0 38px color-mix(in srgb, var(--lamp) 38%, transparent);
+  animation: lamp-modern-rise 0.55s cubic-bezier(0.2, 0.88, 0.3, 1) both;
 }
 
-.hud-lamp.show.failed.crashed .hud-lamp-emblem {
-  display: block;
-  opacity: 0.34;
-  background: radial-gradient(circle, #ff7096 20%, #8c52ff 85%);
-  -webkit-mask: var(--emblem-crash) center / contain no-repeat;
-  mask: var(--emblem-crash) center / contain no-repeat;
-}
-
-@keyframes lamp-emblem-rise {
-  from { opacity: 0; transform: scale(0.72); }
-  to { opacity: 0.28; transform: scale(1); }
+@keyframes lamp-modern-rise {
+  0% { opacity: 0; transform: scale(1.22) translateY(0.12em); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .hud-lamp.worded:not(.failed):not(.pictured) .hud-lamp-text {
+    animation: none;
+  }
   .hud-judge-glint,
   .hud-combo-ring {
     display: none;
-  }
-  .hud-lamp.show .hud-lamp-emblem {
-    animation: none;
   }
 }

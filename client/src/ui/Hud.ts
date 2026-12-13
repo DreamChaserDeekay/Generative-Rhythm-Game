@@ -451,11 +451,8 @@ export class Hud {
   private readonly comboRing: HTMLElement;
   private readonly lamp: HTMLElement;
   private readonly lampText: HTMLElement;
-  private readonly lampFly: HTMLElement;
   /** The end's pictures, once they are loaded (null: the styles draw the lamp). */
   private endArt: EndArt | null = null;
-  /** The flight of the combo's number to the middle at a full combo's end. */
-  private comboFlight: Animation | null = null;
   /** 동작 줄이기 (prefers-reduced-motion): nothing flies; the styles leave their own motion out as well. */
   private readonly still: boolean;
   private readonly skip: HTMLElement;
@@ -553,8 +550,7 @@ export class Hud {
       <div class="hud-toast" data-testid="hud-toast"></div>
       <div class="hud-skip" data-testid="hud-skip"><kbd></kbd> 건너뛰기</div>
       <div class="hud-end-keys" data-testid="hud-end-keys"></div>
-      <div class="hud-lamp-fly" aria-hidden="true"></div>
-      <div class="hud-lamp"><i class="hud-lamp-emblem" aria-hidden="true"></i><i class="hud-lamp-ring"></i><i class="hud-lamp-burst"></i><span class="hud-lamp-seal"><i class="hud-lamp-half top"><i class="hud-lamp-mark"></i></i><i class="hud-lamp-half bottom"><i class="hud-lamp-mark"></i></i></span><span class="hud-lamp-sparks"></span><span class="hud-lamp-text"></span><i class="hud-lamp-art"></i></div>`;
+      <div class="hud-lamp"><span class="hud-lamp-text"></span><i class="hud-lamp-art"></i></div>`;
     const q = (sel: string) => root.querySelector(sel) as HTMLElement;
     q('.hud-title').textContent = info.title;
     q('.hud-artist').textContent = info.artist;
@@ -725,31 +721,11 @@ export class Hud {
     this.root.style.setProperty('--emblem-crash', `url("${emblemUrl('crash')}")`);
     this.lamp = q('.hud-lamp');
     this.lampText = q('.hud-lamp-text');
-    this.lampFly = q('.hud-lamp-fly');
-    const sparks = q('.hud-lamp-sparks');
-    for (let i = 0; i < LAMP_SPARKS; i++) {
-      const { dx, dy, delayMs } = lampSpark(i);
-      const spark = document.createElement('i');
-      spark.style.setProperty('--dx', `${dx.toFixed(2)}em`);
-      spark.style.setProperty('--dy', `${dy.toFixed(2)}em`);
-      spark.style.setProperty('--wait', `${delayMs}ms`);
-      sparks.append(spark);
-    }
     this.still = typeof window !== 'undefined' && (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
-    // the end's pictures: loaded while the song plays, long before they are shown
+    // Ending calligraphy words: loaded while the song plays, long before they are shown
     void loadEndArt().then((art) => {
       if (!art) return;
       this.endArt = art;
-      this.root.style.setProperty('--end-ring', `url("${art.url(art.index.ring.file)}")`);
-      this.root.style.setProperty('--end-ring-frames', String(art.index.ring.frames));
-      this.root.style.setProperty('--end-sparks', `url("${art.url(art.index.sparks.file)}")`);
-      this.root.style.setProperty('--end-sparks-frames', String(art.index.sparks.frames));
-      const burst = art.index.burst;
-      if (burst) {
-        this.root.style.setProperty('--end-burst', `url("${art.url(burst.file)}")`);
-        this.root.style.setProperty('--end-burst-frames', String(burst.frames));
-        this.root.dataset.burst = '';
-      }
     });
     this.skip = q('.hud-skip');
     this.endKeys = q('.hud-end-keys');
@@ -1501,19 +1477,17 @@ export class Hud {
    */
   showLamp(text: string, kind: string, crashed = false): void {
     noteTrail(`hud:lamp ${kind}`);
-    const worded = WORDED_LAMPS.has(kind);
-    // where the combo's number is, before it leaves with the judgement (a full combo's: it flies into the words,
-    // where it bursts: .hud-lamp-burst)
-    const combo = (kind === 'maxcombo' || kind === 'perfect') && !this.still ? this.comboNum.getBoundingClientRect() : null;
+    // Unified Phase 5 ending presentation: every lamp renders cleanly as worded typography/art
+    // over the 3D CinematicFx3D crest & embers/shards (retiring overlapping legacy 2D seal/ring/burst/sparks/combo-flight).
+    const wordedArt = WORDED_LAMPS.has(kind);
     if (kind === 'aided') this.lamp.removeAttribute('data-testid');
     else this.lamp.dataset.testid = 'hud-lamp';
     this.lamp.dataset.lamp = kind;
     this.lamp.setAttribute('aria-label', text);
-    this.lampText.textContent = worded ? text : '';
-    this.lamp.className = `hud-lamp show ${kind} lamp-${kind} ${worded ? 'worded' : 'sealed'}${crashed ? ' crashed' : ''}${this.pictureLamp(kind, text) ? ' pictured' : ''}`;
+    this.lampText.textContent = text;
+    const pictured = wordedArt && this.pictureLamp(kind, text);
+    this.lamp.className = `hud-lamp show ${kind} lamp-${kind} worded at-once${crashed ? ' crashed' : ''}${pictured ? ' pictured' : ''}`;
     this.root.classList.add('ended');
-    if (combo && combo.width > 0 && this.comboNum.textContent) this.flyCombo(combo);
-    else this.lamp.classList.add('at-once');
   }
 
   /**
@@ -1537,30 +1511,6 @@ export class Hud {
     return true;
   }
 
-  /** The combo's number, from where it stood (`from`) to the middle of the lamp, where the words take its place. */
-  private flyCombo(from: DOMRect): void {
-    const root = this.root.getBoundingClientRect();
-    const to = this.lamp.getBoundingClientRect();
-    const fly = this.lampFly;
-    fly.textContent = this.comboNum.textContent;
-    fly.style.color = getComputedStyle(this.comboNum).color;
-    fly.style.fontSize = `${from.height}px`;
-    fly.style.left = `${from.left + from.width / 2 - root.left}px`;
-    fly.style.top = `${from.top + from.height / 2 - root.top}px`;
-    const dx = to.left + to.width / 2 - (from.left + from.width / 2);
-    const dy = to.top + to.height / 2 - (from.top + from.height / 2);
-    const grow = Math.min(2.2, Math.max(1, (to.height * 0.9) / Math.max(1, from.height)));
-    this.comboFlight?.cancel();
-    this.comboFlight = fly.animate(
-      [
-        { transform: 'translate(-50%, -50%) scale(1)', opacity: 1 },
-        { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(${grow})`, opacity: 1, offset: 0.82 },
-        { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(${grow * 1.25})`, opacity: 0 },
-      ],
-      { duration: COMBO_FLIGHT_MS / 0.82, easing: 'cubic-bezier(0.5, 0, 0.2, 1)', fill: 'both' },
-    );
-  }
-
   /** A play that ends failed with its gauge short of the line: what is left of the gauge runs out, red. */
   drainGauge(): void {
     noteTrail('hud:drain');
@@ -1574,8 +1524,6 @@ export class Hud {
   }
 
   hideLamp(): void {
-    this.comboFlight?.cancel();
-    this.comboFlight = null;
     this.lamp.className = 'hud-lamp';
     this.lamp.removeAttribute('data-testid');
     delete this.lamp.dataset.lamp;

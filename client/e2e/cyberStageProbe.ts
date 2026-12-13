@@ -14,6 +14,10 @@ export interface CyberStageProbeResult {
   idleActive: boolean;
   idleMaxDiff: number;
   roundtripMaxDiff: number;
+  backdropOffActive: boolean;
+  backdropOffMaxDiff: number;
+  stageOffGameplayActive: boolean;
+  stageOffEndingActive: boolean;
   quietFlankLum: number;
   loudFlankLum: number;
   loudLeftFlankLift: number;
@@ -21,6 +25,7 @@ export interface CyberStageProbeResult {
   quietEqMean: number;
   loudEqMean: number;
   buildWarpIntensity: number;
+  buildSlipstreamIntensity: number;
   outerLaneNoteContrast: number;
   innerLaneNoteContrast: number;
   bareOuterNoteContrast: number;
@@ -30,8 +35,8 @@ export interface CyberStageProbeResult {
   peakNoFeverOuterNoteContrast: number;
   peakNoFeverInnerNoteContrast: number;
   reducedWarpIntensity: number;
-  reducedLaserIntensity: number;
-  peakLaserIntensity: number;
+  reducedSlipstreamIntensity: number;
+  peakSlipstreamIntensity: number;
   stillWarpIntensity: number;
   stillFlankChangedPx: number;
   bareFlankChangedPx: number;
@@ -233,6 +238,10 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     directive: StageDirective | null,
     useNotes: SessionNote[],
     feverActive = false,
+    stageArena = stage !== null,
+    stageSpeed = 1.25,
+    stageFxEnabled = stage !== null,
+    ending: { kind: 'none' | 'clear' | 'hard' | 'maxcombo' | 'perfect' | 'failed' | 'crashed'; elapsedMs: number } | null = null,
   ) => {
     const frame = {
       timeMs: 5000,
@@ -242,12 +251,22 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
       keyDown: () => false,
       barTimes,
       fever: { active: feverActive, multiplier: feverActive ? 4 : 1, remaining: feverActive ? 1 : 0 },
-      post: { state: stage, washColor: [0.22, 0.89, 1] as const, moving: true, audio, directive },
+      ending,
+      post: {
+        state: stage,
+        washColor: [0.22, 0.89, 1] as const,
+        moving: true,
+        audio,
+        directive,
+        stageArena,
+        stageFxEnabled,
+        stageSpeed,
+      },
     };
     tr.render(frame, 2000);
     tr.render(frame, 2120);
     tr.render(frame, 2240);
-    return { ...compositeDark(canvas), stats: tr.cyberStageStats };
+    return { ...compositeDark(canvas), stats: tr.cyberStageStats, cinStats: tr.cinematicStats };
   };
 
   // ── 1) Idle / Stage-Off baseline (post.state = null -> cyberStage hidden, 0/255 diff) ──
@@ -345,9 +364,11 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     secondaryHex: 0xff4fd8,
     accentHex: 0xffe066,
   };
-  const build = renderState(main.tr, main.canvas, buildStage, makeAudio(0.65, 0.5), buildDir, notes, false);
-  // Full-screen 1280x720 roundtrip check: turning stage back off (null) restores exact bare frame (<= 1/255 everywhere)
-  const afterOff = renderState(main.tr, main.canvas, null, null, null, notes, false);
+  const build = renderState(main.tr, main.canvas, buildStage, makeAudio(0.65, 0.5), buildDir, notes, false, true, 1.5);
+
+  // Full-screen 1280x720 roundtrip check: settle Phase 7B gear-light FFT smoother, then verify stage off restores exact bare frame (<= 1/255)
+  for (let s = 0; s < 8; s++) renderState(main.tr, main.canvas, null, null, null, notes, false, false, 1.0, false, null);
+  const afterOff = renderState(main.tr, main.canvas, null, null, null, notes, false, false, 1.0, false, null);
   let roundtripMaxDiff = 0;
   for (let i = 0; i < noteBare.pixels.length; i += 4) {
     roundtripMaxDiff = Math.max(
@@ -357,6 +378,34 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
       Math.abs(noteBare.pixels[i + 2] - afterOff.pixels[i + 2]),
     );
   }
+
+  // Master stageArena=false (스테이지 배경 끔) hides 3D cyberStage completely even while StageState is non-null
+  const backdropOff = renderState(main.tr, main.canvas, peakStage, makeAudio(0.95, 0.9), peakDir, notes, false, false, 1.25, true);
+  const backdropOffActive = backdropOff.stats.active;
+  let backdropOffMaxDiff = 0;
+  for (let y = 80; y <= 520; y += 2) {
+    for (const [x0, x1] of [
+      [40, 220],
+      [1060, 1240],
+    ] as const) {
+      for (let x = x0; x <= x1; x += 2) {
+        const i = (y * W + x) * 4;
+        backdropOffMaxDiff = Math.max(
+          backdropOffMaxDiff,
+          Math.abs(noteBare.pixels[i] - backdropOff.pixels[i]),
+          Math.abs(noteBare.pixels[i + 1] - backdropOff.pixels[i + 1]),
+          Math.abs(noteBare.pixels[i + 2] - backdropOff.pixels[i + 2]),
+        );
+      }
+    }
+  }
+  // Master stageFx=off suppresses gameplay milestone/FEVER cinematics while preserving song-end cinematics
+  main.tr.triggerComboMilestone(200, 2100);
+  main.tr.triggerFeverShock(4, 2100);
+  const stageOffGameplay = renderState(main.tr, main.canvas, null, null, null, notes, true, false, 1.0, false, null);
+  const stageOffGameplayActive = stageOffGameplay.cinStats.active;
+  const stageOffEnding = renderState(main.tr, main.canvas, null, null, null, notes, false, false, 1.0, false, { kind: 'perfect', elapsedMs: 360 });
+  const stageOffEndingActive = stageOffEnding.cinStats.active && stageOffEnding.cinStats.endingKind === 'perfect';
   main.tr.dispose();
 
   // ── 5) reducedFlash & still safety ──
@@ -411,6 +460,10 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     idleActive,
     idleMaxDiff,
     roundtripMaxDiff,
+    backdropOffActive,
+    backdropOffMaxDiff,
+    stageOffGameplayActive,
+    stageOffEndingActive,
     quietFlankLum,
     loudFlankLum,
     loudLeftFlankLift: loudLeft - bareLeft,
@@ -418,6 +471,7 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     quietEqMean: quiet.stats.eqMean,
     loudEqMean: loud.stats.eqMean,
     buildWarpIntensity: build.stats.warpIntensity,
+    buildSlipstreamIntensity: build.stats.slipstreamIntensity,
     outerLaneNoteContrast: outerC.stageRatio,
     innerLaneNoteContrast: innerC.stageRatio,
     bareOuterNoteContrast: outerC.bareRatio,
@@ -427,8 +481,8 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     peakNoFeverOuterNoteContrast: noFeverOuterC.stageRatio,
     peakNoFeverInnerNoteContrast: noFeverInnerC.stageRatio,
     reducedWarpIntensity: rfSnap.stats.warpIntensity,
-    reducedLaserIntensity: rfSnap.stats.laserIntensity,
-    peakLaserIntensity: loud.stats.laserIntensity,
+    reducedSlipstreamIntensity: rfSnap.stats.slipstreamIntensity,
+    peakSlipstreamIntensity: loud.stats.slipstreamIntensity,
     stillWarpIntensity: stillSnap.stats.warpIntensity,
     stillFlankChangedPx,
     bareFlankChangedPx,
@@ -437,4 +491,361 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     buildWarpPng: build.png,
     reducedPng: rfSnap.png,
   };
+}
+
+export interface StageVelocityWcagCase {
+  name: string;
+  scene: 'drift' | 'kaleido' | 'tunnel' | 'prism';
+  cover: 'house' | 'jacket';
+  jacket?: 'mixed' | 'checker';
+  brightness: number;
+  stageSpeed: number;
+  fever: number;
+  reducedFlash: boolean;
+  still: boolean;
+  maxConcurrentPx: number;
+  maxWindow: string;
+  flashesPerSec: number;
+}
+
+const LIN_LUT = new Float32Array(256);
+for (let v = 0; v < 256; v++) {
+  const c = v / 255;
+  LIN_LUT[v] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+
+function highContrastJacketUrl(style: 'mixed' | 'checker'): string {
+  const c = drawingCanvas();
+  c.width = 512;
+  c.height = 512;
+  const g = context2d(c);
+  g.fillStyle = '#05050a';
+  g.fillRect(0, 0, 512, 512);
+  if (style === 'checker') {
+    g.fillStyle = '#f4f4f4';
+    for (let y = 0; y < 512; y += 32) {
+      for (let x = (y / 32) % 2 === 0 ? 0 : 32; x < 512; x += 64) g.fillRect(x, y, 32, 32);
+    }
+    for (const [cx, cy, r, col] of [
+      [140, 150, 60, '#ff2d55'],
+      [360, 330, 80, '#30d5ff'],
+      [380, 110, 40, '#ffd60a'],
+    ] as const) {
+      g.fillStyle = col;
+      g.beginPath();
+      g.arc(cx, cy, r, 0, Math.PI * 2);
+      g.fill();
+    }
+    return c.toDataURL('image/png');
+  }
+  const colors = ['#ff2d55', '#ffd60a', '#30d5ff', '#ffffff', '#7a5cff'];
+  for (let i = 0; i < 14; i++) {
+    g.fillStyle = colors[i % colors.length];
+    g.fillRect((i * 97) % 470, (i * 61) % 470, 40 + ((i * 37) % 90), 18 + ((i * 53) % 70));
+  }
+  g.fillStyle = '#ffffff';
+  for (let y = 0; y < 512; y += 12) g.fillRect(0, y, 512, 4);
+  g.font = 'bold 150px sans-serif';
+  g.fillStyle = '#ffffff';
+  g.fillText('GRG', 40, 320);
+  g.strokeStyle = '#000000';
+  g.lineWidth = 10;
+  g.strokeText('GRG', 40, 320);
+  return c.toDataURL('image/png');
+}
+
+export interface StageVelocityWcagConfig {
+  name: string;
+  scene: 'drift' | 'kaleido' | 'tunnel' | 'prism';
+  cover: 'house' | 'jacket';
+  jacket?: 'mixed' | 'checker';
+  brightness: number;
+  stageSpeed: number;
+  fever?: number;
+  reducedFlash?: boolean;
+  still?: boolean;
+}
+
+export const DEFAULT_BRIGHTNESS_WCAG_CONFIGS: readonly StageVelocityWcagConfig[] = [
+  // Hardest stress cases first (fail-fast)
+  { name: 'tun-checker-b035-s25', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5 },
+  { name: 'rf-tun-checker-b035-s25', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5, reducedFlash: true },
+  { name: 'tun-checker-b035-s25-x5', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5, fever: 5 },
+  { name: 'drift-checker-b035-s25', scene: 'drift', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5 },
+  { name: 'prism-checker-b035-s25', scene: 'prism', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5 },
+  { name: 'kal-mixed-b035-s25', scene: 'kaleido', cover: 'jacket', jacket: 'mixed', brightness: 0.35, stageSpeed: 2.5 },
+  { name: 'kal-checker-b072-s25-x5', scene: 'kaleido', cover: 'jacket', jacket: 'checker', brightness: 0.72, stageSpeed: 2.5, fever: 5 },
+  { name: 'tun-checker-b035-s1', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 1 },
+  { name: 'tun-checker-b072-s25', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.72, stageSpeed: 2.5 },
+  { name: 'tun-checker-b1-s25', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 1.0, stageSpeed: 2.5 },
+  { name: 'tun-mixed-b035-s1', scene: 'tunnel', cover: 'jacket', jacket: 'mixed', brightness: 0.35, stageSpeed: 1 },
+  { name: 'tun-mixed-b035-s25', scene: 'tunnel', cover: 'jacket', jacket: 'mixed', brightness: 0.35, stageSpeed: 2.5 },
+  { name: 'tun-house-b035-s25', scene: 'tunnel', cover: 'house', brightness: 0.35, stageSpeed: 2.5 },
+  { name: 'still-tun-checker-b035-s25', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5, still: true },
+];
+
+/**
+ * Runs one WCAG 2.3.1 60fps 4s temporal flash measurement (after 1s warmup) under 150 BPM kick audio.
+ */
+export async function runDefaultBrightnessWcagCase(cfg: StageVelocityWcagConfig): Promise<StageVelocityWcagCase> {
+  const [res] = await runDefaultBrightnessWcagGate([cfg]);
+  return res;
+}
+
+/**
+ * Full 14-config WCAG 2.3.1 60fps 4s temporal flash gate across default brightness (0.35),
+ * elevated (0.72), and max (1.0), all 4 backdrop scenes (tunnel/drift/prism/kaleido),
+ * HI_SPEED 4 (1.0) & HI_SPEED 10 (2.5), FEVER x5, reducedFlash, and still under 150 BPM kick audio.
+ */
+export async function runDefaultBrightnessWcagGate(
+  configs: readonly StageVelocityWcagConfig[] = DEFAULT_BRIGHTNESS_WCAG_CONFIGS,
+): Promise<StageVelocityWcagCase[]> {
+  await ensureVfxImages();
+  const mode = keyModes['4K'];
+  const BPM = 150;
+  const FPS = 60;
+  const WARM_S = 1;
+  const MEASURE_S = 4;
+  const DW = W >> 1;
+  const DH = H >> 1;
+  const WIN_W = 170;
+  const WIN_H = 128;
+  const STRIDE = 8;
+  const nx = Math.floor((DW - WIN_W) / STRIDE) + 1;
+  const ny = Math.floor((DH - WIN_H) / STRIDE) + 1;
+  const thrWcag = Math.round(WIN_W * WIN_H * 0.25);
+
+  const timing = { offsetMs: 0, tempoMap: [{ beat: 0, bpm: BPM }], meter: [{ measure: 0, beatsPerMeasure: 4 }] };
+  const tempo = new TempoMap(timing);
+  const scroll = new ScrollModel({
+    trackLength: cameraConfig.trackLength,
+    visibleMs: 1200,
+    lift: 0,
+    mode: 'time',
+    timing,
+    rate: 1,
+    durationMs: 60_000,
+  });
+  const barTimes = tempo.barLines(60_000);
+  const mixedUrl = highContrastJacketUrl('mixed');
+  const checkerUrl = highContrastJacketUrl('checker');
+
+  const out = drawingCanvas();
+  out.width = W;
+  out.height = H;
+  const g = context2d(out);
+  const n = DW * DH;
+  const lum = new Float32Array(n);
+  const ref = new Float32Array(n);
+  const dir = new Int8Array(n);
+  const lastT = new Int32Array(n);
+  const recent = new Uint8Array(n);
+  const integ = new Uint32Array((DW + 1) * (DH + 1));
+  const above = new Uint8Array(nx * ny);
+  const bars = new Float32Array(EQ_BAR_COUNT);
+  const audio: AudioReactorFrame = { subBass: 0, bass: 0, mid: 0, high: 0, onset: 0, energy: 0, bars };
+
+  const results: StageVelocityWcagCase[] = [];
+
+  for (const cfg of configs) {
+    const reducedFlash = cfg.reducedFlash ?? false;
+    const still = cfg.still ?? false;
+    const fever = cfg.fever ?? 0;
+
+    const canvas = drawingCanvas();
+    canvas.width = W;
+    canvas.height = H;
+    const tr = new TrackRenderer(canvas, {
+      mode,
+      camera: cameraConfig.presets.SDVX,
+      trackWidth: cameraConfig.trackWidth,
+      trackLength: cameraConfig.trackLength,
+      reducedFlash,
+      still,
+      fxQuality: 'high',
+      forcePostFx: true,
+      covers: { sudden: 0, hidden: 0, lift: 0 },
+      skin: BASE_SKIN,
+      barLines: false,
+      keyBeamLength: 1,
+      hitEffectSize: 'normal',
+      sideNotes: 'half',
+      laneColors: laneColorsFor(BASE_SKIN, mode),
+    });
+
+    const loaded = new Promise<string>((res) => {
+      tr.setBackdrop({
+        coverUrl: cfg.cover === 'jacket' ? (cfg.jacket === 'checker' ? checkerUrl : mixedUrl) : null,
+        seed: 42,
+        brightness: cfg.brightness,
+        reducedFlash,
+        still,
+        onPicture: (name) => {
+          if (name !== 'colors') res(name);
+        },
+      });
+    });
+    tr.resize(W, H);
+    attachVfx(tr);
+    await Promise.race([loaded, new Promise<string>((r) => setTimeout(() => r('timeout'), 5000))]);
+
+    lastT.fill(-1000);
+    above.fill(0);
+    const events: number[][] = Array.from({ length: nx * ny }, () => []);
+    let maxArea = 0;
+    let maxWindow = '';
+
+    const total = (WARM_S + MEASURE_S) * FPS;
+    const first = WARM_S * FPS;
+    const beatMs = 60_000 / BPM;
+
+    for (let f = 0; f < total; f++) {
+      const t = f / FPS;
+      const timeMs = 5000 + t * 1000;
+      const bp = (timeMs % beatMs) / beatMs;
+      audio.bass = 0.95 * Math.exp(-bp * 5);
+      audio.subBass = audio.bass;
+      audio.mid = 0.5 + 0.3 * Math.exp(-bp * 3);
+      audio.high = 0.4 + 0.4 * (bp < 0.5 ? 1 : 0);
+      audio.onset = bp < 0.08 ? 1 : 0;
+      audio.energy = 0.4 + 0.5 * audio.bass;
+      for (let i = 0; i < EQ_BAR_COUNT; i++) bars[i] = Math.min(1, audio.bass * (1 - i * 0.08) + 0.2);
+
+      const st = restState();
+      st.backdrop = cfg.scene;
+      st.backdropFrom = cfg.scene;
+      st.glow = 0.55;
+      st.pulse = 0.25;
+      st.speed = 1.1;
+
+      tr.render(
+        {
+          timeMs,
+          scroll,
+          notes: [],
+          heldNote: () => null,
+          keyDown: () => false,
+          barTimes,
+          fever: { active: fever > 0, multiplier: fever > 0 ? fever : 1, remaining: fever > 0 ? 1 : 0 },
+          post: {
+            state: st,
+            washColor: [0.22, 0.89, 1] as const,
+            moving: true,
+            audio,
+            stageArena: true,
+            stageFxEnabled: true,
+            stageSpeed: cfg.stageSpeed,
+          },
+        },
+        10_000 + t * 1000,
+      );
+      if (f < first) continue;
+
+      g.fillStyle = '#04060d';
+      g.fillRect(0, 0, W, H);
+      g.drawImage(canvas, 0, 0, W, H);
+      const px = g.getImageData(0, 0, W, H).data;
+      for (let y = 0; y < DH; y++) {
+        for (let x = 0; x < DW; x++) {
+          let l = 0;
+          for (const [ox, oy] of [
+            [0, 0],
+            [1, 0],
+            [0, 1],
+            [1, 1],
+          ] as const) {
+            const idx = ((2 * y + oy) * W + 2 * x + ox) * 4;
+            l += 0.2126 * LIN_LUT[px[idx]] + 0.7152 * LIN_LUT[px[idx + 1]] + 0.0722 * LIN_LUT[px[idx + 2]];
+          }
+          lum[y * DW + x] = l / 4;
+        }
+      }
+
+      const fi = f - first;
+      for (let p = 0; p < n; p++) {
+        const L = lum[p];
+        if (fi === 0) {
+          ref[p] = L;
+          dir[p] = 0;
+          continue;
+        }
+        if (dir[p] >= 0) {
+          if (L > ref[p]) ref[p] = L;
+          else if (ref[p] - L >= 0.1 && L < 0.8) {
+            dir[p] = -1;
+            ref[p] = L;
+            lastT[p] = fi;
+          }
+        }
+        if (dir[p] < 0 && lastT[p] !== fi) {
+          if (L < ref[p]) ref[p] = L;
+          else if (L - ref[p] >= 0.1 && ref[p] < 0.8) {
+            dir[p] = 1;
+            ref[p] = L;
+            lastT[p] = fi;
+          }
+        }
+        recent[p] = fi - lastT[p] <= 2 ? 1 : 0;
+      }
+
+      for (let y = 0; y < DH; y++) {
+        let row = 0;
+        for (let x = 0; x < DW; x++) {
+          row += recent[y * DW + x];
+          integ[(y + 1) * (DW + 1) + x + 1] = integ[y * (DW + 1) + x + 1] + row;
+        }
+      }
+
+      for (let wy = 0; wy < ny; wy++) {
+        for (let wx = 0; wx < nx; wx++) {
+          const x0 = wx * STRIDE;
+          const y0 = wy * STRIDE;
+          const a =
+            integ[(y0 + WIN_H) * (DW + 1) + x0 + WIN_W] -
+            integ[y0 * (DW + 1) + x0 + WIN_W] -
+            integ[(y0 + WIN_H) * (DW + 1) + x0] +
+            integ[y0 * (DW + 1) + x0];
+          const wIdx = wy * nx + wx;
+          if (a > maxArea) {
+            maxArea = a;
+            maxWindow = `${x0 * 2},${y0 * 2}`;
+          }
+          if (a >= thrWcag && !above[wIdx]) {
+            above[wIdx] = 1;
+            events[wIdx].push(fi);
+          } else if (a < thrWcag * 0.5) {
+            above[wIdx] = 0;
+          }
+        }
+      }
+    }
+
+    tr.dispose();
+    let bestTransitions = 0;
+    for (let wIdx = 0; wIdx < nx * ny; wIdx++) {
+      const ev = events[wIdx];
+      for (let i = 0; i < ev.length; i++) {
+        let j = i;
+        while (j + 1 < ev.length && ev[j + 1] - ev[i] < FPS) j++;
+        if (j - i + 1 > bestTransitions) bestTransitions = j - i + 1;
+      }
+    }
+
+    results.push({
+      name: cfg.name,
+      scene: cfg.scene,
+      cover: cfg.cover,
+      jacket: cfg.jacket,
+      brightness: cfg.brightness,
+      stageSpeed: cfg.stageSpeed,
+      fever,
+      reducedFlash,
+      still,
+      maxConcurrentPx: maxArea * 4,
+      maxWindow,
+      flashesPerSec: bestTransitions / 2,
+    });
+  }
+
+  return results;
 }

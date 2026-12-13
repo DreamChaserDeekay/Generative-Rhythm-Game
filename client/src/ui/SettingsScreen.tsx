@@ -727,7 +727,7 @@ export function SettingsScreen({
               ] as [StageFx, string][]
             }
             onChange={(v) => set('stageFx', v)}
-            help="곡의 구간(후렴·빌드업·브레이크)과 노트를 읽어 카메라와 화면 전체 효과, 배경을 곡마다 자동으로 연출합니다. 판정선은 늘 제자리에 있고, 트랙이 한 바퀴 도는 큰 연출(강하게)은 노트가 없는 틈에만 나옵니다. 끄면 채보에 든 카메라 신호만 씁니다."
+            help="곡의 구간(후렴·빌드업·브레이크)과 노트를 읽어 카메라·배경·3D 스테이지 연출을 곡마다 자동으로 실행합니다. 끄면 무대·배경·3D 속도감 연출과 자동 카메라가 꺼지고 곡 종료 엔딩 연출만 유지됩니다."
           />
           <Toggle
             {...row}
@@ -736,7 +736,7 @@ export function SettingsScreen({
             value={settings.stageBackdrop}
             defaultValue={d.stageBackdrop}
             onChange={(v) => set('stageBackdrop', v)}
-            help="곡 그림으로 만든 움직이는 배경입니다(스테이지 연출이 켜져 있을 때). 박자에 맞춰 뛰고 구간마다 모습이 바뀝니다. 배경 영상이 있는 곡은 영상이 나옵니다. 끄면 곡 그림이 흐리게 깔립니다."
+            help="곡 그림으로 만든 고해상도 움직이는 배경과 3D 속도감·레일 음파 스테이지를 표시합니다(스테이지 연출이 켜져 있을 때). 끄면 3D 스테이지와 움직이는 배경이 모두 꺼지고 흐린 곡 그림만 남습니다."
           />
           <Choice
             {...row}

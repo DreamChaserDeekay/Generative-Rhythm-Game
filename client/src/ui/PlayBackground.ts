@@ -31,10 +31,10 @@ export interface BackgroundOptions {
  * The blurred field is drawn once, small (FIELD_W x FIELD_H, the jacket FIELD_MARGIN larger than it so the blur has no
  * edge), and stretched: no filter is run while the song plays.
  */
-const FIELD_W = 160;
-const FIELD_H = 90;
-const FIELD_MARGIN = 12;
-const FIELD_BLUR_PX = 3.2;
+const FIELD_W = 480;
+const FIELD_H = 270;
+const FIELD_MARGIN = 36;
+const FIELD_BLUR_PX = 8.5;
 /** How dark the field is laid (MyMusicPlayer's 52 % black over its blur). */
 const FIELD_SHADE = 0.52;
 const BARS = 48;

@@ -862,25 +862,27 @@ export class CinematicFx3D {
     hdrActive: boolean,
     emissiveScale: number,
     quality: FxQuality = 'high',
+    stageGameplayFx = true,
   ): void {
     const tSec = this.still ? 0 : perfNow / 1000;
     const bloomMult = hdrActive ? emissiveScale * (this.reducedFlash ? 0.25 : 1.0) : 0;
     const lowTier = quality === 'low' || !hdrActive;
     const rfScale = this.reducedFlash ? 0.25 : 1.0;
 
-    // 1) Active combo milestone outer wing wave
+    // 1) Active combo milestone outer wing wave (disabled when 스테이지 연출 is off)
     const msAge = perfNow - this.milestoneStartMs;
-    const milestoneActive = !this.still && msAge >= 0 && msAge < BURST_DURATION_MS;
+    const milestoneActive = stageGameplayFx && !this.still && msAge >= 0 && msAge < BURST_DURATION_MS;
     const msP = milestoneActive ? msAge / BURST_DURATION_MS : 0;
 
-    // 2) Active FEVER activation shockwave
+    // 2) Active FEVER activation shockwave & persistent outer crests (disabled when 스테이지 연출 is off)
+    const effFeverTier: FeverStageTier = stageGameplayFx ? feverTier : 0;
     const fvAge = perfNow - this.feverShockStartMs;
-    const feverShockActive = !this.still && fvAge >= 0 && fvAge < FEVER_SHOCK_DURATION_MS;
+    const feverShockActive = stageGameplayFx && !this.still && fvAge >= 0 && fvAge < FEVER_SHOCK_DURATION_MS;
     const fvP = feverShockActive ? fvAge / FEVER_SHOCK_DURATION_MS : 0;
 
-    // 3) Intro power-up convergence (only while lanes/judge line are lighting up at song start)
+    // 3) Intro power-up convergence (only while lanes/judge line are lighting up at song start & 스테이지 연출 on)
     let introEnergy = 0;
-    if (stage && stage.crack <= 0 && (!ending || ending.kind === 'none')) {
+    if (stageGameplayFx && stage && stage.crack <= 0 && (!ending || ending.kind === 'none')) {
       let maxFlare = 0;
       for (let i = 0; i < stage.flare.length; i++) if (stage.flare[i] > maxFlare) maxFlare = stage.flare[i];
       if (stage.line < 0.995 || maxFlare > 0.02) {
@@ -889,7 +891,7 @@ export class CinematicFx3D {
     }
     const introActive = introEnergy > 0.01;
 
-    // 4) Ending & TRACK CRASH cinematics
+    // 4) Ending & TRACK CRASH cinematics (ALWAYS preserved even when 스테이지 연출 is off)
     const endingKind: EndingCinematicKind = ending?.kind ?? 'none';
     const endSec = Math.max(0, (ending?.elapsedMs ?? 0) / 1000);
     const shatterActive = Boolean((stage && stage.crack > 0.004) || endingKind === 'crashed');
@@ -903,7 +905,7 @@ export class CinematicFx3D {
     this.shatterSceneMesh.visible = this.shatterBloomMesh.visible = false;
     this.emberSceneMesh.visible = this.emberBloomMesh.visible = false;
 
-    const anyActive = milestoneActive || feverShockActive || feverTier > 0 || introActive || shatterActive || celebrateActive;
+    const anyActive = milestoneActive || feverShockActive || effFeverTier > 0 || introActive || shatterActive || celebrateActive;
     this.sceneGroup.visible = anyActive;
     this.bloomGroup.visible = anyActive && bloomMult > 0.005;
 
@@ -912,7 +914,7 @@ export class CinematicFx3D {
       milestoneActive,
       milestoneTier: milestoneActive ? this.milestoneTier : 0,
       feverShockActive,
-      feverTier,
+      feverTier: effFeverTier,
       introActive,
       endingKind,
       shatterActive,
@@ -948,25 +950,25 @@ export class CinematicFx3D {
     }
 
     // ── B) Twin Outer Holographic Emblem Crests (FEVER x2..x5 persistent evolution OR milestone crest) ──
-    if (feverTier > 0 || milestoneActive) {
-      const useMilestone = milestoneActive && feverTier === 0;
+    if (effFeverTier > 0 || milestoneActive) {
+      const useMilestone = milestoneActive && effFeverTier === 0;
       const tex = useMilestone ? this.emblems.milestone : this.emblems.fever;
-      const spec = FEVER_STAGE_SPECS[feverTier];
+      const spec = FEVER_STAGE_SPECS[effFeverTier];
       const [pHex, sHex] = useMilestone ? MILESTONE_PALETTE[this.milestoneTier] : [spec.primaryHex, spec.secondaryHex];
       this.priColor.setHex(pHex);
       this.secColor.setHex(sHex);
 
       // Slow harmonic drift on x5 (<= 0.12 Hz, zero WCAG flashes!)
-      if (feverTier === 4 && !this.still && !this.reducedFlash) {
+      if (effFeverTier === 4 && !this.still && !this.reducedFlash) {
         this.priColor.offsetHSL((tSec * 0.08) % 1, 0, 0);
         this.secColor.offsetHSL((tSec * 0.08 + 0.25) % 1, 0, 0);
       }
 
-      const env = useMilestone ? Math.sin(msP * Math.PI) : 0.65 + 0.12 * feverTier;
+      const env = useMilestone ? Math.sin(msP * Math.PI) : 0.65 + 0.12 * effFeverTier;
       const scale = useMilestone ? 0.82 + msP * 0.28 : spec.crestScale * 0.92;
       const hoverY = this.still ? 1.05 : 1.05 + Math.sin(tSec * 1.1) * 0.16;
       const glint = this.still ? 0.5 : ((tSec * 0.45) % 1.8) - 0.4;
-      const sceneGain = (useMilestone ? 0.42 : 0.30 + 0.055 * feverTier) * env * rfScale;
+      const sceneGain = (useMilestone ? 0.42 : 0.30 + 0.055 * effFeverTier) * env * rfScale;
       const bloomGain = sceneGain * 0.52 * bloomMult;
 
       for (let i = 0; i < 2; i++) {
