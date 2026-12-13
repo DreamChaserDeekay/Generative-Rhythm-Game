@@ -8497,53 +8497,55 @@ button.key-cap.clash:hover:not(:disabled) {
   display: inline-block;
 }
 
-/* Compositor-only metallic / holographic diagonal glint blade sweeping across judgement typography */
+/* Compositor-only metallic / holographic diagonal glint blade sweeping across judgement typography (elliptically feathered: zero rectangular bar) */
 .hud-judge-glint {
   position: absolute;
-  inset: -0.15em -0.25em;
+  inset: -0.10em -0.18em;
   pointer-events: none;
   opacity: 0;
   mix-blend-mode: screen;
   will-change: transform, opacity;
+  -webkit-mask-image: radial-gradient(ellipse 68% 58% at 50% 50%, #000 18%, transparent 96%);
+  mask-image: radial-gradient(ellipse 68% 58% at 50% 50%, #000 18%, transparent 96%);
   background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.08) 32%,
-    rgba(255, 255, 255, 0.92) 50%,
-    rgba(255, 255, 255, 0.08) 68%,
-    transparent 100%
+    108deg,
+    transparent 24%,
+    rgba(255, 255, 255, 0.14) 40%,
+    rgba(255, 255, 255, 0.88) 50%,
+    rgba(255, 255, 255, 0.14) 60%,
+    transparent 76%
   );
 }
 
 .hud-judge[data-grade='max100'] .hud-judge-glint {
   background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(78, 242, 255, 0.25) 24%,
-    rgba(255, 255, 255, 0.96) 46%,
-    rgba(255, 214, 92, 0.78) 60%,
-    rgba(196, 104, 255, 0.3) 76%,
-    transparent 100%
+    108deg,
+    transparent 20%,
+    rgba(78, 242, 255, 0.28) 36%,
+    rgba(255, 255, 255, 0.94) 48%,
+    rgba(255, 214, 92, 0.72) 56%,
+    rgba(196, 104, 255, 0.26) 66%,
+    transparent 82%
   );
 }
 
 .hud-judge[data-grade='max90'] .hud-judge-glint {
   background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(130, 224, 255, 0.25) 30%,
-    rgba(244, 252, 255, 0.88) 50%,
-    rgba(130, 224, 255, 0.25) 70%,
-    transparent 100%
+    108deg,
+    transparent 24%,
+    rgba(130, 224, 255, 0.26) 38%,
+    rgba(244, 252, 255, 0.84) 50%,
+    rgba(130, 224, 255, 0.26) 62%,
+    transparent 76%
   );
 }
 
 .hud-judge[data-grade='good'] .hud-judge-glint {
   background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 222, 130, 0.45) 50%,
-    transparent 100%
+    108deg,
+    transparent 28%,
+    rgba(255, 222, 130, 0.42) 50%,
+    transparent 72%
   );
 }
 
@@ -8578,7 +8580,7 @@ button.key-cap.clash:hover:not(:disabled) {
 .hud-combo[data-milestone-tier='4'] { --milestone-col: #ff5cb8; }
 .hud-combo[data-milestone-tier='5'] { --milestone-col: #e8fcff; }
 
-/* Arcade FEVER activation shockwave cut-in banner (positioned high at top 14%, clear of lower note reading zone) */
+/* Arcade FEVER activation cut-in banner (feathered optical ribbons: zero sharp rectangular box edges) */
 .hud-fever-cutin {
   --cutin: #37e2ff;
   --cutin-sec: #2a88ff;
@@ -8589,29 +8591,45 @@ button.key-cap.clash:hover:not(:disabled) {
   display: inline-flex;
   align-items: center;
   gap: 0.55em;
-  padding: 0.24em 1.25em 0.24em 0.85em;
+  padding: 0.28em 2.2em 0.28em 1.8em;
   font-family: var(--hud-font), var(--font-display);
   font-size: calc(20px * var(--hud-scale));
   font-weight: 800;
   font-style: italic;
   letter-spacing: 0.16em;
   color: #ffffff;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(6, 12, 28, 0.78) 14%,
-    color-mix(in srgb, var(--cutin) 26%, rgba(6, 12, 28, 0.84)) 50%,
-    rgba(6, 12, 28, 0.78) 86%,
+  background: radial-gradient(
+    ellipse 62% 85% at 50% 50%,
+    color-mix(in srgb, var(--cutin) 24%, rgba(6, 12, 28, 0.78)) 0%,
+    rgba(6, 12, 28, 0.42) 55%,
     transparent 100%
   );
-  border-top: 1.5px solid color-mix(in srgb, var(--cutin) 85%, transparent);
-  border-bottom: 1.5px solid color-mix(in srgb, var(--cutin-sec) 85%, transparent);
-  text-shadow: 0 0 0.4em var(--cutin);
+  text-shadow: 0 0 0.42em var(--cutin), 0 0 0.14em rgba(255, 255, 255, 0.85);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
   z-index: 4;
   will-change: transform, opacity;
+}
+
+.hud-fever-cutin::before,
+.hud-fever-cutin::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1.5px;
+  pointer-events: none;
+}
+
+.hud-fever-cutin::before {
+  top: 0;
+  background: linear-gradient(90deg, transparent 0%, var(--cutin) 28%, #ffffff 50%, var(--cutin) 72%, transparent 100%);
+}
+
+.hud-fever-cutin::after {
+  bottom: 0;
+  background: linear-gradient(90deg, transparent 0%, var(--cutin-sec) 28%, #ffffff 50%, var(--cutin-sec) 72%, transparent 100%);
 }
 
 .hud-fever-cutin.show {
@@ -8631,6 +8649,7 @@ button.key-cap.clash:hover:not(:disabled) {
   background: linear-gradient(135deg, #ffffff 15%, var(--cutin) 55%, var(--cutin-sec) 100%);
   -webkit-mask: var(--emblem-fever) center / contain no-repeat;
   mask: var(--emblem-fever) center / contain no-repeat;
+  mask-mode: alpha;
 }
 
 .hud-fever-cutin-mult {

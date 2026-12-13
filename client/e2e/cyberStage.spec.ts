@@ -46,6 +46,10 @@ test('Phase 3 GPU probe: 3D cyber arena, FFT audio reactivity, 3D warp beams, no
   saveDataUrl(`${SHOTS}/02-cyber-stage-peak-audio-rave.png`, res.peakPng);
   saveDataUrl(`${SHOTS}/03-cyber-stage-build-warp-3d.png`, res.buildWarpPng);
   saveDataUrl(`${SHOTS}/04-cyber-stage-reduced-flash.png`, res.reducedPng);
+  saveDataUrl(`${SHOTS}/08-stage-v2-rail-ripple.png`, res.railRipplePng);
+  saveDataUrl(`${SHOTS}/09-stage-v2-density-sparse.png`, res.sparseDensityPng);
+  saveDataUrl(`${SHOTS}/10-stage-v2-density-dense.png`, res.denseDensityPng);
+  saveDataUrl(`${SHOTS}/11-stage-v2-ai-artwork-1080p.png`, res.aiArtworkPng);
 
   expect(glErrors, glErrors.join('\n')).toEqual([]);
 
@@ -99,6 +103,32 @@ test('Phase 3 GPU probe: 3D cyber arena, FFT audio reactivity, 3D warp beams, no
     res.stillFlankChangedPx,
     `stillFlankChangedPx=${res.stillFlankChangedPx} (bare=${res.bareFlankChangedPx})`,
   ).toBeLessThanOrEqual(Math.max(200, Math.round(res.bareFlankChangedPx * 1.5)));
+
+  // 7) Stage Polish v2: seamless key-press rail ripple, musical density particle scaling, note-speed linear velocity & crisp 16:9 AI backdrop
+  expect(res.railPressPulse, `railPressPulse=${res.railPressPulse}`).toBeGreaterThan(0.45);
+  expect(res.railPressLift, `railPressLift=${res.railPressLift}`).toBeGreaterThan(0.8);
+  expect(res.denseParticleDensity, `sparse=${res.sparseParticleDensity} dense=${res.denseParticleDensity}`).toBeGreaterThan(
+    res.sparseParticleDensity + 0.35,
+  );
+  expect(res.denseOuterLum, `sparseOuterLum=${res.sparseOuterLum} denseOuterLum=${res.denseOuterLum}`).toBeGreaterThan(
+    res.sparseOuterLum + 1.0,
+  );
+  expect(res.speed1VelocityScale).toBeCloseTo(1.0, 3);
+  expect(res.speed2VelocityScale).toBeCloseTo(2.0, 3);
+  expect(res.aiArtworkPictureKind).toBe('ai-artwork');
+  expect(
+    res.aiArtworkSharpness,
+    `aiSharp=${res.aiArtworkSharpness} blurredSharp=${res.blurredJacketSharpness}`,
+  ).toBeGreaterThan(res.blurredJacketSharpness * 2.0);
+  expect(res.aiArtworkOuterNoteContrast, `aiOuter=${res.aiArtworkOuterNoteContrast}:1`).toBeGreaterThanOrEqual(7.0);
+  expect(res.aiArtworkInnerNoteContrast, `aiInner=${res.aiArtworkInnerNoteContrast}:1`).toBeGreaterThanOrEqual(7.0);
+  // P1 spin regression: 0°->360°->0° lane spin never rotates AI artwork past ±3° or snaps on spin end
+  expect(
+    res.aiSpinEndChangedPx,
+    `aiSpinEndChangedPx=${res.aiSpinEndChangedPx} normal=${res.aiSpinNormalChangedPx}`,
+  ).toBeLessThanOrEqual(Math.max(200, res.aiSpinNormalChangedPx * 2));
+  expect(res.aiSpinPeakDriftPx, `aiSpinPeakDriftPx=${res.aiSpinPeakDriftPx}`).toBeLessThanOrEqual(200);
+  expect(res.aiLeanClampDiffPx, `aiLeanClampDiffPx=${res.aiLeanClampDiffPx}`).toBeLessThanOrEqual(200);
 });
 
 test('Phase 3 live gameplay E2E: 3D cyber stage active, legacy 2D .stage-lines retired, deterministic fallback under E2E & 0 WebGL errors', async ({
@@ -218,7 +248,7 @@ test('Default-brightness WCAG 2.3.1 gate: tunnel/drift/prism/kaleido x checker/m
     const mod = (await import('/e2e/cyberStageProbe.ts' as string)) as typeof import('./cyberStageProbe');
     return [...mod.DEFAULT_BRIGHTNESS_WCAG_CONFIGS];
   });
-  expect(configs.length).toBe(14);
+  expect(configs.length).toBe(16);
 
   const cases: Array<import('./cyberStageProbe').StageVelocityWcagCase> = [];
   for (const cfg of configs) {
@@ -232,6 +262,8 @@ test('Default-brightness WCAG 2.3.1 gate: tunnel/drift/prism/kaleido x checker/m
     expect(c.flashesPerSec, detail).toBeLessThan(3.0);
     if (c.still) {
       expect(c.flashesPerSec, detail).toBe(0);
+    } else if (c.cover === 'ai-artwork') {
+      expect(c.flashesPerSec, detail).toBeLessThanOrEqual(1.5);
     } else if (c.reducedFlash) {
       expect(c.flashesPerSec, detail).toBeLessThanOrEqual(1.0);
     } else if (c.scene === 'tunnel' && c.fever === 0) {

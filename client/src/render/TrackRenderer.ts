@@ -403,8 +403,12 @@ export interface PostStageFrame {
   stageArena?: boolean;
   /** Gameplay stage FX gate (`stageFx !== 'off'`); when false, ending cinematics remain preserved. */
   stageFxEnabled?: boolean;
-  /** Player HI_SPEED-derived velocity factor (0.4..2.5) synced to warp rings & slipstream particles. */
+  /** Player HI_SPEED-derived velocity factor (0.25..2.75) strictly proportional to note scroll speed. */
   stageSpeed?: number;
+  /** Instantaneous musical note density (0..1, or -1 if unavailable) driving ambient particle density. */
+  noteDensity?: number;
+  /** Beat-grid rhythm impulse (0..1) pulsing particle density & groove speed on each beat. */
+  beatPulse?: number;
 }
 
 export interface TrackFrame {
@@ -1021,6 +1025,7 @@ export class TrackRenderer {
   private readonly beams: THREE.Mesh[] = [];
   private beamLength: number;
   private readonly beamLevels: number[] = [];
+  private readonly lastKeyDown: boolean[] = [];
   /** Hit effects lying on the track, reused once they finish. */
   private readonly hits: EffectQuad[] = [];
   /** Per lane, the flash on its judge line at a hit (lineFlash): none under 번쩍임 줄이기, nor on a side lane laid over the keys (sideFlash is its). */
@@ -1918,6 +1923,7 @@ export class TrackRenderer {
   reset(): void {
     this.firstLive = 0;
     this.beamLevels.fill(0);
+    this.lastKeyDown.fill(false);
     for (const h of this.hits) h.mesh.visible = false;
     for (const f of this.flashes) f.mesh.visible = false;
     for (const f of this.lineFlashes) if (f) f.mesh.visible = false;
@@ -1995,6 +2001,11 @@ export class TrackRenderer {
     const vfx = this.hitVfx.trigger(lane, laneGeo.x, laneGeo.width, this.geometry.width, this.judgeZ, color, grade, perfNow, lowQ);
     const originU = laneGeo.x / this.geometry.width + 0.5;
     this.judgeRipple.trigger(originU, vfx.tint, vfx.rippleStrength, grade === 'miss', perfNow);
+    if (grade !== 'miss') {
+      const sideBias = this.geometry.width > 0 ? laneGeo.x / (this.geometry.width * 0.5) : 0;
+      const railStrength = grade === 'max100' ? 1.0 : grade === 'max90' ? 0.82 : 0.58;
+      this.cyberStage.triggerRailKeyPulse(sideBias, railStrength, perfNow);
+    }
 
     if (grade === 'miss') return;
     if (grade === 'good') {
@@ -2164,6 +2175,10 @@ export class TrackRenderer {
         const stageArena = frame.post?.stageArena ?? (postState !== null);
         const stageFxEnabled = frame.post?.stageFxEnabled ?? true;
         const stageSpeed = frame.post?.stageSpeed ?? 1.0;
+        const noteDensity = frame.post?.noteDensity ?? -1;
+        const moving = frame.post?.moving ?? false;
+        const beatPhase = ((this.clockAt.beat % 1) + 1) % 1;
+        const beatPulse = frame.post?.beatPulse ?? (moving ? Math.exp(-beatPhase * 4.5) : 0);
         const hasBackdrop = this.backdropPass !== null && this.post.active && postState !== null && stageArena;
         const feverTier = feverTierOf(frame.fever.active, frame.fever.multiplier);
 
@@ -2172,13 +2187,15 @@ export class TrackRenderer {
           frame.post?.audio ?? null,
           frame.post?.directive ?? null,
           perfNow,
-          frame.post?.moving ?? false,
+          moving,
           this.post.active,
           this.post.profile.emissiveScale,
           this.post.profile.quality,
           feverTier,
           stageArena,
           stageSpeed,
+          noteDensity,
+          beatPulse,
         );
         const cs = this.cyberStage.stats;
         const csState = cs.active ? 'on' : 'off';
@@ -3150,7 +3167,15 @@ export class TrackRenderer {
     const peak = this.reducedFlash ? 0.3 : 0.56;
     const nowSec = this.stillMotion ? 0 : perfNow / 1000;
     this.beams.forEach((beam, lane) => {
-      const level = frame.keyDown(lane) ? (this.geometry.lanes[lane].over ? peak * SIDE_BEAM : peak) : this.beamLevels[lane] * decay;
+      const down = frame.keyDown(lane);
+      if (down && !this.lastKeyDown[lane]) {
+        const laneGeo = this.geometry.lanes[lane];
+        if (laneGeo && this.geometry.width > 0) {
+          this.cyberStage.triggerRailKeyPulse(laneGeo.x / (this.geometry.width * 0.5), 0.88, perfNow);
+        }
+      }
+      this.lastKeyDown[lane] = down;
+      const level = down ? (this.geometry.lanes[lane].over ? peak * SIDE_BEAM : peak) : this.beamLevels[lane] * decay;
       this.beamLevels[lane] = level;
       const visible = level > 0.01 && this.beamLength > 0;
       beam.visible = visible;

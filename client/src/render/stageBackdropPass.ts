@@ -23,6 +23,8 @@ import { shockwaveParams } from './postFx';
 export interface BackdropPassOptions {
   /** Song jacket URL (null: picks a deterministic house picture by `seed`). */
   coverUrl: string | null;
+  /** Optional high-resolution 16:9 AI-generated panoramic stage artwork URL (falls back seamlessly on 204/error). */
+  artworkUrl?: string | null;
   /** Deterministic song seed (fallback colors, house picture choice, starting phase). */
   seed: number;
   /** User background brightness setting (0..1). */
@@ -33,13 +35,30 @@ export interface BackdropPassOptions {
   still?: boolean;
   /** Notified immediately with seeded palette and again once jacket/house picture loads. */
   onPalette?: (palette: Palette) => void;
-  /** Notified whenever the displayed source name changes ('colors' -> 'jacket' | house name). */
+  /** Notified whenever the displayed source name changes ('colors' -> 'jacket' | house name | 'ai-artwork'). */
   onPicture?: (name: string) => void;
 }
 
 const PICTURE_PX = 1024;
+const ARTWORK_MAX_W = 1920;
+const ARTWORK_MAX_H = 1080;
 const SWATCH_PX = 24;
 const CENTER_REACH = 1.5;
+
+/** Maximum AI panoramic artwork tilt (±3° in radians); keeps horizon composed and corner-safe. */
+export const MAX_ARTWORK_ROLL_RAD = (3 * Math.PI) / 180;
+const ARTWORK_LEAN_SHARE = 0.22;
+
+/**
+ * Artwork-only camera lean in radians: strips out full 360° lane spins (`s.spin`) so non-tiling
+ * panoramic 16:9 AI artwork never rotates partway and snaps back to 0° when a spin finishes,
+ * while clamping lean strictly within ±3°.
+ */
+export function artworkRoll(rollDeg: number, spinDeg: number): number {
+  const leanDeg = (rollDeg - spinDeg) * ARTWORK_LEAN_SHARE;
+  const rad = (leanDeg * Math.PI) / 180;
+  return Math.max(-MAX_ARTWORK_ROLL_RAD, Math.min(MAX_ARTWORK_ROLL_RAD, rad));
+}
 
 const BACKDROP_VERTEX = `in vec3 position;
 out vec2 vUv;
@@ -59,6 +78,9 @@ in vec2 vUv;
 out vec4 outColor;
 
 uniform sampler2D uTex;
+uniform sampler2D uArtworkTex;
+uniform float uArtworkMix;
+uniform float uArtworkAspect;
 uniform vec3 uColA;
 uniform vec3 uColB;
 uniform vec3 uColC;
@@ -77,7 +99,9 @@ uniform float uVariant;
 uniform float uVariantA;
 uniform vec2 uCenter;
 uniform float uRoll;
+uniform float uArtRoll;
 uniform float uZoom;
+uniform float uArtZoom;
 uniform float uSeed;
 uniform float uFever;
 uniform float uBurst;
@@ -267,6 +291,41 @@ void main() {
   em *= (0.65 + 0.35 * sideLift);
 
   // Convert base art & emissive accents into linear HDR light
+  // When a crisp 16:9 AI-generated panoramic stage artwork is loaded, sample it at native LOD 0.0 (zero blur)
+  // with aspect-preserving cover fit, spin-excluded ±3° lean clamp, corner-safe overscan, and center readability shading.
+  if (uArtworkMix > 0.001) {
+    vec2 artUv = uv - 0.5;
+    float aspectRatio = uAspect / max(uArtworkAspect, 0.1);
+    if (aspectRatio > 1.0) artUv.y /= aspectRatio;
+    else artUv.x *= aspectRatio;
+    // Spin-excluded lane lean clamped strictly within ±3° (never snaps at spin end), aspect-compensated for zero shear
+    float artRoll = clamp(uArtRoll, -0.05236, 0.05236);
+    float acr = cos(artRoll);
+    float asr = sin(artRoll);
+    vec2 rot = vec2(artUv.x * uArtworkAspect, artUv.y);
+    rot = mat2(acr, asr, -asr, acr) * rot;
+    artUv = vec2(rot.x / uArtworkAspect, rot.y);
+    // Corner-safe overscan >= cos(theta) + max(A, 1/A) * sin(theta) (~1.092 at 16:9 ±3° -> min 1.10);
+    // damped uArtZoom eliminates per-beat zoom jitter on crisp 1080p artwork for WCAG 2.3.1 safety.
+    float minOverscan = max(1.10, abs(acr) + max(uArtworkAspect, 1.0 / max(uArtworkAspect, 0.1)) * abs(asr) + 0.01);
+    float artScale = minOverscan + 0.045 * clamp(uArtZoom, 0.0, 1.0) * (1.0 - uReducedFlash);
+    artUv = clamp(artUv / artScale + 0.5, vec2(0.001), vec2(0.999));
+    vec3 art = textureLod(uArtworkTex, artUv, 0.0).rgb;
+    float artL = dot(art, vec3(0.2126, 0.7152, 0.0722));
+    art = mix(vec3(artL), art, mix(1.0, uSat, 0.75));
+    art = max(hueTurn(art, uHue * 0.25), vec3(0.0));
+    float hiBrightArt = smoothstep(0.65, 1.0, uBright);
+    float artPulse = 0.018 * min(1.0, uPulse) * (1.0 - uReducedFlash) * (1.0 - hiBrightArt);
+    float artEnergy = (0.86 + 0.18 * uGlow) * (1.0 + artPulse) * (1.0 - uDim * 0.85);
+    art *= artEnergy;
+    art /= 1.0 + 0.16 * max(art.r, max(art.g, art.b));
+    float artVignette = 1.0 - 0.32 * dot(e, e);
+    float artSide = 0.56 + 0.44 * smoothstep(0.14, 0.44, abs(vUv.x - uCenter.x));
+    art *= artVignette * artSide;
+    c = mix(c, art, uArtworkMix);
+    em *= (1.0 - uArtworkMix * 0.88);
+  }
+
   vec3 linear = srgbToLinear(max(c, vec3(0.0))) * uBright;
   vec3 hdrEmissive = srgbToLinear(max(em, vec3(0.0))) * (0.45 + 0.55 * uBright) * uHdrScale;
 
@@ -290,7 +349,7 @@ void main() {
     float ambDepth = 0.32 / rAmb;
     float ambRing = pow(0.5 + 0.5 * sin(ambDepth * 6.4 - uFlow * mix(3.6, 2.0, hiBrightAmb) * mix(ambRingSpeed, 1.0, hiBrightAmb)), 34.0);
     float ambMask = smoothstep(0.14, 0.32, rAmb) * smoothstep(0.88, 0.38, rAmb) * (1.0 - isTunnel);
-    float ambGain = (0.24 + 0.28 * uPulse + 0.26 * uFever) * (1.0 - uDim) * (1.0 - hiBrightAmb) * (1.0 - uReducedFlash);
+    float ambGain = (0.24 + 0.28 * uPulse + 0.26 * uFever) * (1.0 - uDim) * (1.0 - hiBrightAmb) * (1.0 - uReducedFlash) * (1.0 - uArtworkMix * 0.55);
     hdrEmissive += srgbToLinear(mix(uColC, uColA, 0.35)) * (ambRing * ambMask * ambGain * 0.62 * uHdrScale);
   }
 
@@ -345,6 +404,14 @@ export class StageBackdropPass {
   private readonly material: THREE.RawShaderMaterial;
   private readonly texture: THREE.CanvasTexture;
   private readonly picture: PaintCanvas;
+  private readonly artworkPlaceholder: THREE.DataTexture;
+  private artworkTexture: THREE.CanvasTexture | null = null;
+  private artworkAbort: AbortController | null = null;
+  private artworkReady = false;
+  private artworkMix = 0;
+  private artworkAspect = 16 / 9;
+  private artRollSmooth = 0;
+  private artZoomSmooth = 0;
   private readonly options: BackdropPassOptions;
   private palette: Palette;
   private flow: number;
@@ -376,6 +443,10 @@ export class StageBackdropPass {
     this.texture.colorSpace = THREE.NoColorSpace;
     this.texture.needsUpdate = true;
 
+    this.artworkPlaceholder = new THREE.DataTexture(new Uint8Array([11, 12, 18, 255]), 1, 1);
+    this.artworkPlaceholder.colorSpace = THREE.NoColorSpace;
+    this.artworkPlaceholder.needsUpdate = true;
+
     this.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     const { main, second, accent } = this.palette;
     this.material = new THREE.RawShaderMaterial({
@@ -384,6 +455,9 @@ export class StageBackdropPass {
       fragmentShader: INTEGRATED_BACKDROP_FRAGMENT,
       uniforms: {
         uTex: { value: this.texture },
+        uArtworkTex: { value: this.artworkPlaceholder },
+        uArtworkMix: { value: 0 },
+        uArtworkAspect: { value: this.artworkAspect },
         uColA: { value: new THREE.Vector3(main[0], main[1], main[2]) },
         uColB: { value: new THREE.Vector3(second[0], second[1], second[2]) },
         uColC: { value: new THREE.Vector3(accent[0], accent[1], accent[2]) },
@@ -402,7 +476,9 @@ export class StageBackdropPass {
         uVariantA: { value: 0 },
         uCenter: { value: new THREE.Vector2(this.centerX, this.centerY) },
         uRoll: { value: 0 },
+        uArtRoll: { value: 0 },
         uZoom: { value: 0 },
+        uArtZoom: { value: 0 },
         uSeed: { value: (options.seed % 997) / 997 },
         uFever: { value: 0 },
         uBurst: { value: 0 },
@@ -429,6 +505,7 @@ export class StageBackdropPass {
       const house = housePicture(options.seed);
       this.loadPicture(house.url, house.turn, house.name);
     }
+    if (options.artworkUrl) void this.loadArtwork(options.artworkUrl);
   }
 
   get colors(): Palette {
@@ -442,6 +519,8 @@ export class StageBackdropPass {
   /** Marks texture for re-upload after a WebGL context loss/adoption recovery. */
   onContextRestored(): void {
     this.texture.needsUpdate = true;
+    this.artworkPlaceholder.needsUpdate = true;
+    if (this.artworkTexture) this.artworkTexture.needsUpdate = true;
   }
 
   /** Sets the lane's far vanishing point in CSS screen shares (0 left / top). */
@@ -469,8 +548,14 @@ export class StageBackdropPass {
     const clampedSpeed = Math.max(0.55, Math.min(1.85, speedScale));
     const flowScale = Math.max(0.04, 1 - Math.min(1, Math.max(0, tapeStop)) * 0.96);
     if (moving && !this.options.still) this.flow += (dt / 1000) * s.speed * flowScale;
+    if (this.artworkReady) {
+      if (this.options.still || !moving || since === 0) this.artworkMix = 1;
+      else this.artworkMix = Math.min(1, this.artworkMix + dt / 450);
+    }
 
     const u = this.material.uniforms;
+    u.uArtworkMix.value = this.artworkMix;
+    u.uArtworkAspect.value = this.artworkAspect;
     const { main, second, accent } = this.palette;
     u.uColA.value.set(main[0], main[1], main[2]);
     u.uColB.value.set(second[0], second[1], second[2]);
@@ -491,7 +576,23 @@ export class StageBackdropPass {
     u.uVariantA.value = s.backdropFromVariant;
     u.uCenter.value.set(this.centerX, this.centerY);
     u.uRoll.value = backdropRoll(s.roll, s.spin);
+    const targetArtRoll = this.options.still || this.options.reducedFlash ? 0 : artworkRoll(s.roll, s.spin);
+    const targetArtZoom = this.options.still || this.options.reducedFlash ? 0 : Math.max(0, Math.min(1, s.zoom));
+    if (this.options.still || this.options.reducedFlash) {
+      this.artRollSmooth = 0;
+      this.artZoomSmooth = 0;
+    } else if (!moving || since === 0) {
+      this.artRollSmooth = targetArtRoll;
+      this.artZoomSmooth = targetArtZoom;
+    } else {
+      // Cinematic low-pass inertia (~0.4s) damps 180 BPM beat-kick jitter on sharp 1080p art while tracking sustained leans
+      const artAlpha = Math.min(1, (dt / 1000) * 2.2);
+      this.artRollSmooth += (targetArtRoll - this.artRollSmooth) * artAlpha;
+      this.artZoomSmooth += (targetArtZoom - this.artZoomSmooth) * artAlpha;
+    }
+    u.uArtRoll.value = this.artRollSmooth;
     u.uZoom.value = s.zoom;
+    u.uArtZoom.value = this.artZoomSmooth;
     u.uFever.value = s.fever;
     u.uBurst.value = s.burst;
     u.uBurstLight.value = s.burstLight;
@@ -545,17 +646,101 @@ export class StageBackdropPass {
       this.pictureTurn = (((turn % 360) + 360) % 360) / 360;
       turnHue(colors, turn);
       this.palette = paletteOf(colors, this.options.seed);
-      this.pictureName = name;
       this.texture.needsUpdate = true;
       this.options.onPalette?.(this.palette);
-      this.options.onPicture?.(name);
+      if (!this.artworkReady) {
+        this.pictureName = name;
+        this.options.onPicture?.(name);
+      }
     };
     image.src = url;
   }
 
+  private async loadArtwork(url: string): Promise<void> {
+    if (typeof fetch === 'undefined' || typeof Image === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      return;
+    }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    this.artworkAbort = controller;
+    let objUrl: string | null = null;
+    try {
+      const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+      if (this.disposed || !res.ok || res.status !== 200) return;
+      const contentType = res.headers.get('content-type') ?? '';
+      if (!contentType.startsWith('image/')) return;
+      const blob = await res.blob();
+      if (this.disposed || blob.size === 0) return;
+      objUrl = URL.createObjectURL(blob);
+      const image = await new Promise<HTMLImageElement | null>((resolve) => {
+        const img = new Image();
+        img.decoding = 'async';
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = objUrl!;
+      });
+      if (this.disposed || !image || image.naturalWidth === 0 || image.naturalHeight === 0) return;
+
+      const scale = Math.min(1, ARTWORK_MAX_W / image.naturalWidth, ARTWORK_MAX_H / image.naturalHeight);
+      const w = Math.max(1, Math.round(image.naturalWidth * scale));
+      const h = Math.max(1, Math.round(image.naturalHeight * scale));
+      const canvas = paintCanvas();
+      canvas.width = w;
+      canvas.height = h;
+      const g = context2d(canvas);
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(image, 0, 0, w, h);
+
+      // If no jacket palette has been extracted yet (e.g., artwork-only probe), derive palette from the artwork
+      if (this.pictureName === 'colors') {
+        const swatch = paintCanvas();
+        swatch.width = SWATCH_PX;
+        swatch.height = SWATCH_PX;
+        const small = context2d(swatch);
+        small.drawImage(image, 0, 0, image.naturalWidth, image.naturalHeight, 0, 0, SWATCH_PX, SWATCH_PX);
+        try {
+          const colors = small.getImageData(0, 0, SWATCH_PX, SWATCH_PX).data;
+          this.palette = paletteOf(colors, this.options.seed);
+          this.options.onPalette?.(this.palette);
+        } catch {
+          // ignore readback failure
+        }
+      }
+
+      this.artworkTexture?.dispose();
+      const tex = new THREE.CanvasTexture(canvas as HTMLCanvasElement);
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      // Native LOD 0.0 linear sampling with mipmaps disabled for crisp 1080p panoramic artwork
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.needsUpdate = true;
+
+      this.artworkTexture = tex;
+      this.artworkAspect = image.naturalWidth / image.naturalHeight;
+      this.artworkReady = true;
+      this.material.uniforms.uArtworkTex.value = tex;
+      this.material.uniforms.uArtworkAspect.value = this.artworkAspect;
+      this.pictureName = 'ai-artwork';
+      this.options.onPicture?.('ai-artwork');
+    } catch {
+      // Offline, aborted, or unavailable: procedural jacket/house backdrop continues seamlessly
+    } finally {
+      if (objUrl) URL.revokeObjectURL(objUrl);
+      if (this.artworkAbort === controller) this.artworkAbort = null;
+    }
+  }
+
   dispose(): void {
     this.disposed = true;
+    this.artworkAbort?.abort();
+    this.artworkAbort = null;
     this.texture.dispose();
+    this.artworkTexture?.dispose();
+    this.artworkTexture = null;
+    this.artworkPlaceholder.dispose();
     this.material.dispose();
     this.geometry.dispose();
   }

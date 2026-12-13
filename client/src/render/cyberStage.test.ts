@@ -51,14 +51,23 @@ describe('Outer-track 3D velocity cyber stage (Option B rail EQ + gear slipstrea
       expect(frag).toContain('uOutputSrgb');
       expect(frag).toContain('linearToSrgb');
     }
-    // Rail underglow & Option B rail EQ bars strictly keep glow outside the track rail boundary
+    // Rail underglow & continuous seamless rail light ribbons strictly keep glow outside the track rail boundary
     expect(CYBER_UNDERGLOW_FRAGMENT).toContain('smoothstep(0.0, 0.14, outward)');
     expect(CYBER_RAIL_EQ_FRAGMENT).toContain('smoothstep(0.0, 0.06, outward)');
-    // Instanced gear slipstream & peripheral warp beams use corridor anchors & Z-scrolling
+    expect(CYBER_RAIL_EQ_FRAGMENT).toContain('uWavePos');
+    expect(CYBER_RAIL_EQ_FRAGMENT).toContain('uWaveAmp');
+    expect(CYBER_RAIL_EQ_FRAGMENT).toContain('uHitPulse');
+    expect(CYBER_RAIL_EQ_FRAGMENT).toContain('uBass');
+    expect(CYBER_RAIL_EQ_FRAGMENT).toContain('uMid');
+    expect(CYBER_RAIL_EQ_FRAGMENT).toContain('uHigh');
+    // Instanced gear slipstream & peripheral warp beams use corridor anchors, Z-scrolling, & smooth density ranks
     expect(CYBER_SLIPSTREAM_VERTEX).toContain('in vec3 aAnchor;');
     expect(CYBER_SLIPSTREAM_VERTEX).toContain('uScroll');
+    expect(CYBER_SLIPSTREAM_VERTEX).toContain('uDensity');
     expect(CYBER_WARP_VERTEX).toContain('in vec3 aAnchor;');
     expect(CYBER_WARP_VERTEX).toContain('uScroll');
+    expect(CYBER_WARP_VERTEX).toContain('in float aRank;');
+    expect(CYBER_WARP_VERTEX).toContain('uDensity');
   });
 
   it('retires neon tunnel gates, single-point spotlights/lasers, floating EQ pillars, and legacy 2D speedlines', () => {
@@ -107,6 +116,74 @@ describe('Outer-track 3D velocity cyber stage (Option B rail EQ + gear slipstrea
     expect(scene.children.every((c) => !c.visible)).toBe(true);
 
     stage.dispose();
+    tex.dispose();
+  });
+
+  it('triggers seamless rail key-press ripples, scales particle density with note density/beat, and scales velocity linearly with note speed', () => {
+    const scene = new THREE.Scene();
+    const bloom = new THREE.Scene();
+    const tex = dummyTextures();
+    const stage = new CyberStage3D(scene, bloom, tex, {
+      trackWidth: 4,
+      trackLength: 24,
+      railOuter: 0.4,
+      reducedFlash: false,
+      still: false,
+    });
+    const activeState = { ...restState(), glow: 0.55, speed: 1.2 };
+
+    // Key-press ripple lifts railHitPulse immediately and decays smoothly
+    stage.update(activeState, null, null, 1000, true, true, 1.0, 'high', 0, true, 1.0, 0.3, 0);
+    expect(stage.stats.railHitPulse).toBeCloseTo(0, 3);
+    stage.triggerRailKeyPulse(-0.8, 0.95, 1020);
+    stage.update(activeState, null, null, 1036, true, true, 1.0, 'high', 0, true, 1.0, 0.3, 0);
+    expect(stage.stats.railHitPulse).toBeGreaterThan(0.5);
+
+    // Musical density & beat pulse smoothly modulate particleDensity (sparse quiet vs dense drop)
+    for (let t = 1100; t <= 2200; t += 50) {
+      stage.update(activeState, null, null, t, true, true, 1.0, 'high', 0, true, 1.0, 0.05, 0.0);
+    }
+    const sparseDensity = stage.stats.particleDensity;
+    for (let t = 2250; t <= 3400; t += 50) {
+      stage.update(activeState, null, null, t, true, true, 1.0, 'high', 0, true, 1.0, 0.95, 0.9);
+    }
+    const denseDensity = stage.stats.particleDensity;
+    expect(sparseDensity).toBeLessThan(0.45);
+    expect(denseDensity).toBeGreaterThan(sparseDensity + 0.35);
+
+    // Particle travel velocity scales strictly linearly with note speed (stageSpeed)
+    stage.update(activeState, null, null, 3450, true, true, 1.0, 'high', 0, true, 1.0, 0.5, 0.2);
+    expect(stage.stats.particleVelocityScale).toBeCloseTo(1.0, 4);
+    stage.update(activeState, null, null, 3500, true, true, 1.0, 'high', 0, true, 2.0, 0.5, 0.2);
+    expect(stage.stats.particleVelocityScale).toBeCloseTo(2.0, 4);
+
+    // reducedFlash caps velocity scale <= 1.0 and calms key ripple amplitude; still disables ripples completely
+    const rfStage = new CyberStage3D(new THREE.Scene(), new THREE.Scene(), tex, {
+      trackWidth: 4,
+      trackLength: 24,
+      railOuter: 0.4,
+      reducedFlash: true,
+      still: false,
+    });
+    rfStage.triggerRailKeyPulse(0, 1.0, 1000);
+    rfStage.update(activeState, null, null, 1016, true, true, 1.0, 'high', 0, true, 2.2, 0.8, 0.5);
+    expect(rfStage.stats.particleVelocityScale).toBeLessThanOrEqual(1.0);
+    expect(rfStage.stats.railHitPulse).toBeLessThanOrEqual(0.4);
+
+    const stillStage = new CyberStage3D(new THREE.Scene(), new THREE.Scene(), tex, {
+      trackWidth: 4,
+      trackLength: 24,
+      railOuter: 0.4,
+      reducedFlash: false,
+      still: true,
+    });
+    stillStage.triggerRailKeyPulse(0, 1.0, 1000);
+    stillStage.update(activeState, null, null, 1016, true, true, 1.0, 'high', 0, true, 2.0, 0.8, 0.5);
+    expect(stillStage.stats.railHitPulse).toBe(0);
+
+    stage.dispose();
+    rfStage.dispose();
+    stillStage.dispose();
     tex.dispose();
   });
 });

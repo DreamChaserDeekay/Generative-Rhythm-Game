@@ -113,6 +113,18 @@ describe('Phase 5 Cinematics: combo milestones, FEVER x2-x5 evolution, shaders &
     expect(SHATTER_SHARD_VERTEX).toContain('uStill');
     expect(CINEMATIC_EMBER_VERTEX).toContain('uStill');
     expect(SHOCK_HALO_FRAGMENT).toContain('hollow');
+    // Zero rectangular quad-boundary silhouettes on milestone wings, emblem crests, and shock halos
+    expect(MILESTONE_WING_FRAGMENT).toContain('length(ell)');
+    expect(MILESTONE_WING_FRAGMENT).toContain('edgeGuard');
+    expect(EMBLEM_CREST_FRAGMENT).toContain('quadClip');
+    expect(SHOCK_HALO_FRAGMENT).toContain('smoothstep(0.96, 0.78, r)');
+
+    const stylesSrc = readFileSync(resolve(__dirname, '../styles.css'), 'utf8');
+    const cutinBlock = stylesSrc.slice(stylesSrc.indexOf('.hud-fever-cutin {'), stylesSrc.indexOf('.hud-fever-cutin-emblem'));
+    expect(cutinBlock).not.toContain('border-top:');
+    expect(cutinBlock).not.toContain('border-bottom:');
+    const glintBlock = stylesSrc.slice(stylesSrc.indexOf('.hud-judge-glint {'), stylesSrc.indexOf('.hud-judge-glint.on'));
+    expect(glintBlock).toContain('mask-image: radial-gradient');
   });
 
   it('ships all 4 Gemini emblem WebP masks with valid manifest and zero hardcoded secrets in generator', () => {

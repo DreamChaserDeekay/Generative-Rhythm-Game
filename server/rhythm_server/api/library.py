@@ -166,6 +166,12 @@ class Library:
     def stage_script_path(self, song_id: str) -> Path:
         return self.song_dir(song_id) / "stage_script.json"
 
+    def stage_backdrop_path(self, song_id: str) -> Path:
+        return self.song_dir(song_id) / "stage_backdrop.webp"
+
+    def stage_backdrop_meta_path(self, song_id: str) -> Path:
+        return self.song_dir(song_id) / "stage_backdrop.json"
+
     def cover_path(self, song_id: str) -> Path | None:
         for p in self.song_dir(song_id).glob("cover.*"):
             return p
@@ -176,12 +182,17 @@ class Library:
         song_dir = self.song_dir(song_id)
         for p in song_dir.glob("cover.*"):
             p.unlink(missing_ok=True)
+        (song_dir / "stage_backdrop.webp").unlink(missing_ok=True)
+        (song_dir / "stage_backdrop.json").unlink(missing_ok=True)
         (song_dir / f"cover{ext}").write_bytes(data)
         self.update_song(song_id, has_cover=1, cover_at=time.time())
 
     def delete_cover(self, song_id: str) -> None:
-        for p in self.song_dir(song_id).glob("cover.*"):
+        song_dir = self.song_dir(song_id)
+        for p in song_dir.glob("cover.*"):
             p.unlink(missing_ok=True)
+        (song_dir / "stage_backdrop.webp").unlink(missing_ok=True)
+        (song_dir / "stage_backdrop.json").unlink(missing_ok=True)
         self.update_song(song_id, has_cover=0, cover_at=time.time())
 
     def stems_dir(self, song_id: str) -> Path:

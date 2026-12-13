@@ -624,7 +624,8 @@ export class PlayController {
       };
       const video = settings.bga && Boolean(request.background?.bgaUrl || request.background?.bgaYoutube);
       if (settings.stageBackdrop && !video && this.renderer.hdrActive) {
-        this.renderer.setBackdrop({ coverUrl, seed, brightness: settings.bgBrightness, reducedFlash: settings.reducedFlash, onPalette: colors });
+        const artworkUrl = song?.hasCover ? api.stageBackdropUrl(song) : null;
+        this.renderer.setBackdrop({ coverUrl, artworkUrl, seed, brightness: settings.bgBrightness, reducedFlash: settings.reducedFlash, onPalette: colors });
         setup.bgRoot.dataset.stage = 'on';
         integratedBackdrop = true;
       } else {
@@ -1298,14 +1299,18 @@ export class PlayController {
         this.postFrame.moving = stageMoving;
         this.postFrame.stageArena = Boolean(this.director) && this.settings.stageBackdrop;
         this.postFrame.stageFxEnabled = Boolean(this.director);
-        this.postFrame.stageSpeed = Math.max(0.4, Math.min(2.5, this.settings.hiSpeed / 4.0));
+        // Strictly proportional to player note scroll speed (visibleTimeMs = BASE / hiSpeed)
+        this.postFrame.stageSpeed = clampHiSpeed(this.settings.hiSpeed) / 4.0;
+        this.postFrame.noteDensity = this.instantNoteDensity(songNow);
+        const showMsNow = drawMs + this.visualOffset();
+        const beatPosNow = this.tempo.msToBeat(showMsNow);
+        const beatFracNow = ((beatPosNow % 1) + 1) % 1;
+        this.postFrame.beatPulse = stageMoving ? Math.exp(-beatFracNow * 4.5) : 0;
         const audioDt = this.lastAudioPerfMs > 0 ? Math.min(100, Math.max(1, perfNow - this.lastAudioPerfMs)) : 16;
         this.lastAudioPerfMs = perfNow;
         this.postFrame.audio = this.audioReactor.sample(stageMoving, audioDt);
         if (this.director && this.stageScript) {
-          const showMs = drawMs + this.visualOffset();
-          const beatNow = this.tempo.msToBeat(showMs);
-          this.postFrame.directive = sampleStageScript(this.stageScript, beatNow, this.director.sceneAt(showMs), this.stageDirective);
+          this.postFrame.directive = sampleStageScript(this.stageScript, beatPosNow, this.director.sceneAt(showMsNow), this.stageDirective);
         } else {
           this.postFrame.directive = null;
         }
@@ -1399,6 +1404,28 @@ export class PlayController {
     // an editor test is a practice run from the cursor, at the song's own rate
     const what = this.setup.request.fromEditor ? '에디터 테스트' : `연습 · ${playbackRateText(this.rate)}`;
     return `${what} · ${formatMs(p.startMs)}–${formatMs(p.endMs)}${p.loop ? ` · LOOP ${this.loops + 1}` : ''}`;
+  }
+
+  /** Instantaneous chart note density (0..1) over a 2-second window around `songMs` for adaptive stage particle density. */
+  private instantNoteDensity(songMs: number): number {
+    const notes = this.session.notes;
+    const len = notes.length;
+    if (len === 0) return 0;
+    const winStart = songMs - 450;
+    const winEnd = songMs + 1550;
+    let lo = 0;
+    let hi = len;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (notes[mid].t < winStart) lo = mid + 1;
+      else hi = mid;
+    }
+    let count = 0;
+    for (let i = lo; i < len && notes[i].t <= winEnd; i++) {
+      count += notes[i].type === 'hold' ? 1.35 : 1;
+    }
+    const nps = count / 2.0;
+    return Math.max(0, Math.min(1, nps / 8.5));
   }
 
   /** Where the far end of the track stands on the screen, in the camera's own framing (shares of the width and height). */

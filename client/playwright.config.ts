@@ -28,7 +28,7 @@ export default defineConfig({
       url: `http://127.0.0.1:${apiPort}/api/health`,
       reuseExistingServer: false,
       timeout: 60_000,
-      env: { PYTHONPATH: '../server', GOOGLE_API_KEY: '', GEMINI_API_KEY: '', GRG_STAGE_AI: '0' },
+      env: { PYTHONPATH: '../server', GOOGLE_API_KEY: '', GEMINI_API_KEY: '', GOOGLE_CLOUD_PROJECT: '', GRG_STAGE_AI: '0' },
     },
     {
       command: `npx vite --port ${webPort} --strictPort`,

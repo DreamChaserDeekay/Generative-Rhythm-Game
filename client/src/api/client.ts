@@ -411,5 +411,8 @@ export const api = {
   stemUrl: (id: string, stem: StemName) => `/api/songs/${id}/stems/${stem}`,
   /** The cover of a song (`song.coverAt` keeps a changed one from being shown from the cache). */
   coverUrl: (song: Pick<Song, 'id' | 'coverAt'>) => `/api/songs/${song.id}/cover${song.coverAt ? `?v=${Math.round(song.coverAt * 1000)}` : ''}`,
+  /** AI-generated crisp 16:9 panoramic stage artwork inspired by the song's cover (204 when unavailable). */
+  stageBackdropUrl: (song: Pick<Song, 'id' | 'coverAt'>) =>
+    `/api/songs/${song.id}/stage-backdrop${song.coverAt ? `?v=${Math.round(song.coverAt * 1000)}` : ''}`,
   bgaUrl: (id: string) => `/api/songs/${id}/bga`,
 };
