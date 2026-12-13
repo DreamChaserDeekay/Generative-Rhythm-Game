@@ -214,6 +214,13 @@
   - 트랙 양쪽 레일 외곽에 밀착된 저높이 **3밴드(저/중/고역) 종방향 글로우 바** 6개(지수 어택/릴리즈 스무딩), 기어와 레일 옆을 스쳐 지나가는 **280개 GPU 인스턴스 3D 슬립스트림 파티클**, 외곽 주변부 **144개 3D 워프 스트릭**, HI_SPEED 연동 동심원 배경 링과 레일 속도 눈금으로 속도감을 극대화했습니다.
 - **배경 해상도 및 선명도 향상 (`postFx.ts`, `stageBackdropPass.ts`, `backdrop.ts`, `PlayBackground.ts`):** `backdropMaxPx`를 `2560/1920/1280/0`(기존 `1280/960/640/0`)으로, 셰이더 텍스처 캔버스 `PICTURE_PX`를 `1024×1024`(기존 `512×512`)로, 정지 배경 `PlayBackground`를 `480×270`(기존 `160×90`)으로 상향해 1080p/1440p 기하·링·엣지 선명도를 확보했습니다. 움직이는 재킷 텍스처에는 `1024px` 기준 `+1.0` 밉맵 보정과 고정 터널 스크롤 계수(`0.22/0.12`), 전경 폭 제한 얇은 동심원 링, `번쩍임 줄이기` 속도 상한(`<= 1.0`)을 적용해 기본 밝기(`0.35`)·`0.72`·`1.0` × `HI_SPEED 10` 전 14개 WCAG 2.3.1 게이트(`cyberStage.spec.ts`)를 통과합니다.
 
+### 스테이지 디테일 2차 고도화 · AI 재킷 기반 1080p 파노라마 배경 (`feat/stage-polish-v2`)
+
+- **무단차 연속 레일 광선 리본 & 키 입력 일렁임 파동 (`cyberStage.ts`, `TrackRenderer.ts`):** 좌우 3분할 단차 EQ 바를 좌·우 각 **단일 연속 풀렝스 리본**(`railRibbons`)으로 통합해 레일 이음매 단차를 `0%`로 없애고, `uBass`/`uMid`/`uHigh` 3대역을 가우시안 연속 가중치로 블렌딩합니다. 키 입력 상승 에지(`drawBeams`) 및 노트 타격(`hitEffect`)마다 `triggerRailKeyPulse()`로 4-슬롯 진행 파동(`uWavePos`/`uWaveAmp`/`uHitPulse`)과 유기적 일렁임 쉬머를 좌우 레일 리본·언더글로우에 전달합니다(`동작 줄이기` 완전 정지, `번쩍임 줄이기` `0.35×`).
+- **FEVER · 콤보 마일스톤 · 판정 글린트 사각형 아티팩트 제거 (`cinematicFx.ts`, `styles.css`):** `MILESTONE_WING_FRAGMENT`를 타원형 셰브론 마스크(`length(ell)`)로 교체하고, `EMBLEM_CREST_FRAGMENT`·`SHOCK_HALO_FRAGMENT`에 원형 쿼드 경계 클램프(`quadClip`)와 노이즈 플로어 컷오프를 적용해 `PlaneGeometry` 사각 윤곽을 완전히 제거했습니다. `.hud-fever-cutin`의 상하 단단한 보더를 페더드 레이저 헤어라인(`::before`/`::after`)으로, `.hud-judge-glint`를 타원형 방사 페더 마스크로 교체했습니다.
+- **음악 밀도·박자 연동 파티클 밀도 & 노트 속도 비례 이동 속도 (`cyberStage.ts`, `PlayController.ts`, `TrackRenderer.ts`):** `PlayController.instantNoteDensity()`(2초 이진탐색 윈도우 NPS)와 비트 위상(`beatPulse`)·FFT 에너지로 `uDensity`를 연속 산출하고, 280개 슬립스트림 파티클(`aMisc.z`)과 144개 워프 스트릭(`aRank`)을 부드러운 `smoothstep` 랭크 게이팅으로 조용한 구간(약 16%)에서 드롭(100%)까지 팝핑 없이 밀도를 조절합니다. 파티클 Z-스크롤 속도는 `stageSpeed = clampHiSpeed(hiSpeed) / 4.0`에 엄격히 선형 비례하며(`번쩍임 줄이기` 시 `<= 1.0` 상한), WCAG 2.3.1 안전 기준을 유지합니다.
+- **재킷 컨셉 기반 AI 고해상도 16:9 무대 배경 (`server/rhythm_server/stage_backdrop_gen.py`, `api/app.py`, `api/library.py`, `client/src/render/stageBackdropPass.ts`):** 곡의 앨범 재킷(`inlineData`)을 참조해 Vertex AI(`gemini-nano-banana-3`) / Gemini API(`gemini-2.5-flash-image`)로 **흐림 없는 신규 `1920×1080` WebP 파노라마 무대 아트워크**를 생성(`GET /api/songs/{id}/stage-backdrop`)하고 곡 디렉터리에 영구 캐싱(`stage_backdrop.webp` + 커버 SHA-256 검증 `stage_backdrop.json`, 커버 교체/삭제 시 자동 무효화)합니다. 클라이언트는 즉시 재킷/하우스 배경으로 시작한 뒤 아트워크 도착 시 450ms 크로스페이드하며, `StageBackdropPass`가 네이티브 `LOD 0.0`(블러 0)으로 샘플링하고 중앙 레인 가독성 마스크(`>= 7:1`)를 적용해 밝기 `1.0` + FEVER x5 + 8 keys/sec에서도 WCAG `<= 0.5회/초`를 유지합니다(키 미설정·`GRG_STAGE_AI=0`·오프라인 시 `204` 무중단 폴백).
+
 ## 4. 검사
 
 | 무엇 | 어디 |

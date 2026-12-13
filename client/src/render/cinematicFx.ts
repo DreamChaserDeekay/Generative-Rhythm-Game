@@ -155,22 +155,29 @@ void main() {
   if (uGain <= 0.004) discard;
   // vUv.x: 0 = inner outer-rail edge, 1 = far outer arena edge
   float env = smoothstep(0.0, 0.22, uProgress) * pow(max(0.0, 1.0 - uProgress), 1.45);
-  float front = uProgress * 0.92;
-  float wave = exp(-pow((vUv.x - front) * 5.2, 2.0));
-  float trail = smoothstep(front + 0.06, front - 0.34, vUv.x) * smoothstep(0.0, 0.15, vUv.x) * 0.36;
+  float front = 0.20 + uProgress * 0.62;
 
-  // Double angular chevron sweep + vertical prism rays
+  // Strict centered elliptical + quad-edge guard hits 0.000 BEFORE every PlaneGeometry boundary (zero square cutoff)
+  vec2 ell = (vUv - 0.5) * 2.0;
+  float radialMask = smoothstep(0.92, 0.28, length(ell));
+  float edgeGuard = smoothstep(0.04, 0.24, vUv.x) * smoothstep(0.96, 0.76, vUv.x)
+                  * smoothstep(0.06, 0.26, vUv.y) * smoothstep(0.94, 0.74, vUv.y);
+  float mask = radialMask * edgeGuard;
+  if (mask <= 0.004) discard;
+
+  // Razor-sleek double-chevron energy arc sweeping outward away from the track
   float chev = abs(vUv.y - 0.5) * 2.0;
-  float blade = exp(-pow((vUv.x - (front - chev * 0.22)) * 7.5, 2.0)) * smoothstep(1.0, 0.2, chev);
-  float rays = pow(0.5 + 0.5 * sin(vUv.y * 28.0 - uTime * 3.0), 6.0) * 0.25;
-  float flow = 0.65 + 0.45 * texture(uFlowTex, vec2(vUv.x * 1.4 - uProgress * 0.8, vUv.y * 2.2)).b;
+  float coreGlow = exp(-pow((vUv.x - front) * 8.5, 2.0)) * exp(-chev * chev * 5.2) * 0.42;
+  float blade = exp(-pow((vUv.x - (front - chev * 0.22)) * 11.5, 2.0)) * smoothstep(0.88, 0.12, chev);
+  float secondaryBlade = exp(-pow((vUv.x - (front - 0.14 - chev * 0.18)) * 13.0, 2.0)) * smoothstep(0.82, 0.16, chev) * 0.55;
+  float flow = 0.78 + 0.32 * texture(uFlowTex, vec2(vUv.x * 1.4 - uProgress * 0.8, vUv.y * 2.2)).b;
 
-  float edgeFade = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.72, vUv.x) * smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.82, vUv.y);
-  float shape = (wave * 0.65 + blade * 1.15 + trail + rays * wave) * flow * edgeFade * env;
+  float shape = (coreGlow + blade * 1.25 + secondaryBlade) * flow * mask * env;
+  shape = smoothstep(0.025, 0.10, shape) * shape;
   if (shape <= 0.004) discard;
 
   vec3 col = mix(uPrimary, uSecondary, smoothstep(0.1, 0.85, vUv.x));
-  col = mix(col, vec3(1.0), clamp(blade * 0.35, 0.0, 0.42));
+  col = mix(col, vec3(1.0), clamp(blade * 0.38, 0.0, 0.46));
   vec3 lit = col * (shape * uGain);
   if (uOutputSrgb > 0.5) {
     vec3 s = linearToSrgb(lit);
@@ -201,11 +208,17 @@ void main() {
   if (uGain <= 0.004) discard;
   vec2 centered = vUv - 0.5;
   float r = length(centered) * 2.0;
+  // Strict circular quad boundary mask guarantees zero square PlaneGeometry edges
+  float quadClip = smoothstep(0.98, 0.84, r);
+  if (quadClip <= 0.004) discard;
+
   vec4 texel = texture(uEmblemTex, vUv);
-  float mask = texel.a * texel.r;
-  float ring = uRingMix > 0.005 ? texture(uRingTex, vUv).r * uRingMix : 0.0;
-  float combined = max(mask, ring * 0.85);
-  if (combined <= 0.008) discard;
+  float rawMask = texel.a * texel.r;
+  float mask = smoothstep(0.04, 0.14, rawMask) * rawMask;
+  float rawRing = uRingMix > 0.005 ? max(0.0, texture(uRingTex, vUv).r - 0.04) * uRingMix * smoothstep(0.94, 0.72, r) : 0.0;
+  float ring = smoothstep(0.02, 0.10, rawRing) * rawRing;
+  float combined = max(mask, ring * 0.85) * quadClip;
+  if (combined <= 0.012) discard;
 
   // Metallic/holographic diagonal sheen across the emblem silhouette
   float diag = vUv.x * 0.72 + vUv.y * 0.55;
@@ -241,13 +254,15 @@ void main() {
   if (uGain <= 0.004) discard;
   vec2 d = (vUv - 0.5) * 2.0;
   float r = length(d);
-  // Strictly hollow center + track-corridor cutout keeps upper falling notes completely clear of shockwave glare
-  float hollow = smoothstep(0.32, 0.52, r) * smoothstep(1.0, 0.82, r);
-  float outsideTrack = smoothstep(0.18, 0.36, abs(vUv.x - 0.5));
-  vec3 ringSample = texture(uRingTex, vUv).rgb;
+  // Strictly hollow center + smooth circular outer clamp & track-corridor cutout (zero square quad edges)
+  float hollow = smoothstep(0.34, 0.54, r) * smoothstep(0.96, 0.78, r);
+  if (hollow <= 0.004) discard;
+  float outsideTrack = smoothstep(0.20, 0.42, abs(vUv.x - 0.5));
+  vec3 ringSample = max(vec3(0.0), texture(uRingTex, vUv).rgb - vec3(0.035));
   float env = smoothstep(0.0, 0.22, uProgress) * pow(max(0.0, 1.0 - uProgress), 1.35);
-  float crest = (ringSample.r * 1.15 + ringSample.g * 0.35 + ringSample.b * 0.5) * hollow * outsideTrack * env;
-  if (crest <= 0.005) discard;
+  float rawCrest = (ringSample.r * 1.15 + ringSample.g * 0.35 + ringSample.b * 0.5) * hollow * outsideTrack * env;
+  float crest = smoothstep(0.015, 0.06, rawCrest) * rawCrest;
+  if (crest <= 0.006) discard;
 
   vec3 col = mix(uPrimary, uSecondary, smoothstep(0.45, 0.9, r));
   col = mix(col, vec3(1.0), clamp(ringSample.r * 0.35, 0.0, 0.45));

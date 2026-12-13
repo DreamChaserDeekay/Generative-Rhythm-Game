@@ -172,6 +172,11 @@ describe('GLSL 300 es split-pass shader invariants', () => {
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uHdrScale');
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uFlash');
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uSpeed');
+    // Crisp native-LOD 16:9 AI scenic artwork uniforms and zero-blur sampling
+    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uArtworkTex');
+    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uArtworkMix');
+    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uArtworkAspect');
+    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('textureLod(uArtworkTex, artUv, 0.0)');
     // Tunnel picture scroll stays decoupled from uSpeed (uses constant 0.22 / 0.12 develop cadence; speed applies to rings only)
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('t * mix(0.22, 0.12, hiBright)');
     expect(BACKDROP_FRAGMENT).toContain('t * mix(0.22, 0.12, hiBright)');

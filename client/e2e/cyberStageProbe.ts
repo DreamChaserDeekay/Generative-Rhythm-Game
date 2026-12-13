@@ -40,10 +40,28 @@ export interface CyberStageProbeResult {
   stillWarpIntensity: number;
   stillFlankChangedPx: number;
   bareFlankChangedPx: number;
+  // Stage Polish v2 metrics (Items #1, #2, #4, #5, #6)
+  railPressPulse: number;
+  railPressLift: number;
+  sparseParticleDensity: number;
+  denseParticleDensity: number;
+  sparseOuterLum: number;
+  denseOuterLum: number;
+  speed1VelocityScale: number;
+  speed2VelocityScale: number;
+  aiArtworkPictureKind: string;
+  aiArtworkSharpness: number;
+  blurredJacketSharpness: number;
+  aiArtworkOuterNoteContrast: number;
+  aiArtworkInnerNoteContrast: number;
   groovePng: string;
   peakPng: string;
   buildWarpPng: string;
   reducedPng: string;
+  railRipplePng: string;
+  sparseDensityPng: string;
+  denseDensityPng: string;
+  aiArtworkPng: string;
 }
 
 const W = 1280;
@@ -112,6 +130,64 @@ function meanLumBox(buf: Uint8ClampedArray, x0: number, y0: number, x1: number, 
     }
   }
   return sum / Math.max(1, n);
+}
+
+/** Mean horizontal+vertical luminance gradient magnitude inside a region (higher = sharper high-res detail). */
+function meanEdgeSharpness(buf: Uint8ClampedArray, x0: number, y0: number, x1: number, y1: number): number {
+  let sum = 0;
+  let n = 0;
+  for (let y = y0; y < y1 - 1; y += 2) {
+    for (let x = x0; x < x1 - 1; x += 2) {
+      const l = lumAt(buf, x, y);
+      const dx = Math.abs(lumAt(buf, x + 1, y) - l);
+      const dy = Math.abs(lumAt(buf, x, y + 1) - l);
+      sum += dx + dy;
+      n++;
+    }
+  }
+  return sum / Math.max(1, n);
+}
+
+/** Synthesizes a crisp 1920x1080 widescreen neon-architectural stage artwork (outer wings detailed, center calm). */
+function syntheticCrispArtworkUrl(): string {
+  const c = drawingCanvas();
+  c.width = 1920;
+  c.height = 1080;
+  const g = context2d(c);
+  const bg = g.createLinearGradient(0, 0, 0, 1080);
+  bg.addColorStop(0, '#070a1c');
+  bg.addColorStop(0.65, '#120d2c');
+  bg.addColorStop(1, '#090918');
+  g.fillStyle = bg;
+  g.fillRect(0, 0, 1920, 1080);
+  // Crisp neon skyscrapers & glowing crystalline geometric towers on left & right wings
+  for (const side of [-1, 1] as const) {
+    for (let i = 0; i < 9; i++) {
+      const w = 68 + ((i * 29) % 52);
+      const h = 340 + ((i * 113) % 520);
+      const x = side < 0 ? 24 + i * 74 : 1920 - 24 - i * 74 - w;
+      const y = 1080 - h;
+      g.fillStyle = i % 2 === 0 ? '#111936' : '#19143a';
+      g.fillRect(x, y, w, h);
+      g.strokeStyle = i % 2 === 0 ? '#37e2ff' : '#ff4fd8';
+      g.lineWidth = 3;
+      g.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
+      // Crisp micro-window neon lines (high spatial frequency detail)
+      g.fillStyle = i % 2 === 0 ? '#68f2ff' : '#ff7de6';
+      for (let wy = y + 26; wy < 1040; wy += 24) {
+        g.fillRect(x + 10, wy, w - 20, 4);
+      }
+    }
+  }
+  // Keep center corridor atmospheric & calm for >= 7:1 note readability
+  const centerMask = g.createLinearGradient(560, 0, 1360, 0);
+  centerMask.addColorStop(0, 'rgba(6,8,20,0)');
+  centerMask.addColorStop(0.28, 'rgba(6,8,20,0.82)');
+  centerMask.addColorStop(0.72, 'rgba(6,8,20,0.82)');
+  centerMask.addColorStop(1, 'rgba(6,8,20,0)');
+  g.fillStyle = centerMask;
+  g.fillRect(560, 0, 800, 1080);
+  return c.toDataURL('image/png');
 }
 
 function noteContrastInBand(
@@ -242,13 +318,16 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     stageSpeed = 1.25,
     stageFxEnabled = stage !== null,
     ending: { kind: 'none' | 'clear' | 'hard' | 'maxcombo' | 'perfect' | 'failed' | 'crashed'; elapsedMs: number } | null = null,
+    extra: { keyDown?: (lane: number) => boolean; noteDensity?: number; beatPulse?: number; frames?: number; t0?: number } = {},
   ) => {
+    const t0 = extra.t0 ?? 2000;
+    const frames = extra.frames ?? 3;
     const frame = {
       timeMs: 5000,
       scroll,
       notes: useNotes,
       heldNote: () => null,
-      keyDown: () => false,
+      keyDown: extra.keyDown ?? (() => false),
       barTimes,
       fever: { active: feverActive, multiplier: feverActive ? 4 : 1, remaining: feverActive ? 1 : 0 },
       ending,
@@ -261,11 +340,13 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
         stageArena,
         stageFxEnabled,
         stageSpeed,
+        noteDensity: extra.noteDensity,
+        beatPulse: extra.beatPulse,
       },
     };
-    tr.render(frame, 2000);
-    tr.render(frame, 2120);
-    tr.render(frame, 2240);
+    for (let i = 0; i < frames; i++) {
+      tr.render(frame, t0 + i * 80);
+    }
     return { ...compositeDark(canvas), stats: tr.cyberStageStats, cinStats: tr.cinematicStats };
   };
 
@@ -456,6 +537,104 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
   const bareFlankChangedPx = countOuterChanged(bareA.pixels, bareB.pixels);
   stillCtx.tr.dispose();
 
+  // ── 6) Stage Polish v2: Key-press rail ripple, musical density particle scaling, note-speed velocity & crisp 16:9 AI backdrop ──
+  const v2 = makeRenderer();
+  const railBaseStage = { ...grooveStage, glow: 0.45, lines: 0.35 };
+  const railBefore = renderState(v2.tr, v2.canvas, railBaseStage, makeAudio(0.35, 0), grooveDir, notes, false, true, 1.0, true, null, {
+    noteDensity: 0.4,
+    beatPulse: 0.1,
+    t0: 3000,
+    frames: 3,
+  });
+  // Trigger fresh key-down edges on outer lanes 0 & 3 -> continuous left/right rail ribbons shimmer & surge
+  v2.tr.hitEffect(0, 0x37e2ff, 3300, 'max100');
+  v2.tr.hitEffect(3, 0xff3ca6, 3300, 'max100');
+  const railAfter = renderState(v2.tr, v2.canvas, railBaseStage, makeAudio(0.35, 0), grooveDir, notes, false, true, 1.0, true, null, {
+    keyDown: (lane) => lane === 0 || lane === 3,
+    noteDensity: 0.4,
+    beatPulse: 0.1,
+    t0: 3320,
+    frames: 1,
+  });
+  // Measure immediate rail glow bands just outside left/right rails (avoiding the center track)
+  const railBoxLum = (buf: Uint8ClampedArray) =>
+    (meanLumBox(buf, 280, 260, 410, 560) + meanLumBox(buf, 870, 260, 1000, 560)) * 0.5;
+  const railPressPulse = railAfter.stats.railHitPulse;
+  const railPressLift = railBoxLum(railAfter.pixels) - railBoxLum(railBefore.pixels);
+
+  // Density & note-speed velocity comparison at identical audio/stage glow
+  const densityStage = { ...buildStage, glow: 0.72, lines: 0.85 };
+  const sparseSnap = renderState(v2.tr, v2.canvas, densityStage, makeAudio(0.25, 0), buildDir, notes, false, true, 1.0, true, null, {
+    noteDensity: 0.04,
+    beatPulse: 0.0,
+    t0: 4000,
+    frames: 20,
+  });
+  const speed1VelocityScale = sparseSnap.stats.particleVelocityScale;
+  const denseSnap = renderState(v2.tr, v2.canvas, densityStage, makeAudio(0.75, 0.7), buildDir, notes, false, true, 2.0, true, null, {
+    noteDensity: 0.96,
+    beatPulse: 0.9,
+    t0: 6000,
+    frames: 20,
+  });
+  const speed2VelocityScale = denseSnap.stats.particleVelocityScale;
+  const sparseOuterLum =
+    (meanLumBox(sparseSnap.pixels, 40, 60, 340, 560) + meanLumBox(sparseSnap.pixels, 940, 60, 1240, 560)) * 0.5;
+  const denseOuterLum =
+    (meanLumBox(denseSnap.pixels, 40, 60, 340, 560) + meanLumBox(denseSnap.pixels, 940, 60, 1240, 560)) * 0.5;
+  v2.tr.dispose();
+
+  // Crisp 1920x1080 AI backdrop vs blurred procedural drift backdrop (sharpness + >= 7:1 note readability)
+  const artCtx = makeRenderer();
+  const sampleCover = highContrastJacketUrl('mixed');
+  const crispArtUrl = syntheticCrispArtworkUrl();
+  const blurLoaded = new Promise<string>((res) => {
+    artCtx.tr.setBackdrop({
+      coverUrl: sampleCover,
+      seed: 77,
+      brightness: 0.72,
+      reducedFlash: false,
+      onPicture: (name) => {
+        if (name !== 'colors') res(name);
+      },
+    });
+  });
+  await Promise.race([blurLoaded, new Promise<string>((r) => setTimeout(() => r('timeout'), 4000))]);
+  const artStage = { ...restState(), backdrop: 'drift' as const, backdropFrom: 'drift' as const, glow: 0.55, pulse: 0.25 };
+  const blurSnap = renderState(artCtx.tr, artCtx.canvas, artStage, makeAudio(0.45, 0), grooveDir, notes, false, true, 1.0, true, null, {
+    noteDensity: 0.5,
+    beatPulse: 0.2,
+    t0: 8000,
+    frames: 4,
+  });
+  const blurredJacketSharpness =
+    (meanEdgeSharpness(blurSnap.pixels, 40, 120, 340, 620) + meanEdgeSharpness(blurSnap.pixels, 940, 120, 1240, 620)) * 0.5;
+
+  const aiLoaded = new Promise<string>((res) => {
+    artCtx.tr.setBackdrop({
+      coverUrl: sampleCover,
+      artworkUrl: crispArtUrl,
+      seed: 77,
+      brightness: 0.72,
+      reducedFlash: false,
+      onPicture: (name) => {
+        if (name === 'ai-artwork') res(name);
+      },
+    });
+  });
+  const aiArtworkPictureKind = await Promise.race([aiLoaded, new Promise<string>((r) => setTimeout(() => r('timeout'), 4000))]);
+  const aiSnap = renderState(artCtx.tr, artCtx.canvas, artStage, makeAudio(0.45, 0), grooveDir, notes, false, true, 1.25, true, null, {
+    noteDensity: 0.65,
+    beatPulse: 0.3,
+    t0: 9000,
+    frames: 10,
+  });
+  const aiArtworkSharpness =
+    (meanEdgeSharpness(aiSnap.pixels, 40, 120, 340, 620) + meanEdgeSharpness(aiSnap.pixels, 940, 120, 1240, 620)) * 0.5;
+  const aiOuterC = noteContrastInBand(aiSnap.pixels, noteBare.pixels, emptyBare.pixels, 400, 535);
+  const aiInnerC = noteContrastInBand(aiSnap.pixels, noteBare.pixels, emptyBare.pixels, 535, 640);
+  artCtx.tr.dispose();
+
   return {
     idleActive,
     idleMaxDiff,
@@ -486,17 +665,34 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     stillWarpIntensity: stillSnap.stats.warpIntensity,
     stillFlankChangedPx,
     bareFlankChangedPx,
+    railPressPulse,
+    railPressLift,
+    sparseParticleDensity: sparseSnap.stats.particleDensity,
+    denseParticleDensity: denseSnap.stats.particleDensity,
+    sparseOuterLum,
+    denseOuterLum,
+    speed1VelocityScale,
+    speed2VelocityScale,
+    aiArtworkPictureKind,
+    aiArtworkSharpness,
+    blurredJacketSharpness,
+    aiArtworkOuterNoteContrast: aiOuterC.stageRatio,
+    aiArtworkInnerNoteContrast: aiInnerC.stageRatio,
     groovePng: quiet.png,
     peakPng: loud.png,
     buildWarpPng: build.png,
     reducedPng: rfSnap.png,
+    railRipplePng: railAfter.png,
+    sparseDensityPng: sparseSnap.png,
+    denseDensityPng: denseSnap.png,
+    aiArtworkPng: aiSnap.png,
   };
 }
 
 export interface StageVelocityWcagCase {
   name: string;
   scene: 'drift' | 'kaleido' | 'tunnel' | 'prism';
-  cover: 'house' | 'jacket';
+  cover: 'house' | 'jacket' | 'ai-artwork';
   jacket?: 'mixed' | 'checker';
   brightness: number;
   stageSpeed: number;
@@ -557,18 +753,21 @@ function highContrastJacketUrl(style: 'mixed' | 'checker'): string {
 export interface StageVelocityWcagConfig {
   name: string;
   scene: 'drift' | 'kaleido' | 'tunnel' | 'prism';
-  cover: 'house' | 'jacket';
+  cover: 'house' | 'jacket' | 'ai-artwork';
   jacket?: 'mixed' | 'checker';
   brightness: number;
   stageSpeed: number;
   fever?: number;
   reducedFlash?: boolean;
   still?: boolean;
+  railRipples?: boolean;
 }
 
 export const DEFAULT_BRIGHTNESS_WCAG_CONFIGS: readonly StageVelocityWcagConfig[] = [
   // Hardest stress cases first (fail-fast)
   { name: 'tun-checker-b035-s25', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5 },
+  { name: 'tun-checker-b035-s25-ripples', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5, railRipples: true },
+  { name: 'ai-artwork-b1-s25-x5-ripples', scene: 'tunnel', cover: 'ai-artwork', brightness: 1.0, stageSpeed: 2.5, fever: 5, railRipples: true },
   { name: 'rf-tun-checker-b035-s25', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5, reducedFlash: true },
   { name: 'tun-checker-b035-s25-x5', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5, fever: 5 },
   { name: 'drift-checker-b035-s25', scene: 'drift', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5 },
@@ -629,6 +828,7 @@ export async function runDefaultBrightnessWcagGate(
   const barTimes = tempo.barLines(60_000);
   const mixedUrl = highContrastJacketUrl('mixed');
   const checkerUrl = highContrastJacketUrl('checker');
+  const crispArtUrl = syntheticCrispArtworkUrl();
 
   const out = drawingCanvas();
   out.width = W;
@@ -675,13 +875,18 @@ export async function runDefaultBrightnessWcagGate(
 
     const loaded = new Promise<string>((res) => {
       tr.setBackdrop({
-        coverUrl: cfg.cover === 'jacket' ? (cfg.jacket === 'checker' ? checkerUrl : mixedUrl) : null,
+        coverUrl: cfg.cover === 'jacket' ? (cfg.jacket === 'checker' ? checkerUrl : mixedUrl) : cfg.cover === 'ai-artwork' ? mixedUrl : null,
+        artworkUrl: cfg.cover === 'ai-artwork' ? crispArtUrl : null,
         seed: 42,
         brightness: cfg.brightness,
         reducedFlash,
         still,
         onPicture: (name) => {
-          if (name !== 'colors') res(name);
+          if (cfg.cover === 'ai-artwork') {
+            if (name === 'ai-artwork') res(name);
+          } else if (name !== 'colors') {
+            res(name);
+          }
         },
       });
     });
@@ -718,6 +923,16 @@ export async function runDefaultBrightnessWcagGate(
       st.pulse = 0.25;
       st.speed = 1.1;
 
+      // Stress-test rail key-press ripples at ~8.5 Hz across alternating outer lanes (isolates rail shimmer + dense particles)
+      const nowPerf = 10_000 + t * 1000;
+      if (cfg.railRipples && f % 7 === 0) {
+        const bias = (Math.floor(f / 7) % 2 === 0 ? -0.85 : 0.85);
+        (tr as unknown as { cyberStage: { triggerRailKeyPulse: (b: number, s: number, p: number) => void } }).cyberStage.triggerRailKeyPulse(
+          bias,
+          1.0,
+          nowPerf,
+        );
+      }
       tr.render(
         {
           timeMs,
@@ -735,9 +950,11 @@ export async function runDefaultBrightnessWcagGate(
             stageArena: true,
             stageFxEnabled: true,
             stageSpeed: cfg.stageSpeed,
+            noteDensity: cfg.railRipples ? 0.95 : 0.7,
+            beatPulse: Math.max(0, 1 - bp * 2.5),
           },
         },
-        10_000 + t * 1000,
+        nowPerf,
       );
       if (f < first) continue;
 
