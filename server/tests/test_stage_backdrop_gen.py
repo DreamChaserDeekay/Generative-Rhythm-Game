@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import io
 import json
 from pathlib import Path
@@ -84,6 +85,14 @@ def test_call_image_api_respects_disabled_flag_missing_key_and_backoff() -> None
         assert _call_image_api(cover, env={"GOOGLE_API_KEY": "fake"}) is None
         assert _call_image_api(cover, env={"GOOGLE_API_KEY": "fake"}) is None
         assert mock_err.call_count == 1
+
+    # Mid-read socket disconnects (RemoteDisconnected / OSError) must return None cleanly & activate backoff
+    for err in (http.client.RemoteDisconnected("closed mid-read"), ConnectionResetError("reset by peer")):
+        reset_backdrop_gen_backoff()
+        with patch("urllib.request.urlopen", side_effect=err) as mock_disc:
+            assert _call_image_api(cover, env={"GOOGLE_API_KEY": "fake"}) is None
+            assert _call_image_api(cover, env={"GOOGLE_API_KEY": "fake"}) is None
+            assert mock_disc.call_count == 1
 
 
 def test_disk_cache_invalidation_and_fastapi_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

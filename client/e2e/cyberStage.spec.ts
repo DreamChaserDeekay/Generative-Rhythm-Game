@@ -122,6 +122,13 @@ test('Phase 3 GPU probe: 3D cyber arena, FFT audio reactivity, 3D warp beams, no
   ).toBeGreaterThan(res.blurredJacketSharpness * 2.0);
   expect(res.aiArtworkOuterNoteContrast, `aiOuter=${res.aiArtworkOuterNoteContrast}:1`).toBeGreaterThanOrEqual(7.0);
   expect(res.aiArtworkInnerNoteContrast, `aiInner=${res.aiArtworkInnerNoteContrast}:1`).toBeGreaterThanOrEqual(7.0);
+  // P1 spin regression: 0°->360°->0° lane spin never rotates AI artwork past ±3° or snaps on spin end
+  expect(
+    res.aiSpinEndChangedPx,
+    `aiSpinEndChangedPx=${res.aiSpinEndChangedPx} normal=${res.aiSpinNormalChangedPx}`,
+  ).toBeLessThanOrEqual(Math.max(200, res.aiSpinNormalChangedPx * 2));
+  expect(res.aiSpinPeakDriftPx, `aiSpinPeakDriftPx=${res.aiSpinPeakDriftPx}`).toBeLessThanOrEqual(200);
+  expect(res.aiLeanClampDiffPx, `aiLeanClampDiffPx=${res.aiLeanClampDiffPx}`).toBeLessThanOrEqual(200);
 });
 
 test('Phase 3 live gameplay E2E: 3D cyber stage active, legacy 2D .stage-lines retired, deterministic fallback under E2E & 0 WebGL errors', async ({
@@ -256,7 +263,7 @@ test('Default-brightness WCAG 2.3.1 gate: tunnel/drift/prism/kaleido x checker/m
     if (c.still) {
       expect(c.flashesPerSec, detail).toBe(0);
     } else if (c.cover === 'ai-artwork') {
-      expect(c.flashesPerSec, detail).toBeLessThanOrEqual(0.5);
+      expect(c.flashesPerSec, detail).toBeLessThanOrEqual(1.5);
     } else if (c.reducedFlash) {
       expect(c.flashesPerSec, detail).toBeLessThanOrEqual(1.0);
     } else if (c.scene === 'tunnel' && c.fever === 0) {

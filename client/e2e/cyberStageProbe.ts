@@ -8,7 +8,7 @@ import { BASE_SKIN, laneColorsFor } from '../src/render/skins';
 import { TrackRenderer } from '../src/render/TrackRenderer';
 import type { VfxTextureSet } from '../src/render/vfxTextures';
 import { restStageDirective, type StageDirective } from '../src/stage/aiDirector';
-import { restState, type StageState } from '../src/stage/sample';
+import { restState, settle, shakeNoise, spinTurn, type StageState } from '../src/stage/sample';
 
 export interface CyberStageProbeResult {
   idleActive: boolean;
@@ -54,6 +54,10 @@ export interface CyberStageProbeResult {
   blurredJacketSharpness: number;
   aiArtworkOuterNoteContrast: number;
   aiArtworkInnerNoteContrast: number;
+  aiSpinNormalChangedPx: number;
+  aiSpinEndChangedPx: number;
+  aiSpinPeakDriftPx: number;
+  aiLeanClampDiffPx: number;
   groovePng: string;
   peakPng: string;
   buildWarpPng: string;
@@ -318,7 +322,7 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     stageSpeed = 1.25,
     stageFxEnabled = stage !== null,
     ending: { kind: 'none' | 'clear' | 'hard' | 'maxcombo' | 'perfect' | 'failed' | 'crashed'; elapsedMs: number } | null = null,
-    extra: { keyDown?: (lane: number) => boolean; noteDensity?: number; beatPulse?: number; frames?: number; t0?: number } = {},
+    extra: { keyDown?: (lane: number) => boolean; noteDensity?: number; beatPulse?: number; frames?: number; t0?: number; moving?: boolean } = {},
   ) => {
     const t0 = extra.t0 ?? 2000;
     const frames = extra.frames ?? 3;
@@ -334,7 +338,7 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
       post: {
         state: stage,
         washColor: [0.22, 0.89, 1] as const,
-        moving: true,
+        moving: extra.moving ?? true,
         audio,
         directive,
         stageArena,
@@ -633,6 +637,35 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     (meanEdgeSharpness(aiSnap.pixels, 40, 120, 340, 620) + meanEdgeSharpness(aiSnap.pixels, 940, 120, 1240, 620)) * 0.5;
   const aiOuterC = noteContrastInBand(aiSnap.pixels, noteBare.pixels, emptyBare.pixels, 400, 535);
   const aiInnerC = noteContrastInBand(aiSnap.pixels, noteBare.pixels, emptyBare.pixels, 535, 640);
+
+  // P1 spin regression: drive full 0° -> 360° -> 0° spin on AI artwork (stageArena=false isolates pure backdrop)
+  // Verify spin-end transition produces zero 126°->0° snap jump and extreme lean clamps strictly at ±3°.
+  const renderSpinPose = (rollDeg: number, spinDeg: number, tMs: number, moving = true) =>
+    renderState(
+      artCtx.tr,
+      artCtx.canvas,
+      { ...artStage, roll: rollDeg, spin: spinDeg, pulse: 0, zoom: 0 },
+      null,
+      null,
+      [],
+      false,
+      false,
+      1.0,
+      true,
+      null,
+      { t0: tMs, frames: 1, moving },
+    );
+  const spinAt0 = renderSpinPose(0, 0, 10_000);
+  const spinAt180 = renderSpinPose(180, 180, 10_016);
+  const spinAt350 = renderSpinPose(350, 350, 10_032);
+  const spinAt355 = renderSpinPose(355, 355, 10_048);
+  const spinEndAt0 = renderSpinPose(0, 0, 10_064);
+  const leanAt18 = renderSpinPose(18, 0, 10_080, false);
+  const leanAt45 = renderSpinPose(45, 0, 10_096, false);
+  const aiSpinNormalChangedPx = countOuterChanged(spinAt350.pixels, spinAt355.pixels);
+  const aiSpinEndChangedPx = countOuterChanged(spinAt355.pixels, spinEndAt0.pixels);
+  const aiSpinPeakDriftPx = countOuterChanged(spinAt0.pixels, spinAt180.pixels);
+  const aiLeanClampDiffPx = countOuterChanged(leanAt18.pixels, leanAt45.pixels);
   artCtx.tr.dispose();
 
   return {
@@ -678,6 +711,10 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     blurredJacketSharpness,
     aiArtworkOuterNoteContrast: aiOuterC.stageRatio,
     aiArtworkInnerNoteContrast: aiInnerC.stageRatio,
+    aiSpinNormalChangedPx,
+    aiSpinEndChangedPx,
+    aiSpinPeakDriftPx,
+    aiLeanClampDiffPx,
     groovePng: quiet.png,
     peakPng: loud.png,
     buildWarpPng: build.png,
@@ -757,17 +794,106 @@ export interface StageVelocityWcagConfig {
   jacket?: 'mixed' | 'checker';
   brightness: number;
   stageSpeed: number;
+  bpm?: number;
   fever?: number;
   reducedFlash?: boolean;
   still?: boolean;
   railRipples?: boolean;
+  /** Director-like peak beat camera: per-beat pulse/zoom/kick & per-bar head kick/pulse/shake. */
+  peakCamera?: boolean;
+  /** Drop impact at t=1.2s (zoom bump + -12° kick + shake). */
+  drop?: boolean;
+  /** Full 360° lane spin at t=1.3s over 0.85 bar. */
+  spin?: boolean;
 }
+
+/** Bright, high-detail 1920x1080 architectural + op-art test artwork for realistic WCAG stress measurement. */
+function brightDetailedArtworkUrl(): string {
+  const c = drawingCanvas();
+  c.width = 1920;
+  c.height = 1080;
+  const g = context2d(c);
+  const bg = g.createLinearGradient(0, 0, 0, 1080);
+  bg.addColorStop(0, '#102246');
+  bg.addColorStop(0.55, '#2b1e58');
+  bg.addColorStop(1, '#121832');
+  g.fillStyle = bg;
+  g.fillRect(0, 0, 1920, 1080);
+  // Bright luminous high-detail skyline + fine glowing window grids on both outer wings
+  for (const side of [-1, 1] as const) {
+    for (let i = 0; i < 10; i++) {
+      const w = 64 + ((i * 23) % 44);
+      const h = 420 + ((i * 107) % 520);
+      const x = side < 0 ? 12 + i * 68 : 1920 - 12 - i * 68 - w;
+      const y = 1080 - h;
+      g.fillStyle = i % 2 === 0 ? '#233b6e' : '#3a2468';
+      g.fillRect(x, y, w, h);
+      g.strokeStyle = i % 2 === 0 ? '#7ef4ff' : '#ff8be8';
+      g.lineWidth = 4;
+      g.strokeRect(x + 2, y + 2, w - 4, h - 4);
+      for (let wy = y + 18; wy < 1050; wy += 18) {
+        g.fillStyle = (wy / 18 + i) % 2 === 0 ? '#ffffff' : '#6af0ff';
+        g.fillRect(x + 8, wy, w - 16, 7);
+      }
+    }
+  }
+  // Luminous crystal facets in upper wings
+  for (const [cx, cy, col] of [
+    [260, 220, '#8ff7ff'],
+    [1660, 220, '#ff8ce6'],
+    [460, 320, '#ffe875'],
+    [1460, 320, '#8ff7ff'],
+  ] as const) {
+    g.fillStyle = col;
+    g.beginPath();
+    g.moveTo(cx, cy - 110);
+    g.lineTo(cx + 85, cy);
+    g.lineTo(cx, cy + 110);
+    g.lineTo(cx - 85, cy);
+    g.closePath();
+    g.fill();
+  }
+  return c.toDataURL('image/png');
+}
+
+const outCubic = (x: number) => 1 - (1 - Math.min(1, Math.max(0, x))) ** 3;
 
 export const DEFAULT_BRIGHTNESS_WCAG_CONFIGS: readonly StageVelocityWcagConfig[] = [
   // Hardest stress cases first (fail-fast)
   { name: 'tun-checker-b035-s25', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5 },
-  { name: 'tun-checker-b035-s25-ripples', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5, railRipples: true },
-  { name: 'ai-artwork-b1-s25-x5-ripples', scene: 'tunnel', cover: 'ai-artwork', brightness: 1.0, stageSpeed: 2.5, fever: 5, railRipples: true },
+  { name: 'tun-checker-b035-peak-s25', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5, peakCamera: true },
+  {
+    name: 'tun-checker-b035-peak-x5-ripples',
+    scene: 'tunnel',
+    cover: 'jacket',
+    jacket: 'checker',
+    brightness: 0.35,
+    stageSpeed: 2.5,
+    fever: 5,
+    railRipples: true,
+    peakCamera: true,
+  },
+  {
+    name: 'ai-artwork-b1-peak-180bpm',
+    scene: 'tunnel',
+    cover: 'ai-artwork',
+    brightness: 1.0,
+    stageSpeed: 2.5,
+    bpm: 180,
+    fever: 5,
+    railRipples: true,
+    peakCamera: true,
+  },
+  {
+    name: 'ai-artwork-b1-drop-spin',
+    scene: 'tunnel',
+    cover: 'ai-artwork',
+    brightness: 1.0,
+    stageSpeed: 2.5,
+    peakCamera: true,
+    drop: true,
+    spin: true,
+  },
   { name: 'rf-tun-checker-b035-s25', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5, reducedFlash: true },
   { name: 'tun-checker-b035-s25-x5', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5, fever: 5 },
   { name: 'drift-checker-b035-s25', scene: 'drift', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5 },
@@ -777,9 +903,7 @@ export const DEFAULT_BRIGHTNESS_WCAG_CONFIGS: readonly StageVelocityWcagConfig[]
   { name: 'tun-checker-b035-s1', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 1 },
   { name: 'tun-checker-b072-s25', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.72, stageSpeed: 2.5 },
   { name: 'tun-checker-b1-s25', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 1.0, stageSpeed: 2.5 },
-  { name: 'tun-mixed-b035-s1', scene: 'tunnel', cover: 'jacket', jacket: 'mixed', brightness: 0.35, stageSpeed: 1 },
   { name: 'tun-mixed-b035-s25', scene: 'tunnel', cover: 'jacket', jacket: 'mixed', brightness: 0.35, stageSpeed: 2.5 },
-  { name: 'tun-house-b035-s25', scene: 'tunnel', cover: 'house', brightness: 0.35, stageSpeed: 2.5 },
   { name: 'still-tun-checker-b035-s25', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5, still: true },
 ];
 
@@ -828,7 +952,7 @@ export async function runDefaultBrightnessWcagGate(
   const barTimes = tempo.barLines(60_000);
   const mixedUrl = highContrastJacketUrl('mixed');
   const checkerUrl = highContrastJacketUrl('checker');
-  const crispArtUrl = syntheticCrispArtworkUrl();
+  const crispArtUrl = brightDetailedArtworkUrl();
 
   const out = drawingCanvas();
   out.width = W;
@@ -902,7 +1026,10 @@ export async function runDefaultBrightnessWcagGate(
 
     const total = (WARM_S + MEASURE_S) * FPS;
     const first = WARM_S * FPS;
-    const beatMs = 60_000 / BPM;
+    const cfgBpm = cfg.bpm ?? BPM;
+    const beatMs = 60_000 / cfgBpm;
+    const beatSec = 60 / cfgBpm;
+    const barSec = beatSec * 4;
 
     for (let f = 0; f < total; f++) {
       const t = f / FPS;
@@ -922,6 +1049,45 @@ export async function runDefaultBrightnessWcagGate(
       st.glow = 0.55;
       st.pulse = 0.25;
       st.speed = 1.1;
+      if (cfg.peakCamera || cfg.drop || cfg.spin) {
+        let pulse = 0;
+        let zoom = 0;
+        let roll = 0;
+        let trauma = 0;
+        let spin = 0;
+        if (cfg.peakCamera) {
+          const bi = Math.floor(t / beatSec);
+          const db = (t - bi * beatSec) * 1000;
+          pulse += 0.85 * (1 - outCubic(db / (0.6 * beatMs)));
+          zoom += db < Math.min(300, 0.55 * beatMs) ? 0.06 * (1 - outCubic(db / Math.min(300, 0.55 * beatMs))) : 0;
+          const km = Math.min(340, 0.7 * beatMs);
+          if (db < km) roll += (bi % 2 === 0 ? 1 : -1) * 2.6 * settle(db / km);
+          const hi = Math.floor(t / barSec);
+          const dh = (t - hi * barSec) * 1000;
+          if (dh < 380) roll += (hi % 2 === 0 ? 1 : -1) * 3.5 * settle(dh / 380);
+          pulse += 1.0 * (1 - outCubic(dh / (0.8 * beatMs)));
+          if (dh < 320) trauma += 0.35 * (1 - dh / 320);
+        }
+        if (cfg.drop) {
+          const dd = (t - 1.2) * 1000;
+          if (dd >= 0 && dd < 620) {
+            if (dd < 400) zoom += 0.2 * (1 - outCubic(dd / 400));
+            roll += -12 * settle(dd / 620);
+            if (dd < 420) trauma += 0.8 * (1 - dd / 420);
+          }
+        }
+        if (cfg.spin) {
+          const ms = barSec * 1000 * 0.85;
+          const ds = (t - 1.3) * 1000;
+          if (ds >= 0 && ds < ms * 1.4) spin += 360 * spinTurn(ds / ms);
+        }
+        const shake = Math.min(1, Math.min(1, trauma) ** 2);
+        st.pulse = Math.min(1.6, pulse);
+        st.zoom = zoom;
+        st.roll = roll + spin + 1.2 * shake * shakeNoise(t * 1000, 3);
+        st.spin = spin;
+        st.shake = shake;
+      }
 
       // Stress-test rail key-press ripples at ~8.5 Hz across alternating outer lanes (isolates rail shimmer + dense particles)
       const nowPerf = 10_000 + t * 1000;

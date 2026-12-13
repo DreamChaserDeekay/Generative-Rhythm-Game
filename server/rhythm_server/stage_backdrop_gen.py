@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import io
 import json
 import logging
@@ -218,7 +219,15 @@ def _call_image_api(cover_bytes: bytes, *, env: dict[str, str] | None = None) ->
         if not img_bytes:
             raise ValueError("image response contained no inlineData")
         return _encode_widescreen_webp(img_bytes), model
-    except (urllib.error.URLError, TimeoutError, ValueError, KeyError, json.JSONDecodeError) as exc:
+    except (
+        urllib.error.URLError,
+        http.client.HTTPException,
+        OSError,
+        TimeoutError,
+        ValueError,
+        KeyError,
+        json.JSONDecodeError,
+    ) as exc:
         backoff_sec = float((env.get("GRG_STAGE_BACKOFF_SEC") or FAILURE_BACKOFF_SEC))
         if backoff_sec > 0:
             with _backoff_lock:

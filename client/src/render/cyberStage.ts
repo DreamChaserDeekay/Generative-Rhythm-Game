@@ -907,27 +907,28 @@ export class CyberStage3D {
     const fever = Math.max(stage.fever, effTier > 0.01 ? 0.35 * Math.min(1, effTier) + effTier * 0.16 : 0);
     this.lastArchitecture = directive?.architecture ?? 'velocity-corridor';
 
-    // Musical density & beat-driven particle density envelope (0.16 in sparse breaks .. 1.0 in intense drops)
+    // Musical density & beat-driven particle density envelope (0.16 in sparse breaks .. 1.0 in intense drops).
+    // Follows phrase/bar note density & sustained energy smoothly (low per-beat pumping keeps WCAG margin wide).
     const audioEnergy = Math.min(1, Math.max(audio?.energy ?? 0, (bass + mid + high) / 3));
     const hasChartDensity = noteDensity >= 0;
     const baseDensity = hasChartDensity
-      ? 0.16 + 0.62 * Math.min(1, noteDensity) + 0.20 * audioEnergy + 0.14 * rhythmBeat + 0.14 * stage.lines + 0.12 * fever
-      : 0.22 + 0.42 * audioEnergy + 0.22 * stage.glow + 0.16 * rhythmBeat + 0.22 * stage.lines + 0.16 * fever;
+      ? 0.16 + 0.64 * Math.min(1, noteDensity) + 0.16 * audioEnergy + 0.05 * rhythmBeat + 0.14 * stage.lines + 0.12 * fever
+      : 0.24 + 0.32 * audioEnergy + 0.24 * stage.glow + 0.05 * rhythmBeat + 0.22 * stage.lines + 0.16 * fever;
     const densityCap = this.reducedFlash ? 0.45 : 1.0;
     const targetDensity = this.still ? 0 : Math.max(0.14, Math.min(densityCap, baseDensity * dimMask));
-    const densityRate = targetDensity > this.smoothDensity ? 8.5 : 2.8;
+    const densityRate = targetDensity > this.smoothDensity ? 3.0 : 1.6;
     this.smoothDensity = this.still
       ? 0
       : this.smoothDensity + (targetDensity - this.smoothDensity) * Math.min(1, dtSec * densityRate);
 
     // Strictly note-speed-proportional Z-scroll advancement (doubling HI_SPEED doubles particle velocity!)
     if (moving && !this.still) {
-      const rhythmBoost = 1.0 + stage.lines * 0.28 + fever * 0.18 + smoothWarpBoost * 0.22 + rhythmBeat * 0.12;
-      const slipPace = speedFactor * 1.15 * rhythmBoost;
-      const warpPace = speedFactor * 1.05 * rhythmBoost;
+      const rhythmBoost = 1.0 + stage.lines * 0.24 + fever * 0.16 + smoothWarpBoost * 0.18;
+      const slipPace = speedFactor * 0.72 * rhythmBoost;
+      const warpPace = speedFactor * 0.68 * rhythmBoost;
       this.slipScroll = (this.slipScroll + dtSec * slipPace) % 1;
       this.warpScroll = (this.warpScroll + dtSec * warpPace) % 1;
-      this.railScroll = (this.railScroll + dtSec * speedFactor * (0.95 + fever * 0.25)) % 1;
+      this.railScroll = (this.railScroll + dtSec * speedFactor * (0.85 + fever * 0.22)) % 1;
     }
 
     // Smoothly sustain & decay per-side key-press rail shimmer (fluid undulation during streams, never strobing)
@@ -1002,7 +1003,7 @@ export class CyberStage3D {
     const rawSlip = Math.max(
       0.34,
       stage.lines * 0.85,
-      stage.glow * 0.62 + bass * 0.32 + rhythmBeat * 0.16,
+      stage.glow * 0.62 + bass * 0.30,
       fever * 0.65 + smoothStageLift * 0.4,
       stage.burstLight * 0.85,
       dirWarp * 0.75,
@@ -1013,7 +1014,7 @@ export class CyberStage3D {
     this.slipSceneMesh.visible = showSlip;
     this.slipBloomMesh.visible = showSlip && bloomMult > 0.005 && !this.reducedFlash;
     if (showSlip) {
-      const slipStretch = Math.min(1.55, 0.18 + 0.45 * speedFactor + stage.lines * 0.35 + fever * 0.28 + stage.burstLight * 0.3);
+      const slipStretch = Math.min(1.35, 0.18 + 0.36 * speedFactor + stage.lines * 0.35 + fever * 0.28 + stage.burstLight * 0.3);
       for (const [mat, gain] of [
         [this.slipSceneMat, this.reducedFlash ? 0.26 : 0.48],
         [this.slipBloomMat, Math.min(0.26, 0.22 * bloomMult)],
@@ -1043,7 +1044,7 @@ export class CyberStage3D {
     this.warpSceneMesh.visible = showWarp;
     this.warpBloomMesh.visible = showWarp && bloomMult > 0.005 && !this.reducedFlash;
     if (showWarp) {
-      const stretch = Math.min(1.55, 0.16 + 0.44 * speedFactor + stage.lines * 0.45 + fever * 0.32 + stage.burstLight * 0.35 + high * 0.2);
+      const stretch = Math.min(1.38, 0.16 + 0.34 * speedFactor + stage.lines * 0.45 + fever * 0.32 + stage.burstLight * 0.35 + high * 0.2);
       for (const [mat, gain] of [
         [this.warpSceneMat, this.reducedFlash ? 0.24 : 0.44],
         [this.warpBloomMat, Math.min(0.24, 0.20 * bloomMult)],

@@ -45,6 +45,21 @@ const ARTWORK_MAX_H = 1080;
 const SWATCH_PX = 24;
 const CENTER_REACH = 1.5;
 
+/** Maximum AI panoramic artwork tilt (±3° in radians); keeps horizon composed and corner-safe. */
+export const MAX_ARTWORK_ROLL_RAD = (3 * Math.PI) / 180;
+const ARTWORK_LEAN_SHARE = 0.22;
+
+/**
+ * Artwork-only camera lean in radians: strips out full 360° lane spins (`s.spin`) so non-tiling
+ * panoramic 16:9 AI artwork never rotates partway and snaps back to 0° when a spin finishes,
+ * while clamping lean strictly within ±3°.
+ */
+export function artworkRoll(rollDeg: number, spinDeg: number): number {
+  const leanDeg = (rollDeg - spinDeg) * ARTWORK_LEAN_SHARE;
+  const rad = (leanDeg * Math.PI) / 180;
+  return Math.max(-MAX_ARTWORK_ROLL_RAD, Math.min(MAX_ARTWORK_ROLL_RAD, rad));
+}
+
 const BACKDROP_VERTEX = `in vec3 position;
 out vec2 vUv;
 void main() {
@@ -84,7 +99,9 @@ uniform float uVariant;
 uniform float uVariantA;
 uniform vec2 uCenter;
 uniform float uRoll;
+uniform float uArtRoll;
 uniform float uZoom;
+uniform float uArtZoom;
 uniform float uSeed;
 uniform float uFever;
 uniform float uBurst;
@@ -275,26 +292,31 @@ void main() {
 
   // Convert base art & emissive accents into linear HDR light
   // When a crisp 16:9 AI-generated panoramic stage artwork is loaded, sample it at native LOD 0.0 (zero blur)
-  // with aspect-preserving cover fit, calm breathing, and center-corridor readability shading (0.0 WCAG flashes/s).
+  // with aspect-preserving cover fit, spin-excluded ±3° lean clamp, corner-safe overscan, and center readability shading.
   if (uArtworkMix > 0.001) {
     vec2 artUv = uv - 0.5;
     float aspectRatio = uAspect / max(uArtworkAspect, 0.1);
     if (aspectRatio > 1.0) artUv.y /= aspectRatio;
     else artUv.x *= aspectRatio;
-    // Calm lane-synced roll (aspect-compensated so zero shear) and subtle overscan zoom
-    float artRoll = uRoll * 0.35;
+    // Spin-excluded lane lean clamped strictly within ±3° (never snaps at spin end), aspect-compensated for zero shear
+    float artRoll = clamp(uArtRoll, -0.05236, 0.05236);
     float acr = cos(artRoll);
     float asr = sin(artRoll);
     vec2 rot = vec2(artUv.x * uArtworkAspect, artUv.y);
     rot = mat2(acr, asr, -asr, acr) * rot;
     artUv = vec2(rot.x / uArtworkAspect, rot.y);
-    float artScale = 1.06 + 0.055 * clamp(uZoom, 0.0, 1.0) + 0.010 * uPulse * (1.0 - uReducedFlash);
+    // Corner-safe overscan >= cos(theta) + max(A, 1/A) * sin(theta) (~1.092 at 16:9 ±3° -> min 1.10);
+    // damped uArtZoom eliminates per-beat zoom jitter on crisp 1080p artwork for WCAG 2.3.1 safety.
+    float minOverscan = max(1.10, abs(acr) + max(uArtworkAspect, 1.0 / max(uArtworkAspect, 0.1)) * abs(asr) + 0.01);
+    float artScale = minOverscan + 0.045 * clamp(uArtZoom, 0.0, 1.0) * (1.0 - uReducedFlash);
     artUv = clamp(artUv / artScale + 0.5, vec2(0.001), vec2(0.999));
     vec3 art = textureLod(uArtworkTex, artUv, 0.0).rgb;
     float artL = dot(art, vec3(0.2126, 0.7152, 0.0722));
     art = mix(vec3(artL), art, mix(1.0, uSat, 0.75));
     art = max(hueTurn(art, uHue * 0.25), vec3(0.0));
-    float artEnergy = (0.86 + 0.18 * uGlow) * (1.0 + 0.04 * uPulse * (1.0 - uReducedFlash)) * (1.0 - uDim * 0.85);
+    float hiBrightArt = smoothstep(0.65, 1.0, uBright);
+    float artPulse = 0.018 * min(1.0, uPulse) * (1.0 - uReducedFlash) * (1.0 - hiBrightArt);
+    float artEnergy = (0.86 + 0.18 * uGlow) * (1.0 + artPulse) * (1.0 - uDim * 0.85);
     art *= artEnergy;
     art /= 1.0 + 0.16 * max(art.r, max(art.g, art.b));
     float artVignette = 1.0 - 0.32 * dot(e, e);
@@ -388,6 +410,8 @@ export class StageBackdropPass {
   private artworkReady = false;
   private artworkMix = 0;
   private artworkAspect = 16 / 9;
+  private artRollSmooth = 0;
+  private artZoomSmooth = 0;
   private readonly options: BackdropPassOptions;
   private palette: Palette;
   private flow: number;
@@ -452,7 +476,9 @@ export class StageBackdropPass {
         uVariantA: { value: 0 },
         uCenter: { value: new THREE.Vector2(this.centerX, this.centerY) },
         uRoll: { value: 0 },
+        uArtRoll: { value: 0 },
         uZoom: { value: 0 },
+        uArtZoom: { value: 0 },
         uSeed: { value: (options.seed % 997) / 997 },
         uFever: { value: 0 },
         uBurst: { value: 0 },
@@ -550,7 +576,23 @@ export class StageBackdropPass {
     u.uVariantA.value = s.backdropFromVariant;
     u.uCenter.value.set(this.centerX, this.centerY);
     u.uRoll.value = backdropRoll(s.roll, s.spin);
+    const targetArtRoll = this.options.still || this.options.reducedFlash ? 0 : artworkRoll(s.roll, s.spin);
+    const targetArtZoom = this.options.still || this.options.reducedFlash ? 0 : Math.max(0, Math.min(1, s.zoom));
+    if (this.options.still || this.options.reducedFlash) {
+      this.artRollSmooth = 0;
+      this.artZoomSmooth = 0;
+    } else if (!moving || since === 0) {
+      this.artRollSmooth = targetArtRoll;
+      this.artZoomSmooth = targetArtZoom;
+    } else {
+      // Cinematic low-pass inertia (~0.4s) damps 180 BPM beat-kick jitter on sharp 1080p art while tracking sustained leans
+      const artAlpha = Math.min(1, (dt / 1000) * 2.2);
+      this.artRollSmooth += (targetArtRoll - this.artRollSmooth) * artAlpha;
+      this.artZoomSmooth += (targetArtZoom - this.artZoomSmooth) * artAlpha;
+    }
+    u.uArtRoll.value = this.artRollSmooth;
     u.uZoom.value = s.zoom;
+    u.uArtZoom.value = this.artZoomSmooth;
     u.uFever.value = s.fever;
     u.uBurst.value = s.burst;
     u.uBurstLight.value = s.burstLight;
