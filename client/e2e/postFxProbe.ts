@@ -341,15 +341,15 @@ export function runPostFxProbe(): PostFxProbeResult {
   const borderRight = pxAt(gridFx, W, W - 1, H / 2);
   const interior = pxAt(gridPlain, W, 14, H / 2);
 
-  // ── 5) `backdropMaxPx` Target Resolution Cap Enforcement at 1920x1080 ──
+  // ── 5) `backdropMaxPx` Target Resolution Cap Enforcement across high / ultra / medium ──
   post.setQuality('high');
-  post.resize(1280, 720, 1.5); // 1920x1080 physical -> must cap at 960x540
+  post.resize(2560, 1440, 1); // 2560x1440 physical -> must cap at 1920x1080
   const backdropResHigh = post.backdropResolution;
   post.setQuality('ultra');
-  post.resize(1920, 1080, 1.5); // 2880x1620 physical -> must cap at 1280x720
+  post.resize(3840, 2160, 1); // 3840x2160 physical -> must cap at 2560x1440
   const backdropResUltra = post.backdropResolution;
   post.setQuality('medium');
-  post.resize(1280, 720, 1); // 1280x720 physical -> must cap at 640x360
+  post.resize(1920, 1080, 1); // 1920x1080 physical -> must cap at 1280x720
   const backdropResMedium = post.backdropResolution;
 
   swGeo.dispose();

@@ -119,9 +119,9 @@
 
 | 항목 | 값 | 하는 일 |
 |---|---|---|
-| 이펙트 품질 | 최상 · 높음(기본) · 보통 · 낮음 | HDR 배경 해상도 상한(`backdropMaxPx`: 1280/960/640/0px, 0× MSAA) 및 1/2 해상도 Dual-Kawase Selective Bloom 단수(5/4/3/0) 제어. `낮음` 및 소프트웨어 렌더러(SwiftShader 등)는 오프스크린 패스 자동 바이패스(`PaceWatch`가 프레임 저하 시 단계적으로 하향) |
-| 스테이지 연출 | 끔 · 약하게 · 보통(기본) · 강하게 | 카메라 0.55배 · 1배 · 1.5배. 강하게만 스핀과 반전(스핀은 카메라 연출이 45% 이상일 때만: 한 바퀴는 줄여서 돌 수 없어, 그보다 낮으면 스핀 자리에 보통의 움직임이 들어감). 끄면 채보의 카메라 신호만 예전처럼 |
-| 스테이지 배경 | 켬(기본) · 끔 | 끄면 곡 그림의 흐린 장면. 배경 영상이 있는 곡은 영상 |
+| 이펙트 품질 | 최상 · 높음(기본) · 보통 · 낮음 | HDR 배경 해상도 상한(`backdropMaxPx`: 2560/1920/1280/0px, 0× MSAA) 및 1/2 해상도 Dual-Kawase Selective Bloom 단수(5/4/3/0) 제어. `낮음` 및 소프트웨어 렌더러(SwiftShader 등)는 오프스크린 패스 자동 바이패스(`PaceWatch`가 프레임 저하 시 단계적으로 하향) |
+| 스테이지 연출 | 끔 · 약하게 · 보통(기본) · 강하게 | 카메라 0.55배 · 1배 · 1.5배. 강하게만 스핀과 반전(스핀은 카메라 연출이 45% 이상일 때만: 한 바퀴는 줄여서 돌 수 없어, 그보다 낮으면 스핀 자리에 보통의 움직임이 들어감). 끄면 플레이 중 스테이지 배경·외곽 3D 무대·FEVER/마일스톤 연출을 모두 끄고 채보 카메라 신호만 유지하되, 곡 종료 시네마틱(CLEAR/FC/AP/TRACK CRASH)은 그대로 재생 |
+| 스테이지 배경 | 켬(기본) · 끔 | 끄면 움직이는 셰이더 배경과 외곽 3D 무대(`CyberStage3D`)를 모두 숨기고 고해상도(`480×270`) 정지 재킷 배경만 표시. 배경 영상이 있는 곡은 영상 |
 | 카메라 연출 | 0–100% (기본 60%) | 연출의 카메라를 60% 기준으로 늘이고 줄임. 0이면 카메라는 서 있고 빛과 배경만 |
 | 번쩍임 줄이기 | | 섬광 0.35배, 반전과 색 번짐 없음, 카메라 절반 |
 | 배경 밝기 | | 배경의 밝기(35%면 배경은 66%: 움직이는 배경은 정지 그림보다 밝아야 읽힘) |
@@ -204,6 +204,15 @@
 - **전 14종 기어 · 13종 리빌드 테마 · 2종 사이드 FX 통합 감사 (`client/e2e/phase7dFinalGate.spec.ts`):** `standard`, `prism`, `sky`, `fire`, `gpt`, `gemini`, `grok`, `claude`, `aqua`, `steel`, `noir`, `wire`, `astral`, `piano` 및 `6K+FX bar`/`dots` 전 조합을 실제 디코드 아틀라스 + HDR + 3D 홀드 보텍스 + FFT/FEVER 조명으로 렌더링해 WebGL 에러 0건, 판정선 수직 이동 **`0.02px` @1080p**(`< 1px`), 인접 레인 대비 `14.64:1` / `8.96:1`, 홀드 중인 `side/bar`·`side/dots` 하단 키 노트 대비 `8.06:1` / `9.10:1`, 롱노트 해제 직후 40ms 동일 레인 대비(`HoldVfx 켬 2.96:1` vs `끔 2.85:1`, 추가 저하 없음)를 검증했습니다.
 - **고배속(HI_SPEED 10, `500ms`) × `fire`/`flat` 롱노트 × 홀드 FX × `번쩍임 줄이기` 켬·끔 60fps WCAG 2.3.1 매트릭스:** 6K+FX 200 BPM 킥 + 0.25박(75ms) 홀드 틱 + FEVER x5 포함 7종 극한 시나리오 전 항목에서 **0회/초**, 341×256 10° 창 최대 동시 전이 `1,788px`–`8,572px`(한도 `21,760px`의 8–39%, `번쩍임 줄이기` 전 항목 `<= 7,380px`)로 안전 여유를 확보했습니다.
 - **실플레이 상업 쇼케이스 & Before/After 갤러리 (`client/test-results/phase7d-shots/`):** 4K/6K+FX 기본·`fire`·`astral` 실플레이 4종(HUD 비겹침 + WebGL 에러 0건), 16-타일 전 스킨 컨택트 시트, Phase 0 → Phase 1–6 → Phase 7D 진화 비교 배너를 수록했습니다.
+
+### 스테이지 속도감 개편 · 단일 엔딩 통합 · 고해상도 배경 업그레이드 (`feat/stage-velocity-polish`)
+
+- **스테이지 설정 마스터 OFF 연동 (`PlayController.ts`, `TrackRenderer.ts`, `cyberStage.ts`, `cinematicFx.ts`):** `스테이지 연출`을 끄거나(`stageFx='off'`) `스테이지 배경`을 끄면(`stageBackdrop=false`) 셰이더 배경과 외곽 3D 무대(`CyberStage3D`)가 모두 즉시 숨겨집니다(`0` 드로우콜, `data-cyber-stage="off"`). `스테이지 연출`을 끌 때 플레이 중 외곽 FEVER/마일스톤/인트로 시네마틱도 함께 꺼지지만, 곡 종료 연출(CLEAR · HARD · MAX COMBO · ALL PERFECT · TRACK CRASH)은 그대로 유지됩니다.
+- **종료 연출 단일화 (`Hud.ts`, `styles.css`, `PlayController.ts`, `TrackRenderer.ts`):** Phase 5 `CinematicFx3D` 3D 종료 엠블럼·상승 불씨·3D 크리스털 TRACK CRASH 파쇄와 겹치던 기존 2D 인장(`.hud-lamp-seal`)·링(`.hud-lamp-ring`)·폭발(`.hud-lamp-burst`)·스파크(`.hud-lamp-sparks`)·콤보 비행(`.hud-lamp-fly`)·중복 CSS 엠블럼(`.hud-lamp-emblem`)·레인 타격 웨이브(`wave()`)·평면 레인 균열(`TrackRenderer.shards`)을 전면 제거해 단일 시네마틱과 깔끔한 텍스트/캘리그래피만 출력합니다(결과 화면의 `result-seal`은 유지).
+- **네온 터널 게이트 · 부유 EQ 기둥 · 한 점 방사형 빛줄기 전면 폐기 → B안 레일 밀착 3밴드 EQ + 기어 측면 3D 슬립스트림 파티클 (`cyberStage.ts`, `stageBackdropPass.ts`, `backdrop.ts`):**
+  - 3D 네온 터널 아치 게이트, 16개 공중 EQ 기둥, 한 점에서 뻗는 스포트라이트·부채꼴 레이저·배경 `uBurstLight` 방사형 스포크(`ray`)·`kaleido` 방사 직선(`fold`)을 모두 삭제했습니다(드롭 버스트는 동심원 충격파 링 크레스트로 대체).
+  - 트랙 양쪽 레일 외곽에 밀착된 저높이 **3밴드(저/중/고역) 종방향 글로우 바** 6개(지수 어택/릴리즈 스무딩), 기어와 레일 옆을 스쳐 지나가는 **280개 GPU 인스턴스 3D 슬립스트림 파티클**, 외곽 주변부 **144개 3D 워프 스트릭**, HI_SPEED 연동 동심원 배경 링과 레일 속도 눈금으로 속도감을 극대화했습니다.
+- **배경 해상도 및 선명도 향상 (`postFx.ts`, `stageBackdropPass.ts`, `backdrop.ts`, `PlayBackground.ts`):** `backdropMaxPx`를 `2560/1920/1280/0`(기존 `1280/960/640/0`)으로, 셰이더 텍스처 캔버스 `PICTURE_PX`를 `1024×1024`(기존 `512×512`)로, 정지 배경 `PlayBackground`를 `480×270`(기존 `160×90`)으로 상향하고 `drift`/`prism`/`tunnel`의 밉맵 LOD를 선명하게 조정했습니다(고밝기 `tunnel`의 `hiBright` WCAG 안전 가드 유지).
 
 ## 4. 검사
 

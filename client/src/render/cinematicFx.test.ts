@@ -1,11 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   CINEMATIC_EMBER_COUNT,
   CINEMATIC_EMBER_FRAGMENT,
   CINEMATIC_EMBER_VERTEX,
   COMBO_MILESTONES,
+  CinematicFx3D,
   EMBLEM_CREST_FRAGMENT,
   FEVER_STAGE_SPECS,
   MILESTONE_PALETTE,
@@ -18,7 +20,8 @@ import {
   feverTierOf,
   milestoneTierOf,
 } from './cinematicFx';
-import { EMBLEM_FILES, emblemUrl } from './emblemTextures';
+import { EMBLEM_FILES, emblemUrl, type EmblemTextureSet } from './emblemTextures';
+import type { VfxTextureSet } from './vfxTextures';
 import { JUDGE_MOTION } from '../ui/Hud';
 
 function redRatio(hex: number): number {
@@ -132,5 +135,53 @@ describe('Phase 5 Cinematics: combo milestones, FEVER x2-x5 evolution, shaders &
     expect(genSrc).not.toMatch(/AIza[0-9A-Za-z_-]{20,}/);
     expect(genSrc).not.toMatch(/projects\/(?!\{)[\w-]+\/locations\//);
     expect(genSrc).toContain('x-goog-api-key');
+  });
+
+  it('suppresses gameplay stage FX when stageGameplayFx=false while preserving song-end & TRACK CRASH cinematics', () => {
+    const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    const vfx: VfxTextureSet = { noise: t, flow: t, ring: t, flare: t, onContextRestored: () => {}, dispose: () => {} };
+    const emblems: EmblemTextureSet = { fever: t, milestone: t, clear: t, crash: t, onContextRestored: () => {}, dispose: () => {} };
+    const fx = new CinematicFx3D(
+      {
+        trackWidth: 4,
+        trackLength: 24,
+        reducedFlash: false,
+        still: false,
+      },
+      vfx,
+      emblems,
+    );
+
+    fx.triggerMilestone(200, 1000);
+    fx.triggerFeverShock(4, 1000);
+    // Gameplay stage FX disabled (스테이지 연출 끔): milestone, FEVER shock, FEVER crests, and intro are all hidden
+    fx.update(
+      1150,
+      4,
+      { dark: [0, 0, 0, 0], flare: [0.8, 0.8, 0.8, 0.8], line: 0.4, crack: 0, drop: [0, 0, 0, 0] },
+      null,
+      true,
+      1.0,
+      'high',
+      false,
+    );
+    expect(fx.stats.active).toBe(false);
+    expect(fx.stats.milestoneActive).toBe(false);
+    expect(fx.stats.feverShockActive).toBe(false);
+    expect(fx.stats.feverTier).toBe(0);
+    expect(fx.stats.introActive).toBe(false);
+
+    // Song-end CLEAR / ALL PERFECT cinematic STILL runs when stageGameplayFx=false
+    fx.update(1500, 0, undefined, { kind: 'perfect', elapsedMs: 320 }, true, 1.0, 'high', false);
+    expect(fx.stats.active).toBe(true);
+    expect(fx.stats.endingKind).toBe('perfect');
+
+    // TRACK CRASH cinematic STILL runs when stageGameplayFx=false
+    fx.update(1800, 0, undefined, { kind: 'crashed', elapsedMs: 280 }, true, 1.0, 'high', false);
+    expect(fx.stats.active).toBe(true);
+    expect(fx.stats.shatterActive).toBe(true);
+
+    fx.dispose();
+    t.dispose();
   });
 });

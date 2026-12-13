@@ -314,6 +314,7 @@ test('스테이지 연출 끔: no show, the play as it was', async ({ page }) =>
   const canvas = page.locator('.play-canvas');
   await expect(canvas).toHaveAttribute('data-stage-fx', 'off');
   await expect(canvas).toHaveAttribute('data-stage-backdrop', 'off');
+  await expect(canvas).toHaveAttribute('data-cyber-stage', 'off');
   await expect(page.locator('.stage-layer')).toHaveCount(0);
   await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveCount(0);
   // the jacket's still field and the jacket itself, as before
@@ -349,6 +350,7 @@ test('스테이지 배경 끔: the show without its backdrop', async ({ page }) 
   await startPlay(page, { stageBackdrop: false });
   await expect(page.locator('.play-canvas')).toHaveAttribute('data-stage-fx', 'standard');
   await expect(page.locator('.play-canvas')).toHaveAttribute('data-stage-backdrop', 'off');
+  await expect(page.locator('.play-canvas')).toHaveAttribute('data-cyber-stage', 'off');
   await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveCount(0);
   await expect(page.locator('.play-bg > .bg-cover-art')).toBeVisible();
   await expect(page.locator('.stage-layer')).not.toHaveCount(0);

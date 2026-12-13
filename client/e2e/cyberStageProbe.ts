@@ -14,6 +14,10 @@ export interface CyberStageProbeResult {
   idleActive: boolean;
   idleMaxDiff: number;
   roundtripMaxDiff: number;
+  backdropOffActive: boolean;
+  backdropOffMaxDiff: number;
+  stageOffGameplayActive: boolean;
+  stageOffEndingActive: boolean;
   quietFlankLum: number;
   loudFlankLum: number;
   loudLeftFlankLift: number;
@@ -21,6 +25,7 @@ export interface CyberStageProbeResult {
   quietEqMean: number;
   loudEqMean: number;
   buildWarpIntensity: number;
+  buildSlipstreamIntensity: number;
   outerLaneNoteContrast: number;
   innerLaneNoteContrast: number;
   bareOuterNoteContrast: number;
@@ -30,8 +35,8 @@ export interface CyberStageProbeResult {
   peakNoFeverOuterNoteContrast: number;
   peakNoFeverInnerNoteContrast: number;
   reducedWarpIntensity: number;
-  reducedLaserIntensity: number;
-  peakLaserIntensity: number;
+  reducedSlipstreamIntensity: number;
+  peakSlipstreamIntensity: number;
   stillWarpIntensity: number;
   stillFlankChangedPx: number;
   bareFlankChangedPx: number;
@@ -233,6 +238,10 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     directive: StageDirective | null,
     useNotes: SessionNote[],
     feverActive = false,
+    stageArena = stage !== null,
+    stageSpeed = 1.25,
+    stageFxEnabled = stage !== null,
+    ending: { kind: 'none' | 'clear' | 'hard' | 'maxcombo' | 'perfect' | 'failed' | 'crashed'; elapsedMs: number } | null = null,
   ) => {
     const frame = {
       timeMs: 5000,
@@ -242,12 +251,22 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
       keyDown: () => false,
       barTimes,
       fever: { active: feverActive, multiplier: feverActive ? 4 : 1, remaining: feverActive ? 1 : 0 },
-      post: { state: stage, washColor: [0.22, 0.89, 1] as const, moving: true, audio, directive },
+      ending,
+      post: {
+        state: stage,
+        washColor: [0.22, 0.89, 1] as const,
+        moving: true,
+        audio,
+        directive,
+        stageArena,
+        stageFxEnabled,
+        stageSpeed,
+      },
     };
     tr.render(frame, 2000);
     tr.render(frame, 2120);
     tr.render(frame, 2240);
-    return { ...compositeDark(canvas), stats: tr.cyberStageStats };
+    return { ...compositeDark(canvas), stats: tr.cyberStageStats, cinStats: tr.cinematicStats };
   };
 
   // ── 1) Idle / Stage-Off baseline (post.state = null -> cyberStage hidden, 0/255 diff) ──
@@ -345,9 +364,11 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     secondaryHex: 0xff4fd8,
     accentHex: 0xffe066,
   };
-  const build = renderState(main.tr, main.canvas, buildStage, makeAudio(0.65, 0.5), buildDir, notes, false);
-  // Full-screen 1280x720 roundtrip check: turning stage back off (null) restores exact bare frame (<= 1/255 everywhere)
-  const afterOff = renderState(main.tr, main.canvas, null, null, null, notes, false);
+  const build = renderState(main.tr, main.canvas, buildStage, makeAudio(0.65, 0.5), buildDir, notes, false, true, 1.5);
+
+  // Full-screen 1280x720 roundtrip check: settle Phase 7B gear-light FFT smoother, then verify stage off restores exact bare frame (<= 1/255)
+  for (let s = 0; s < 8; s++) renderState(main.tr, main.canvas, null, null, null, notes, false, false, 1.0, false, null);
+  const afterOff = renderState(main.tr, main.canvas, null, null, null, notes, false, false, 1.0, false, null);
   let roundtripMaxDiff = 0;
   for (let i = 0; i < noteBare.pixels.length; i += 4) {
     roundtripMaxDiff = Math.max(
@@ -357,6 +378,34 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
       Math.abs(noteBare.pixels[i + 2] - afterOff.pixels[i + 2]),
     );
   }
+
+  // Master stageArena=false (스테이지 배경 끔) hides 3D cyberStage completely even while StageState is non-null
+  const backdropOff = renderState(main.tr, main.canvas, peakStage, makeAudio(0.95, 0.9), peakDir, notes, false, false, 1.25, true);
+  const backdropOffActive = backdropOff.stats.active;
+  let backdropOffMaxDiff = 0;
+  for (let y = 80; y <= 520; y += 2) {
+    for (const [x0, x1] of [
+      [40, 220],
+      [1060, 1240],
+    ] as const) {
+      for (let x = x0; x <= x1; x += 2) {
+        const i = (y * W + x) * 4;
+        backdropOffMaxDiff = Math.max(
+          backdropOffMaxDiff,
+          Math.abs(noteBare.pixels[i] - backdropOff.pixels[i]),
+          Math.abs(noteBare.pixels[i + 1] - backdropOff.pixels[i + 1]),
+          Math.abs(noteBare.pixels[i + 2] - backdropOff.pixels[i + 2]),
+        );
+      }
+    }
+  }
+  // Master stageFx=off suppresses gameplay milestone/FEVER cinematics while preserving song-end cinematics
+  main.tr.triggerComboMilestone(200, 2100);
+  main.tr.triggerFeverShock(4, 2100);
+  const stageOffGameplay = renderState(main.tr, main.canvas, null, null, null, notes, true, false, 1.0, false, null);
+  const stageOffGameplayActive = stageOffGameplay.cinStats.active;
+  const stageOffEnding = renderState(main.tr, main.canvas, null, null, null, notes, false, false, 1.0, false, { kind: 'perfect', elapsedMs: 360 });
+  const stageOffEndingActive = stageOffEnding.cinStats.active && stageOffEnding.cinStats.endingKind === 'perfect';
   main.tr.dispose();
 
   // ── 5) reducedFlash & still safety ──
@@ -411,6 +460,10 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     idleActive,
     idleMaxDiff,
     roundtripMaxDiff,
+    backdropOffActive,
+    backdropOffMaxDiff,
+    stageOffGameplayActive,
+    stageOffEndingActive,
     quietFlankLum,
     loudFlankLum,
     loudLeftFlankLift: loudLeft - bareLeft,
@@ -418,6 +471,7 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     quietEqMean: quiet.stats.eqMean,
     loudEqMean: loud.stats.eqMean,
     buildWarpIntensity: build.stats.warpIntensity,
+    buildSlipstreamIntensity: build.stats.slipstreamIntensity,
     outerLaneNoteContrast: outerC.stageRatio,
     innerLaneNoteContrast: innerC.stageRatio,
     bareOuterNoteContrast: outerC.bareRatio,
@@ -427,8 +481,8 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     peakNoFeverOuterNoteContrast: noFeverOuterC.stageRatio,
     peakNoFeverInnerNoteContrast: noFeverInnerC.stageRatio,
     reducedWarpIntensity: rfSnap.stats.warpIntensity,
-    reducedLaserIntensity: rfSnap.stats.laserIntensity,
-    peakLaserIntensity: loud.stats.laserIntensity,
+    reducedSlipstreamIntensity: rfSnap.stats.slipstreamIntensity,
+    peakSlipstreamIntensity: loud.stats.slipstreamIntensity,
     stillWarpIntensity: stillSnap.stats.warpIntensity,
     stillFlankChangedPx,
     bareFlankChangedPx,

@@ -416,8 +416,8 @@ export async function runFxVisualProbe(): Promise<FxVisualProbeResult> {
   const echoTail = renderShot(main.tr, main.canvas, null, blankFx({ echo: 0.45 }), notes, 2800);
   const echoTailActive = echoTail.stats.active && echoTail.stats.rightKind === 'echo';
 
-  // Full-screen roundtrip check (fx on -> fx null restores exact bare pixels <= 1/255)
-  const afterOff = renderShot(main.tr, main.canvas, null, null, notes, 3000);
+  // Full-screen roundtrip check at identical perfMs (fx on -> fx null restores exact bare pixels <= 1/255)
+  const afterOff = renderShot(main.tr, main.canvas, null, null, notes, 1000);
   let roundtripMaxDiff = 0;
   for (let i = 0; i < noteBare.pixels.length; i += 4) {
     roundtripMaxDiff = Math.max(

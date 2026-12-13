@@ -47,7 +47,7 @@ test('Phase 1 HDR split-pass pipeline: live gameplay HDR + Selective Bloom + cap
   await startPlay(page, { fxQuality: 'high', stageFx: 'high', stageBackdrop: true }, '/?forcePostFx=1');
   const canvas = page.locator('.play-canvas');
 
-  // Single unified WebGL2 canvas: zero legacy SVG filter, zero second bg-stage canvas, backdrop capped <= 960px
+  // Single unified WebGL2 canvas: zero legacy SVG filter, zero second bg-stage canvas, crisp native backdrop (<= 1920px at high)
   await expect(canvas).toHaveAttribute('data-post-fx', 'hdr');
   await expect(canvas).toHaveAttribute('data-fx-quality', 'high');
   await expect(canvas).toHaveAttribute('data-stage-backdrop', 'on');
@@ -55,8 +55,8 @@ test('Phase 1 HDR split-pass pipeline: live gameplay HDR + Selective Bloom + cap
   await expect(canvas).toHaveAttribute('data-backdrop-px', /^(\d+)x(\d+)$/);
   const bp = await canvas.getAttribute('data-backdrop-px');
   const bpW = Number(bp?.split('x')[0] ?? 0);
-  expect(bpW, `backdrop width ${bp}`).toBeGreaterThan(0);
-  expect(bpW, `backdrop width ${bp}`).toBeLessThanOrEqual(960);
+  expect(bpW, `backdrop width ${bp}`).toBeGreaterThanOrEqual(1280);
+  expect(bpW, `backdrop width ${bp}`).toBeLessThanOrEqual(1920);
 
   await expect(page.locator('svg.stage-defs')).toHaveCount(0);
   await expect(page.locator('.play-bg > canvas.bg-stage')).toHaveCount(0);
@@ -233,10 +233,10 @@ test('Phase 1 GPU pixel proof: 6 SDR swatches (<= 1/255), drop shockwave judge-l
   expect(result.borderLeft[2]).toBeGreaterThan(result.interior[2] * 0.75);
   expect(result.borderRight[2]).toBeGreaterThan(result.interior[2] * 0.75);
 
-  // P2-4: `backdropMaxPx` strictly caps backdrop RT dimensions across quality tiers
-  expect(result.backdropResHigh).toBe('960x540');
-  expect(result.backdropResUltra).toBe('1280x720');
-  expect(result.backdropResMedium).toBe('640x360');
+  // High-res `backdropMaxPx` caps backdrop RT dimensions cleanly across quality tiers (1080p/1440p/720p)
+  expect(result.backdropResHigh).toBe('1920x1080');
+  expect(result.backdropResUltra).toBe('2560x1440');
+  expect(result.backdropResMedium).toBe('1280x720');
 });
 
 test('Phase 1 settings UI shows 이펙트 품질 preset under 연출·배경 tab', async ({ page }) => {

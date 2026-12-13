@@ -16,6 +16,7 @@ import {
   shockwaveParams,
 } from './postFx';
 import { INTEGRATED_BACKDROP_FRAGMENT } from './stageBackdropPass';
+import { BACKDROP_FRAGMENT } from '../stage/backdrop';
 
 describe('Phase 1 Split-Pass HDR Post-Processing profiles & capability gating', () => {
   it('orders quality tiers monotonically from ultra down to low bypass with strict >1.0 bloom threshold', () => {
@@ -28,7 +29,7 @@ describe('Phase 1 Split-Pass HDR Post-Processing profiles & capability gating', 
     expect(ultra.bloomStrength).toBeGreaterThan(high.bloomStrength);
     expect(high.bloomStrength).toBeGreaterThan(medium.bloomStrength);
     expect(low.bloomStrength).toBe(0);
-    expect([ultra.backdropMaxPx, high.backdropMaxPx, medium.backdropMaxPx, low.backdropMaxPx]).toEqual([1280, 960, 640, 0]);
+    expect([ultra.backdropMaxPx, high.backdropMaxPx, medium.backdropMaxPx, low.backdropMaxPx]).toEqual([2560, 1920, 1280, 0]);
     // Strict >= 1.0 threshold with zero knee ensures SDR <= 1.0 emits 0 bloom
     for (const p of [ultra, high, medium]) {
       expect(p.bloomThreshold, p.quality).toBeGreaterThanOrEqual(1.0);
@@ -37,11 +38,11 @@ describe('Phase 1 Split-Pass HDR Post-Processing profiles & capability gating', 
   });
 
   it('caps integrated backdrop render target resolution strictly at backdropMaxPx while keeping aspect ratio', () => {
-    expect(backdropTargetSize(1280, 720, 1.5, 960)).toEqual({ width: 960, height: 540 });
-    expect(backdropTargetSize(1920, 1080, 1.5, 1280)).toEqual({ width: 1280, height: 720 });
-    expect(backdropTargetSize(1280, 720, 1, 640)).toEqual({ width: 640, height: 360 });
+    expect(backdropTargetSize(2560, 1440, 1.5, 1920)).toEqual({ width: 1920, height: 1080 });
+    expect(backdropTargetSize(3840, 2160, 1, 2560)).toEqual({ width: 2560, height: 1440 });
+    expect(backdropTargetSize(1920, 1080, 1, 1280)).toEqual({ width: 1280, height: 720 });
     // Never upscales when viewport is smaller than maxPx
-    expect(backdropTargetSize(640, 360, 1, 960)).toEqual({ width: 640, height: 360 });
+    expect(backdropTargetSize(1280, 720, 1, 1920)).toEqual({ width: 1280, height: 720 });
   });
 
   it('detects CPU software rasterizers and passes real hardware GPUs', () => {
@@ -170,6 +171,13 @@ describe('GLSL 300 es split-pass shader invariants', () => {
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uPicTurn');
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uHdrScale');
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uFlash');
+    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uSpeed');
+    // Zero single-point radial spoke rays (Rising-Sun motif eliminated across both integrated & standalone shaders)
+    for (const src of [INTEGRATED_BACKDROP_FRAGMENT, BACKDROP_FRAGMENT]) {
+      expect(src).not.toContain('atan(p.y, p.x) * 32.0');
+      expect(src).not.toContain('float ray =');
+      expect(src).not.toContain('fold =');
+    }
     expect(BACKDROP_DISPLAY_FRAGMENT).not.toContain('uShock');
     expect(BLOOM_OVERLAY_FRAGMENT).not.toContain('uShock');
     // Edge-clamped radial CA + dithering + valid premultiplied transparent bloom alpha

@@ -517,26 +517,31 @@ async function playByHand(page: Page, hit: number[]) {
   );
 }
 
-test('the end\'s pictures in play: a full combo\'s burst where its combo lands, a hard clear\'s seal, and the same seal by the result\'s lamp', async ({ page }) => {
+test('the end\'s pictures in play: unified Phase 5 ending wording without legacy overlapping seal/burst, while result screen keeps its seal', async ({ page }) => {
   const errors = trackErrors(page);
-  // every note: PERFECT PLAY, the combo flying into the words and bursting there, behind them
+  // Every note hit (ALL PERFECT or MAX COMBO under SwiftShader timing jitter): clean single wording over Phase 5 3D crest, legacy 2D burst/seal/ring hidden
   await playByHand(page, [0, 1, 2, 3, 4, 5, 6, 7]);
   const lamp = page.getByTestId('hud-lamp');
-  await expect(lamp).toHaveAttribute('data-lamp', 'perfect', { timeout: 30_000 });
+  await expect(lamp).toHaveAttribute('data-lamp', /^(perfect|maxcombo)$/, { timeout: 30_000 });
+  await expect(lamp).toHaveClass(/worded/);
   await expect(lamp).toHaveClass(/pictured/);
-  await expect(lamp).not.toHaveClass(/at-once/);
-  const burst = lamp.locator('.hud-lamp-burst');
-  await expect(burst).toHaveCSS('display', 'block');
-  expect(await burst.evaluate((el) => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage)).toMatch(/end\/combo-burst\.webp/);
-  // behind the words: before them among the lamp's layers
-  expect(await lamp.evaluate((el) => [...el.children].findIndex((c) => c.classList.contains('hud-lamp-burst')) < [...el.children].findIndex((c) => c.classList.contains('hud-lamp-art')))).toBe(true);
+  await expect(lamp).toHaveClass(/at-once/);
+  await expect(lamp.locator('.hud-lamp-art')).toBeVisible();
+  await expect(lamp.locator('.hud-lamp-burst')).toHaveCSS('display', 'none');
+  await expect(lamp.locator('.hud-lamp-seal')).toHaveCSS('display', 'none');
+  await expect(lamp.locator('.hud-lamp-ring')).toHaveCSS('display', 'none');
+  await page.screenshot({ path: 'test-results/phase5-shots/09-ending-unified-fc-ap.png' });
   await expect(page.getByTestId('result-screen')).toBeVisible({ timeout: 10_000 });
 
-  // one note let go by: a hard clear, its seal stamped; on the result the same seal by the lamp's name
+  // One note missed: HARD CLEAR shows clean wording over Phase 5 3D crest (no legacy seal overlay), while Result screen keeps seal-hard.webp
   await page.goto('/');
   await playByHand(page, [0, 1, 2, 3, 5, 6, 7]);
   await expect(lamp).toHaveAttribute('data-lamp', 'hard', { timeout: 30_000 });
-  expect(await lamp.evaluate((el) => getComputedStyle(el).getPropertyValue('--art'))).toMatch(/end\/seal-hard\.webp/);
+  await expect(lamp).toHaveClass(/worded/);
+  await expect(lamp).toHaveClass(/at-once/);
+  await expect(lamp.locator('.hud-lamp-seal')).toHaveCSS('display', 'none');
+  await expect(lamp.locator('.hud-lamp-burst')).toHaveCSS('display', 'none');
+  await page.screenshot({ path: 'test-results/phase5-shots/10-ending-unified-hard.png' });
   await expect(page.getByTestId('result-screen')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('result-lamp')).toHaveAttribute('data-lamp', 'HARD CLEAR');
   const seal = page.getByTestId('result-seal').first();

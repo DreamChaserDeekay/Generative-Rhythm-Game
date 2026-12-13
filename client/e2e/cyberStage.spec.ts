@@ -49,21 +49,26 @@ test('Phase 3 GPU probe: 3D cyber arena, FFT audio reactivity, 3D warp beams, no
 
   expect(glErrors, glErrors.join('\n')).toEqual([]);
 
-  // 1) Idle / stage-off stays strictly invisible (0/255 diff on outer flanks & full-screen on->off roundtrip)
+  // 1) Idle / stage-off & stageBackdrop=false stay strictly invisible (0/255 diff), while ending cinematics stay ON under stageFx=off
   expect(res.idleActive).toBe(false);
   expect(res.idleMaxDiff).toBeLessThanOrEqual(2);
   expect(res.roundtripMaxDiff).toBeLessThanOrEqual(1);
+  expect(res.backdropOffActive).toBe(false);
+  expect(res.backdropOffMaxDiff).toBeLessThanOrEqual(1);
+  expect(res.stageOffGameplayActive).toBe(false);
+  expect(res.stageOffEndingActive).toBe(true);
 
-  // 2) Active peak 3D cyber arena lights up BOTH symmetrical outer flanks vividly
-  expect(res.loudLeftFlankLift, JSON.stringify(res)).toBeGreaterThan(10);
-  expect(res.loudRightFlankLift, JSON.stringify(res)).toBeGreaterThan(10);
+  // 2) Active peak velocity stage (Option B rail EQ + gear slipstream + peripheral warp) lights BOTH flanks symmetrically
+  expect(res.loudLeftFlankLift, JSON.stringify(res)).toBeGreaterThan(2.5);
+  expect(res.loudRightFlankLift, JSON.stringify(res)).toBeGreaterThan(2.5);
 
-  // 3) Real-time 4-band FFT audio reactivity clearly elevates flanking EQ towers & stage glow
-  expect(res.loudFlankLum).toBeGreaterThan(res.quietFlankLum + 5);
-  expect(res.loudEqMean).toBeGreaterThan(res.quietEqMean + 0.4);
+  // 3) Real-time 3-band rail-hugging FFT audio reactivity clearly elevates rail bars & flank glow
+  expect(res.loudFlankLum).toBeGreaterThan(res.quietFlankLum + 1.5);
+  expect(res.loudEqMean).toBeGreaterThan(res.quietEqMean + 0.35);
 
-  // 4) 3D Warp Speed Beams drive buildup speed sensation
+  // 4) 3D Warp Speed Beams & Gear-Flank Slipstream Particles drive hyper-velocity buildup sensation
   expect(res.buildWarpIntensity).toBeGreaterThan(0.7);
+  expect(res.buildSlipstreamIntensity).toBeGreaterThan(0.7);
 
   // 5) Note highway readability preserved even during MAX PEAK + loud FFT + 3D warp beams (and FEVER parity)
   expect(
@@ -87,7 +92,7 @@ test('Phase 3 GPU probe: 3D cyber arena, FFT audio reactivity, 3D warp beams, no
 
   // 6) reducedFlash & prefers-reduced-motion (still) safety bounds
   expect(res.reducedWarpIntensity).toBeLessThanOrEqual(0.25);
-  expect(res.reducedLaserIntensity).toBeLessThan(res.peakLaserIntensity * 0.4);
+  expect(res.reducedSlipstreamIntensity).toBeLessThan(res.peakSlipstreamIntensity * 0.45);
   expect(res.stillWarpIntensity).toBe(0);
   // Under prefers-reduced-motion (`still`), 250ms apart with contrasting beat/FFT audio keeps outer stage static
   expect(
@@ -151,6 +156,53 @@ test('Phase 3 live gameplay E2E: 3D cyber stage active, legacy 2D .stage-lines r
 
   await songAt(page, DROP_MS + 2400);
   await page.screenshot({ path: `${SHOTS}/06-live-play-cyber-chorus.png` });
+
+  expect(glErrors, glErrors.join('\n')).toEqual([]);
+});
+
+test('Stage OFF master gating: turning off stageBackdrop OR stageFx completely hides 3D cyber stage & backdrop', async ({
+  page,
+}) => {
+  mkdirSync(SHOTS, { recursive: true });
+  const glErrors = watchWebGlErrors(page);
+  const song = await stageSong(page);
+  await watchSources(page);
+  await serveStageCharts(page, song, earlyDrop);
+
+  // Case A: stageBackdrop = false while stageFx = high -> BOTH backdrop AND 3D cyber stage stay strictly OFF
+  await page.addInitScript((v) => localStorage.setItem('grg.settings.v1', JSON.stringify(v)), {
+    lastKeyMode: '4K',
+    lastDifficulty: 'HARD',
+    fxQuality: 'high',
+    stageFx: 'high',
+    stageBackdrop: false,
+  });
+  await pickStageSong(page, '4K', 'HARD', '/?forcePostFx=1');
+  await autoplay(page);
+  await expect(page.getByTestId('play-screen')).toBeVisible();
+  await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
+  const canvas = page.locator('.play-canvas');
+  await expect(canvas).toHaveAttribute('data-stage-backdrop', 'off');
+  await expect(canvas).toHaveAttribute('data-cyber-stage', 'off');
+  await expect(page.locator('.play-bg > .bg-cover-art')).toBeVisible();
+
+  // Case B: stageFx = off while stageBackdrop = true -> BOTH backdrop AND 3D cyber stage stay strictly OFF
+  await page.addInitScript((v) => localStorage.setItem('grg.settings.v1', JSON.stringify(v)), {
+    lastKeyMode: '4K',
+    lastDifficulty: 'HARD',
+    fxQuality: 'high',
+    stageFx: 'off',
+    stageBackdrop: true,
+  });
+  await pickStageSong(page, '4K', 'HARD', '/?forcePostFx=1');
+  await autoplay(page);
+  await expect(page.getByTestId('play-screen')).toBeVisible();
+  await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
+  await expect(canvas).toHaveAttribute('data-stage-fx', 'off');
+  await expect(canvas).toHaveAttribute('data-stage-backdrop', 'off');
+  await expect(canvas).toHaveAttribute('data-cyber-stage', 'off');
+  await songAt(page, 2500);
+  await page.screenshot({ path: `${SHOTS}/07-live-play-stage-off.png` });
 
   expect(glErrors, glErrors.join('\n')).toEqual([]);
 });

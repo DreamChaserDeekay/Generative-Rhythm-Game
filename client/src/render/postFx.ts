@@ -66,7 +66,7 @@ export const FX_QUALITY_PROFILES: Readonly<Record<FxQuality, PostProfile>> = {
     bloomThreshold: 1.0,
     bloomKnee: 0,
     emissiveScale: 1.15,
-    backdropMaxPx: 1280,
+    backdropMaxPx: 2560,
   },
   high: {
     quality: 'high',
@@ -78,7 +78,7 @@ export const FX_QUALITY_PROFILES: Readonly<Record<FxQuality, PostProfile>> = {
     bloomThreshold: 1.0,
     bloomKnee: 0,
     emissiveScale: 1.0,
-    backdropMaxPx: 960,
+    backdropMaxPx: 1920,
   },
   medium: {
     quality: 'medium',
@@ -90,7 +90,7 @@ export const FX_QUALITY_PROFILES: Readonly<Record<FxQuality, PostProfile>> = {
     bloomThreshold: 1.0,
     bloomKnee: 0,
     emissiveScale: 0.88,
-    backdropMaxPx: 640,
+    backdropMaxPx: 1280,
   },
   low: {
     quality: 'low',
