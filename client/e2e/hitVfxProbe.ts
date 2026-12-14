@@ -68,6 +68,7 @@ export interface HitVfxProbeResult {
 }
 
 export interface SameLaneContrastRow {
+  keys: string;
   ahead: number;
   after: number;
   ratio: number;
@@ -611,8 +612,9 @@ function drawBlackComposite(src: HTMLCanvasElement): Uint8ClampedArray {
  * Verifies WCAG relative-luminance contrast of an oncoming blue note on the SAME struck lane (lane 1)
  * after a MAX 100% hit at `ahead = 40/60/90ms` and `after = 60/100/160ms`.
  */
-export function runSameLaneContrastProbe(): SameLaneContrastRow[] {
-  const mode = keyModes['4K'];
+export function runSameLaneContrastProbe(keyMode: '4K' | '6K+FX' = '4K', held = false): SameLaneContrastRow[] {
+  const mode = keyModes[keyMode];
+  const lane = keyMode === '4K' ? 1 : 2;
   const timing = { offsetMs: 0, tempoMap: [{ beat: 0, bpm: 120 }], meter: [{ measure: 0, beatsPerMeasure: 4 }] };
   const tempo = new TempoMap(timing);
   const scroll = new ScrollModel({
@@ -652,7 +654,7 @@ export function runSameLaneContrastProbe(): SameLaneContrastRow[] {
     const notes: SessionNote[] =
       noteAhead === null
         ? []
-        : [{ index: 0, lane: 1, t: 5000 + noteAhead, type: 'tap', endT: 5000 + noteAhead, ticks: [], nextTick: 0, headDone: false, tailDone: false, broken: false }];
+        : [{ index: 0, lane, t: 5000 + noteAhead, type: 'tap', endT: 5000 + noteAhead, ticks: [], nextTick: 0, headDone: false, tailDone: false, broken: false }];
     const frame = {
       timeMs: 5000,
       scroll,
@@ -664,9 +666,13 @@ export function runSameLaneContrastProbe(): SameLaneContrastRow[] {
       post: { state: null, washColor: [0.22, 0.89, 1] as const, moving: false },
     };
     tr.render(frame, 1000);
-    for (const l of hitLanes) tr.hitEffect(l, 0x7cf7ff, 1000, 'max100');
-    for (let t = 1016; t < 1000 + after; t += 16) tr.render(frame, t);
-    tr.render(frame, 1000 + after);
+    for (const l of hitLanes) {
+      if (held) tr.keyPress(l, 1000);
+      tr.hitEffect(l, 0x7cf7ff, 1000, 'max100', held);
+    }
+    const pressedFrame = { ...frame, keyDown: (l: number) => held && hitLanes.includes(l) };
+    for (let t = 1016; t < 1000 + after; t += 16) tr.render(pressedFrame, t);
+    tr.render(pressedFrame, 1000 + after);
     const px = drawBlackComposite(canvas);
     tr.dispose();
     return px;
@@ -705,11 +711,13 @@ export function runSameLaneContrastProbe(): SameLaneContrastRow[] {
     const wcag = (a: number, b: number) => Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10;
     const bareRatio = wcag(bn, bf);
 
-    for (const after of [60, 100, 160]) {
-      const hit = renderCase([1], ahead, after);
+    const groups = keyMode === '4K' ? [[1], [1, 2], [0, 1, 2, 3]] : [[2], [0, 2], [0, 2, 5, 7]];
+    for (const [idx, lanes] of groups.entries()) {
+      const after = held ? 60 : [60, 100, 160][idx];
+      const hit = renderCase(held ? lanes : [lane], ahead, after);
       const n = meanLin(hit, left + 3, right - 3, top, bottom);
       const f = meanLin(hit, left + 3, right - 3, fy0, fy1);
-      out.push({ ahead, after, ratio: wcag(n, f), bareRatio });
+      out.push({ keys: held ? lanes.join('+') : 'released', ahead, after, ratio: wcag(n, f), bareRatio });
     }
   }
   return out;

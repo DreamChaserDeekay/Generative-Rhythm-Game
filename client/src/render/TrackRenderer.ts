@@ -1026,7 +1026,6 @@ export class TrackRenderer {
   private readonly beams: THREE.Mesh[] = [];
   private beamLength: number;
   private readonly beamLevels: number[] = [];
-  private readonly lastKeyDown: boolean[] = [];
   /** Hit effects lying on the track, reused once they finish. */
   private readonly hits: EffectQuad[] = [];
   /** Per lane, the flash on its judge line at a hit (lineFlash): none under 번쩍임 줄이기, nor on a side lane laid over the keys (sideFlash is its). */
@@ -1674,7 +1673,7 @@ export class TrackRenderer {
         beam.scale.x * 1.05,
         beam.scale.z,
         this.laneColors[lane],
-        0.26 * level * scale,
+        0.048 * level * scale,
       );
     });
 
@@ -1929,7 +1928,6 @@ export class TrackRenderer {
   reset(): void {
     this.firstLive = 0;
     this.beamLevels.fill(0);
-    this.lastKeyDown.fill(false);
     for (const h of this.hits) h.mesh.visible = false;
     for (const f of this.flashes) f.mesh.visible = false;
     for (const f of this.lineFlashes) if (f) f.mesh.visible = false;
@@ -1997,7 +1995,15 @@ export class TrackRenderer {
   }
 
   /** A hit on the judge line of a lane, in `color`, differentiated by judgement `grade` and chords. */
-  hitEffect(lane: number, color: number, perfNow: number, grade: HitGrade = 'max100'): void {
+  keyPress(lane: number, perfNow: number): void {
+    const g = this.geometry.lanes[lane];
+    if (!g || !this.geometry.width) return;
+    // Session events also catch a complete tap between two rendered frames.
+    this.beamLevels[lane] = (this.reducedFlash ? 0.3 : 0.56) * (g.over ? SIDE_BEAM : 1);
+    this.cyberStage.triggerRailKeyPulse(g.x / (this.geometry.width * 0.5), 0.68, perfNow, lane);
+  }
+
+  hitEffect(lane: number, color: number, perfNow: number, grade: HitGrade = 'max100', pressed = false): void {
     if (this.hit === 'none') return;
     const laneGeo = this.geometry.lanes[lane];
     if (!laneGeo) return this.strayNote(lane);
@@ -2007,10 +2013,10 @@ export class TrackRenderer {
     const vfx = this.hitVfx.trigger(lane, laneGeo.x, laneGeo.width, this.geometry.width, this.judgeZ, color, grade, perfNow, lowQ);
     const originU = laneGeo.x / this.geometry.width + 0.5;
     this.judgeRipple.trigger(originU, vfx.tint, vfx.rippleStrength, grade === 'miss', perfNow);
-    if (grade !== 'miss') {
+    if (pressed && grade !== 'miss') {
       const sideBias = this.geometry.width > 0 ? laneGeo.x / (this.geometry.width * 0.5) : 0;
       const railStrength = grade === 'max100' ? 1.0 : grade === 'max90' ? 0.82 : 0.58;
-      this.cyberStage.triggerRailKeyPulse(sideBias, railStrength, perfNow);
+      this.cyberStage.triggerRailKeyPulse(sideBias, railStrength, perfNow, lane, true);
     }
 
     if (grade === 'miss') return;
@@ -2025,7 +2031,7 @@ export class TrackRenderer {
     // Preserve custom skin flipbooks at full native strength; keep default procedural sheet lean so 3D VFX rings stay crisp
     const size = this.flipbook ? (isMax100 ? 1 : 0.88) : isMax100 ? 0.82 : 0.72;
     const gain = this.flipbook ? (isMax100 ? 1 : 0.84) : isMax100 ? 0.62 : 0.5;
-    this.burst(lane, color, perfNow, size, gain, true);
+    this.burst(lane, color, perfNow, size, this.flipbook ? gain : gain * 0.52, true);
   }
 
   /** Distinct crimson error shatter & localized glitch ripple when a note is missed/broken. */
@@ -3175,13 +3181,6 @@ export class TrackRenderer {
     const nowSec = this.stillMotion ? 0 : perfNow / 1000;
     this.beams.forEach((beam, lane) => {
       const down = frame.keyDown(lane);
-      if (down && !this.lastKeyDown[lane]) {
-        const laneGeo = this.geometry.lanes[lane];
-        if (laneGeo && this.geometry.width > 0) {
-          this.cyberStage.triggerRailKeyPulse(laneGeo.x / (this.geometry.width * 0.5), 0.88, perfNow);
-        }
-      }
-      this.lastKeyDown[lane] = down;
       const level = down ? (this.geometry.lanes[lane].over ? peak * SIDE_BEAM : peak) : this.beamLevels[lane] * decay;
       this.beamLevels[lane] = level;
       const visible = level > 0.01 && this.beamLength > 0;

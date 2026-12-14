@@ -1612,7 +1612,7 @@ export class PlayController {
       }
       this.director?.onCombo(e.combo, e.isBreak, now);
       if (e.isBreak) this.renderer.missEffect(e.lane, now);
-      else this.renderer.hitEffect(e.lane, GRADE_COLORS[e.cls] ?? 0xffffff, now, classifyHitGrade(e.percent, false));
+      else this.renderer.hitEffect(e.lane, GRADE_COLORS[e.cls] ?? 0xffffff, now, classifyHitGrade(e.percent, false), e.kind !== 'tail' && e.errorMs !== null);
       if (this.stemVoices && !this.setup.request.autoPlay && e.kind !== 'tail' && e.errorMs !== null) {
         // a hit plays its slice of the stem right away; a missed note leaves it silent, and a press
         // judged BREAK sounds like an empty press (the start of its slice over the song)
@@ -1646,8 +1646,9 @@ export class PlayController {
         }
         this.setup.canvas.dataset.fx = this.fx.names;
       }
-    } else if (e.type === 'key' && e.down && this.settings.hitSound && !this.voices && !this.stemVoices) {
-      this.engine.playHitSound(this.settings.hitSoundPack);
+    } else if (e.type === 'key' && e.down) {
+      this.renderer.keyPress(e.lane, now);
+      if (this.settings.hitSound && !this.voices && !this.stemVoices) this.engine.playHitSound(this.settings.hitSoundPack);
     } else if (e.type === 'fail') {
       this.beginEnding(now, true);
     }

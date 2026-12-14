@@ -449,6 +449,7 @@ export class HitVfxSystem {
   private shockCursor = 0;
   private pillarCursor = 0;
   private flareCursor = 0;
+  private bridge: FlareSlot | null = null;
 
   /** Telemetry counters for E2E & unit verification. */
   lastGrade: HitGrade | '' = '';
@@ -679,7 +680,12 @@ export class HitVfxSystem {
       if (chord.count >= 2) {
         // Track-framed synchronized chord bridge flare spanning across all simultaneously struck lanes
         const bridgeW = Math.min(trackWidth * 1.16, chord.span + laneWidth * 1.8) * sz;
-        this.spawnFlare(
+        const bridge = this.bridge;
+        if (bridge?.active && perfNow - bridge.startMs <= CHORD_WINDOW_MS) {
+          // Extend the existing bridge without stacking or restarting the flash.
+          bridge.x = chord.centerX;
+          bridge.maxWidth = bridgeW;
+        } else this.bridge = this.spawnFlare(
           chord.centerX,
           judgeZ,
           bridgeW,
@@ -778,8 +784,9 @@ export class HitVfxSystem {
     p.bloomMat.uniforms.uColor.value.copy(this.colorScratch);
   }
 
-  private spawnFlare(x: number, z: number, maxWidth: number, height: number, durMs: number, color: number, gain: number, perfNow: number): void {
+  private spawnFlare(x: number, z: number, maxWidth: number, height: number, durMs: number, color: number, gain: number, perfNow: number): FlareSlot {
     const f = this.flares[this.flareCursor];
+    if (this.bridge === f) this.bridge = null;
     this.flareCursor = (this.flareCursor + 1) % this.flares.length;
     f.startMs = perfNow;
     f.durMs = durMs;
@@ -792,6 +799,7 @@ export class HitVfxSystem {
     this.colorScratch.setHex(color);
     f.sceneMat.uniforms.uColor.value.copy(this.colorScratch);
     f.bloomMat.uniforms.uColor.value.copy(this.colorScratch);
+    return f;
   }
 
   /** Updates all active 3D hit VFX pools and the GPU Instanced spark field for this frame. */
@@ -826,13 +834,13 @@ export class HitVfxSystem {
       s.sceneMesh.scale.set(diam, 1, depth);
       s.sceneMesh.visible = true;
       s.sceneMat.uniforms.uProgress.value = p;
-      s.sceneMat.uniforms.uGain.value = s.baseGain * 0.9;
+      s.sceneMat.uniforms.uGain.value = s.baseGain * (s.isMiss ? 0.9 : 0.57);
 
       s.bloomMesh.position.copy(s.sceneMesh.position);
       s.bloomMesh.scale.copy(s.sceneMesh.scale);
       s.bloomMesh.visible = bloomMult > 0.005;
       s.bloomMat.uniforms.uProgress.value = p;
-      s.bloomMat.uniforms.uGain.value = s.baseGain * 0.68 * bloomMult;
+      s.bloomMat.uniforms.uGain.value = s.baseGain * (s.isMiss ? 0.68 : 0.33) * bloomMult;
     }
 
     let pCount = 0;
@@ -856,14 +864,14 @@ export class HitVfxSystem {
       pSlot.sceneMesh.visible = true;
       pSlot.sceneMat.uniforms.uProgress.value = p;
       pSlot.sceneMat.uniforms.uTime.value = nowSec;
-      pSlot.sceneMat.uniforms.uGain.value = pSlot.baseGain;
+      pSlot.sceneMat.uniforms.uGain.value = pSlot.baseGain * 0.6;
 
       pSlot.bloomMesh.position.copy(pSlot.sceneMesh.position);
       pSlot.bloomMesh.scale.copy(pSlot.sceneMesh.scale);
       pSlot.bloomMesh.visible = bloomMult > 0.005;
       pSlot.bloomMat.uniforms.uProgress.value = p;
       pSlot.bloomMat.uniforms.uTime.value = nowSec;
-      pSlot.bloomMat.uniforms.uGain.value = pSlot.baseGain * 0.55 * bloomMult;
+      pSlot.bloomMat.uniforms.uGain.value = pSlot.baseGain * 0.25 * bloomMult;
     }
 
     let fCount = 0;
@@ -884,14 +892,14 @@ export class HitVfxSystem {
       f.sceneMesh.scale.set(f.maxWidth * expandX, f.height * squeezeY, 1);
       f.sceneMesh.visible = true;
       f.sceneMat.uniforms.uProgress.value = p;
-      f.sceneMat.uniforms.uGain.value = f.baseGain * 0.92;
+      f.sceneMat.uniforms.uGain.value = f.baseGain * 0.32;
 
       f.bloomMesh.position.copy(f.sceneMesh.position);
       f.bloomMesh.quaternion.copy(f.sceneMesh.quaternion);
       f.bloomMesh.scale.copy(f.sceneMesh.scale);
       f.bloomMesh.visible = bloomMult > 0.005;
       f.bloomMat.uniforms.uProgress.value = p;
-      f.bloomMat.uniforms.uGain.value = f.baseGain * 1.1 * bloomMult;
+      f.bloomMat.uniforms.uGain.value = f.baseGain * 0.33 * bloomMult;
     }
 
     this.activeShockwaves = shCount;
@@ -906,6 +914,7 @@ export class HitVfxSystem {
   /** Resets all active 3D hit VFX & sparks on song restart. */
   reset(): void {
     this.chords.reset();
+    this.bridge = null;
     this.sparks.reset();
     for (const s of this.shocks) {
       s.active = false;
