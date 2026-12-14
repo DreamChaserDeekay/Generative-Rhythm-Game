@@ -710,17 +710,17 @@ export class StageBackdropPass {
     u.uMaterial.value = materials.indexOf(materialOf(this.options.genre, this.visualProfile));
     const trace = this.options.still ? undefined : s.phrase;
     const age = trace ? Math.max(0, (s.songMs ?? 0) - trace.lastMs) : Infinity;
-    const accent = Math.exp(-age / 240) * (this.options.reducedFlash ? 0.22 : 1);
+    const attack = Math.exp(-age / 240) * (this.options.reducedFlash ? 0.22 : 1);
     u.uMarks.value = trace?.slots ?? this.blankMarks;
     u.uEchoes.value = trace?.previous ?? this.blankMarks;
     u.uPhrase.value.set(((trace?.seed ?? this.options.seed) % 997) * 0.0063,
       s.sceneKind === 'intro' && trace && !trace.lastHand ? 0 : 1,
       s.sceneKind === 'outro' || s.sceneKind === 'break' ? 1 : 0, trace?.lastHand ?? 0);
     u.uPerformance.value.set(
-      trace?.lastStem === 'drums' || trace?.lastStem === 'other' ? accent : 0,
-      trace?.lastStem === 'bass' ? accent : 0,
-      trace?.lastStem === 'vocals' ? accent : 0,
-      trace && trace.slots.some((v) => v > 0.5) ? accent : 0,
+      trace?.lastStem === 'drums' || trace?.lastStem === 'other' ? attack : 0,
+      trace?.lastStem === 'bass' ? attack : 0,
+      trace?.lastStem === 'vocals' ? attack : 0,
+      trace && trace.slots.some((v) => v > 0.5) ? attack : 0,
     );
     u.uPulse.value = s.pulse;
     u.uGlow.value = s.glow;
