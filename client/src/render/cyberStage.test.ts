@@ -139,9 +139,22 @@ describe('Outer-track 3D velocity cyber stage (Option B rail EQ + gear slipstrea
     // Key-press ripple lifts railHitPulse immediately and decays smoothly
     stage.update(activeState, null, null, 1000, true, true, 1.0, 'high', 0, true, 1.0, 0.3, 0);
     expect(stage.stats.railHitPulse).toBeCloseTo(0, 3);
-    stage.triggerRailKeyPulse(-0.8, 0.95, 1020);
+    stage.triggerRailKeyPulse(-0.8, 0.68, 1020, 0);
+    stage.triggerRailKeyPulse(-0.8, 0.95, 1020, 0, true);
     stage.update(activeState, null, null, 1036, true, true, 1.0, 'high', 0, true, 1.0, 0.3, 0);
     expect(stage.stats.railHitPulse).toBeGreaterThan(0.5);
+    // Check what the shaders actually see. A judgement refines the wave started by the key.
+    const waves: THREE.Vector4[] = [];
+    scene.traverse(object => {
+      const material = (object as THREE.Mesh).material;
+      if (material instanceof THREE.ShaderMaterial && material.uniforms.uWaveAmp) waves.push(material.uniforms.uWaveAmp.value);
+    });
+    expect(waves.length).toBeGreaterThanOrEqual(2);
+    for (const wave of waves) expect(wave.toArray().filter(x => x > 0)).toHaveLength(1);
+    stage.triggerRailKeyPulse(0.8, 0.68, 1040, 3);
+    stage.triggerRailKeyPulse(0.8, 1, 1040, 3, true);
+    stage.update(activeState, null, null, 1056, true, true, 1.0, 'high', 0, true, 1.0, 0.3, 0);
+    for (const wave of waves) expect(wave.toArray().filter(x => x > 0)).toHaveLength(2);
 
     // Musical density & beat pulse smoothly modulate particleDensity (sparse quiet vs dense drop)
     for (let t = 1100; t <= 2200; t += 50) {

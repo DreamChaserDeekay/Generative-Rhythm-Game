@@ -2,6 +2,23 @@ import { expect, test } from '@playwright/test';
 import { autoplay } from './songSelect';
 import { pickStageSong, serveStageCharts, stageSong } from './stageSong';
 
+test('one recorded 6K+FX run keeps its judgements and score across low, high and reduced-flash rendering', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.goto('/');
+  const { original, runs } = await page.evaluate(async () => {
+    const probe = await import('/e2e/playReplayProbe.ts' as string) as typeof import('./playReplayProbe');
+    return probe.replayWithGraphics();
+  });
+  expect(errors).toEqual([]);
+  expect(original.breaks).toBe(1);
+  expect(original.score).toBeGreaterThan(0);
+  expect(runs).toHaveLength(3);
+  for (const run of runs) expect(run).toEqual(original);
+});
+
 // Unlike sync-auto this runs a regular play, including both side cards and the moving gear.
 test('wide gear: level readouts avoid the track and song plate on resize', async ({ page }) => {
   test.setTimeout(150_000);
