@@ -1113,10 +1113,8 @@ export class Hud {
   }
 
   /**
-   * The score, SPEED and the rate in the windows of the gear's deck (HudPlane.deck), each upright in
-   * the middle of its window and no larger than the window lets it be; the panel left of the gear
-   * then keeps only what a player asked for beside them (the pacemaker, the judge counter): MAX COMBO
-   * goes, the combo standing on the track. A gear without windows leaves all of it in the column.
+   * The score and SPEED fit the gear's own deck windows when present. In regular play MAX COMBO
+   * and the rate stay in the side card. Calibration retains the original on-track rate layout.
    */
   private layDeck(p: HudPlane): void {
     const d = p.deck;
@@ -1127,7 +1125,7 @@ export class Hud {
       this.onDeck = on;
       if (this.readouts) (on ? this.plane : this.readouts).append(this.speed);
       const moved = [this.scoreRow];
-      const kept = this.allRows.filter((row) => !on || (!moved.includes(row) && (this.readouts || row !== this.maxComboRow)));
+      const kept = this.allRows.filter(row => !on || (!moved.includes(row) && (this.readouts !== null || row !== this.maxComboRow)));
       this.panel.replaceChildren(...kept);
       if (on) this.plane.append(...moved);
       else this.maxComboRow.removeAttribute('style');

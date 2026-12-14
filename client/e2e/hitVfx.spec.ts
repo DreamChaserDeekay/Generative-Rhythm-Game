@@ -130,15 +130,17 @@ test('Phase 2 GPU pixel probe: 3D hit VFX grades, 3K chord amplification, 1024+ 
   expect(res.safety.reducedActiveFlares).toBe(0);
 });
 
-for (const [keyMode, visibleMs] of [['4K', 1250], ['6K+FX', 1250], ['6K+FX', 500]] as const) {
-  test(`Held key contrast: ${keyMode}, ${visibleMs}ms, single and stacked hits`, async ({ page }) => {
+for (const [keyMode, visibleMs, action] of [
+  ['4K', 1250, 'held'], ['6K+FX', 1250, 'held'], ['6K+FX', 500, 'held'], ['6K+FX', 1250, 'release'],
+] as const) {
+  test(`Held key contrast: ${keyMode}, ${visibleMs}ms, ${action}, single and stacked hits`, async ({ page }) => {
     const errors = watchWebGlErrors(page);
     await page.goto('/');
-    const rows = await page.evaluate(async ({ mode, visible }) => {
+    const rows = await page.evaluate(async ({ mode, visible, action }) => {
       const mod = (await import('/e2e/hitVfxProbe.ts' as string)) as typeof import('./hitVfxProbe');
       await mod.loadVfxImages();
-      return mod.runSameLaneContrastProbe(mode, true, visible);
-    }, { mode: keyMode, visible: visibleMs });
+      return mod.runSameLaneContrastProbe(mode, action, visible);
+    }, { mode: keyMode, visible: visibleMs, action });
     expect(errors).toEqual([]);
     expect(rows).toHaveLength(9);
     console.log(keyMode, 'above/below/bare below', rows.map((r) => [r.ratio, r.lowerRatio, r.lowerBare].join('/')).join(' '));

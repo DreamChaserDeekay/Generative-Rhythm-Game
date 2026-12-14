@@ -628,10 +628,12 @@ function drawBlackComposite(src: HTMLCanvasElement): Uint8ClampedArray {
 }
 
 /**
- * Verifies WCAG relative-luminance contrast of an oncoming blue note on the SAME struck lane (lane 1)
- * after a MAX 100% hit at `ahead = 40/60/90ms` and `after = 60/100/160ms`.
+ * Compare both edges of the same blue note 40/60/90 ms ahead of the line.
+ * The idle-key reference takes three impact ages. Stacked inputs use 60 ms after a hit or release.
  */
-export function runSameLaneContrastProbe(keyMode: '4K' | '6K+FX' = '4K', held = false, visibleMs = 1250): SameLaneContrastRow[] {
+export function runSameLaneContrastProbe(keyMode: '4K' | '6K+FX' = '4K', action: 'unpressed' | 'held' | 'release' = 'unpressed', visibleMs = 1250): SameLaneContrastRow[] {
+  const held = action === 'held';
+  const stacked = action !== 'unpressed';
   const mode = keyModes[keyMode];
   const lane = keyMode === '4K' ? 1 : 2;
   const timing = { offsetMs: 0, tempoMap: [{ beat: 0, bpm: 120 }], meter: [{ measure: 0, beatsPerMeasure: 4 }] };
@@ -684,13 +686,32 @@ export function runSameLaneContrastProbe(keyMode: '4K' | '6K+FX' = '4K', held = 
       fever: { active: false, multiplier: 1, remaining: 0 },
       post: { state: null, washColor: [0.22, 0.89, 1] as const, moving: false },
     };
-    tr.render(frame, 1000);
-    for (const l of hitLanes) {
-      if (held) tr.keyPress(l, 1000);
-      tr.hitEffect(l, 0x7cf7ff, 1000, 'max100', held);
+    if (action === 'release' && hitLanes.length) {
+      // Warm the actual hold body, key beam and tick FX. Release all tails, then sample the
+      // following tap at the same song position as its bare reference.
+      const holds: SessionNote[] = hitLanes.map((l, index) => ({
+        index, lane: l, t: 4200, endT: 5000 - after, type: 'hold', ticks: [], nextTick: 0,
+        headDone: true, tailDone: false, broken: false,
+      }));
+      const down = (l: number) => hitLanes.includes(l);
+      const before = holds.concat(notes.map(n => ({ ...n, index: holds.length })));
+      for (const l of hitLanes) tr.holdTick(l, 968);
+      for (const t of [968, 984]) tr.render({ ...frame, timeMs: 5000 - after + t - 1000, notes: before,
+        heldNote: l => down(l) ? hitLanes.indexOf(l) : null, keyDown: down }, t);
+      for (const l of hitLanes) tr.releaseEffect(l, 1000);
+    } else {
+      tr.render(frame, 1000);
+      for (const l of hitLanes) {
+        if (held) tr.keyPress(l, 1000);
+        tr.hitEffect(l, 0x7cf7ff, 1000, 'max100', held);
+      }
     }
     const pressedFrame = { ...frame, keyDown: (l: number) => held && hitLanes.includes(l) };
-    for (let t = 1016; t < 1000 + after; t += 16) tr.render(pressedFrame, t);
+    for (let t = 1016; t < 1000 + after; t += 16) {
+      if (action === 'release') pressedFrame.timeMs = 5000 - after + t - 1000;
+      tr.render(pressedFrame, t);
+    }
+    pressedFrame.timeMs = 5000;
     tr.render(pressedFrame, 1000 + after);
     const px = drawBlackComposite(canvas);
     tr.dispose();
@@ -735,11 +756,11 @@ export function runSameLaneContrastProbe(keyMode: '4K' | '6K+FX' = '4K', held = 
 
     const groups = keyMode === '4K' ? [[1], [1, 2], [0, 1, 2, 3]] : [[2], [0, 2], [0, 2, 5, 7]];
     for (const [idx, lanes] of groups.entries()) {
-      const after = held ? 60 : [60, 100, 160][idx];
-      const hit = renderCase(held ? lanes : [lane], ahead, after);
+      const after = stacked ? 60 : [60, 100, 160][idx];
+      const hit = renderCase(stacked ? lanes : [lane], ahead, after);
       const n = meanLin(hit, left + 3, right - 3, top, bottom);
       const f = meanLin(hit, left + 3, right - 3, fy0, fy1);
-      out.push({ keys: held ? lanes.join('+') : 'released', ahead, after, ratio: wcag(n, f), bareRatio,
+      out.push({ keys: stacked ? lanes.join('+') : 'unpressed', ahead, after, ratio: wcag(n, f), bareRatio,
         lowerRatio: wcag(n, below(hit)), lowerBare });
     }
   }
