@@ -69,6 +69,9 @@ test('Phase 2 GPU pixel probe: 3D hit VFX grades, 3K chord amplification, 1024+ 
 
   expect(glErrors, glErrors.join('\n')).toEqual([]);
   expect(res.vfxAssetsLoaded, '1K WebP VFX texture atlases should decode cleanly').toBe(true);
+  console.log('Isolated hit', res.isolatedHit);
+  expect(res.isolatedHit.opposite).toBeGreaterThan(res.isolatedHit.empty * 0.9);
+  expect(res.isolatedHit.same).toBeLessThan(res.isolatedHit.empty * 0.8);
 
   // 1) Judgement-grade visual differentiation: MAX 100% > MAX 90% > GOOD, and distinct crimson MISS
   expect(res.max100.impactLift, JSON.stringify(res.max100)).toBeGreaterThan(res.max90.impactLift);
@@ -138,6 +141,7 @@ for (const keyMode of ['4K', '6K+FX'] as const) {
     }, keyMode);
     expect(errors).toEqual([]);
     expect(rows).toHaveLength(9);
+    console.log(keyMode, 'above/below/bare below', rows.map((r) => [r.ratio, r.lowerRatio, r.lowerBare].join('/')).join(' '));
     for (const row of rows) expect(row.ratio, JSON.stringify(row)).toBeGreaterThanOrEqual(row.ahead <= 40 ? 4.5 : 7);
   });
 }

@@ -29,6 +29,7 @@ export interface HitVfxProbeResult {
   trackLeftX: number;
   trackRightX: number;
   vfxAssetsLoaded: boolean;
+  isolatedHit: { empty: number; opposite: number; same: number };
   max100: GradeSampleMetrics;
   max90: GradeSampleMetrics;
   good: GradeSampleMetrics;
@@ -73,6 +74,8 @@ export interface SameLaneContrastRow {
   after: number;
   ratio: number;
   bareRatio: number;
+  lowerRatio: number;
+  lowerBare: number;
 }
 
 export interface WcagFlashWindowRow {
@@ -340,6 +343,21 @@ export async function runHitVfxProbe(): Promise<HitVfxProbeResult> {
   const laneW = (rightX - leftX) / 4;
   const laneX = (l: number) => leftX + (l + 0.5) * laneW;
 
+  // Measure the same strike against its own pre-hit image. A lone head three lanes away
+  // must not steal its impact, while the same-lane head must still get protection.
+  const isolatedLift = (pending: number | null) => {
+    tr.reset();
+    const frame = { ...makeFrame(), notes: pending === null ? [] : [mk(0, pending, 5070)] };
+    tr.render(frame, 1100);
+    const before = compositeCanvas(canvas).pixels;
+    tr.hitEffect(0, 0x37e2ff, 1116, 'max100');
+    tr.render(frame, 1134);
+    tr.render(frame, 1172);
+    return lumDeltaMean(compositeCanvas(canvas).pixels, before, laneX(0) - laneW * 0.45, judgeY - 28,
+      laneX(0) + laneW * 0.45, judgeY + 24).lum;
+  };
+  const isolatedHit = { empty: isolatedLift(null), opposite: isolatedLift(3), same: isolatedLift(0) };
+
   // ── 1) Judgement-Grade Visual Differentiation: MAX 100% / MAX 90% / GOOD / MISS ──
   const sampleGrade = (grade: HitGrade, color: number, t0: number): GradeSampleMetrics => {
     tr.reset();
@@ -554,6 +572,7 @@ export async function runHitVfxProbe(): Promise<HitVfxProbeResult> {
     trackLeftX: leftX,
     trackRightX: rightX,
     vfxAssetsLoaded,
+    isolatedHit,
     max100,
     max90,
     good,
@@ -710,6 +729,8 @@ export function runSameLaneContrastProbe(keyMode: '4K' | '6K+FX' = '4K', held = 
     const bf = meanLin(bare, left + 3, right - 3, fy0, fy1);
     const wcag = (a: number, b: number) => Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10;
     const bareRatio = wcag(bn, bf);
+    const below = (px: Uint8ClampedArray) => meanLin(px, left + 3, right - 3, bottom + 4, bottom + 12);
+    const lowerBare = wcag(bn, below(bare));
 
     const groups = keyMode === '4K' ? [[1], [1, 2], [0, 1, 2, 3]] : [[2], [0, 2], [0, 2, 5, 7]];
     for (const [idx, lanes] of groups.entries()) {
@@ -717,7 +738,8 @@ export function runSameLaneContrastProbe(keyMode: '4K' | '6K+FX' = '4K', held = 
       const hit = renderCase(held ? lanes : [lane], ahead, after);
       const n = meanLin(hit, left + 3, right - 3, top, bottom);
       const f = meanLin(hit, left + 3, right - 3, fy0, fy1);
-      out.push({ keys: held ? lanes.join('+') : 'released', ahead, after, ratio: wcag(n, f), bareRatio });
+      out.push({ keys: held ? lanes.join('+') : 'released', ahead, after, ratio: wcag(n, f), bareRatio,
+        lowerRatio: wcag(n, below(hit)), lowerBare });
     }
   }
   return out;
