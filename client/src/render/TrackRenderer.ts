@@ -1571,6 +1571,7 @@ export class TrackRenderer {
     }
 
     // 2) Active hit bursts (subtle support halo — Phase 2 HitVfxSystem supplies the primary 3D HDR bloom)
+    const hitBloomKeep = 1 - 0.86 * this.readPressure;
     for (const h of this.hits) {
       if (!h.mesh.visible || h.material.opacity <= 0.01) continue;
       this.emitRadialBloom(
@@ -1580,7 +1581,7 @@ export class TrackRenderer {
         h.mesh.scale.x * 0.52,
         h.mesh.scale.z * 0.52,
         h.material.color,
-        0.38 * h.material.opacity * scale,
+        0.38 * h.material.opacity * scale * hitBloomKeep,
       );
     }
 
@@ -1594,7 +1595,7 @@ export class TrackRenderer {
         f.mesh.scale.x * 1.15,
         Math.min(f.mesh.scale.z * 0.38, 0.72 * this.stretch),
         f.material.color,
-        0.42 * f.material.opacity * scale,
+        0.42 * f.material.opacity * scale * hitBloomKeep,
       );
     }
 
@@ -2994,7 +2995,7 @@ export class TrackRenderer {
       const color = this.laneColors[n.lane];
       const height = lane.kind === 'side' ? SIDE_NOTE_HEIGHT : NOTE_HEIGHT;
       const kind = noteKindOf(lane);
-      // Make room for heads and hold releases before they enter the impact area.
+      // Make room for heads and hold releases before they enter the impact area (also prevents rapid-stream judge-line flash buildup).
       const next = !n.headDone ? n.t : !n.tailDone && !n.broken ? n.endT : Infinity;
       if (next < timeMs + 190) {
         const w = Math.min(1, (timeMs + 190 - next) / 90);
@@ -3463,7 +3464,7 @@ export class TrackRenderer {
     f.mesh.scale.set(g.width, 1, depth);
     f.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (0.5 - FLASH_LINE));
     // (the light is added in linear light: a third of it still looks more than half as bright, so it falls fast)
-    f.material.opacity = FLASH_GAIN * (1 - p) ** 3;
+    f.material.opacity = FLASH_GAIN * (1 - p) ** 3 * (1 - 0.58 * this.readPressure);
   }
 
   /** A lane's flash on the judge line (lineFlash): one picture for all, no frames. */
@@ -3556,27 +3557,28 @@ export class TrackRenderer {
     const p = frame / frames;
     const dim = this.reducedFlash ? this.artEffects.reducedFlashOpacity : 1;
     const punch = h.punch ? 1 + PUNCH * (1 - Math.min(1, elapsed / PUNCH_MS)) ** 2 : 1;
+    const rp = this.readPressure;
     if (book) {
       this.showFrame(h, book, frame);
       // a frame has room round the effect (its span): the effect itself is BURST_SIZE lanes
-      const size = w * BURST_SIZE * FX_SCALE * (this.reducedFlash ? this.artEffects.reducedFlashScale : 1) * this.fxFit.burst * (burst?.spec.span ?? 1) * h.size * punch;
+      const size = w * BURST_SIZE * FX_SCALE * (this.reducedFlash ? this.artEffects.reducedFlashScale : 1) * this.fxFit.burst * (burst?.spec.span ?? 1) * h.size * punch * (1 - 0.32 * rp);
       const depth = size * this.stretch;
       h.mesh.scale.set(size, 1, depth);
       // the judge line crosses the sheet at its anchor (the middle unless it says)
       h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * ((burst?.spec.anchorY ?? 0.5) - 0.5));
       // the sheet fades by itself; its last frames fade out too, so the effect does not cut off
-      h.material.opacity = dim * h.gain * Math.min(1, (1 - p) / 0.3);
+      h.material.opacity = dim * h.gain * Math.min(1, (1 - p) / 0.3) * (1 - 0.68 * rp);
       return;
     }
     const sheet = this.hitSheet as EffectSheet;
     const [u, v] = sheetOffsetInto(sheet, frame, this.uv);
     h.texture.offset.set(u, v);
-    const scale = (this.reducedFlash ? 0.8 : 1) * this.fxFit.hit * h.size * punch;
+    const scale = (this.reducedFlash ? 0.8 : 1) * this.fxFit.hit * h.size * punch * (1 - 0.28 * rp);
     const across = sheet.size[0] * w * HIT_SIZE * scale;
     const depth = sheet.size[1] * w * HIT_SIZE * scale * this.stretch;
     h.mesh.scale.set(across, 1, depth);
     h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (0.5 - sheet.centre));
-    h.material.opacity = dim * h.gain * (1 - 0.55 * this.readPressure);
+    h.material.opacity = dim * h.gain * (1 - 0.68 * rp);
   }
 
   /** A hit drawn from layers (layerFx.ts): as large as a sheet's, in a quad LAYER_ROOM larger for its layers to grow into. */
@@ -3590,11 +3592,12 @@ export class TrackRenderer {
     const w = Math.min(g.width, 1.6);
     const dim = this.reducedFlash ? this.artEffects.reducedFlashOpacity : 1;
     const punch = h.punch ? 1 + PUNCH * (1 - Math.min(1, elapsed / PUNCH_MS)) ** 2 : 1;
-    const size = w * BURST_SIZE * FX_SCALE * (this.reducedFlash ? this.artEffects.reducedFlashScale : 1) * this.fxFit.burst * (spec.span ?? 1) * h.size * punch;
+    const rp = this.readPressure;
+    const size = w * BURST_SIZE * FX_SCALE * (this.reducedFlash ? this.artEffects.reducedFlashScale : 1) * this.fxFit.burst * (spec.span ?? 1) * h.size * punch * (1 - 0.32 * rp);
     const depth = size * this.stretch;
     h.mesh.scale.set(size * LAYER_ROOM, 1, depth * LAYER_ROOM);
     h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * ((spec.anchorY ?? 0.5) - 0.5));
-    h.material.opacity = dim * h.gain;
+    h.material.opacity = dim * h.gain * (1 - 0.68 * rp);
   }
 
   /**

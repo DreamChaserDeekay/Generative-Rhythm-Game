@@ -829,19 +829,19 @@ export class HitVfxSystem {
       shCount++;
       // Snappy OutQuart expansion; Z-foreshortened (0.60x) so ground shockwaves hug judge line and keep 40ms oncoming notes clear
       const ease = s.isMiss ? 0.55 + 0.45 * (1 - (1 - p) ** 2) : 0.24 + 0.76 * (1 - (1 - p) ** 4);
-      const diam = s.maxRadius * ease;
+      const diam = s.maxRadius * ease * (1 - 0.24 * readPressure);
       const depth = diam * stretch * 0.6;
       s.sceneMesh.position.set(s.x, 0.022, s.z);
       s.sceneMesh.scale.set(diam, 1, depth);
       s.sceneMesh.visible = true;
       s.sceneMat.uniforms.uProgress.value = p;
-      s.sceneMat.uniforms.uGain.value = s.baseGain * 0.9;
+      s.sceneMat.uniforms.uGain.value = s.baseGain * (0.9 - 0.42 * readPressure);
 
       s.bloomMesh.position.copy(s.sceneMesh.position);
       s.bloomMesh.scale.copy(s.sceneMesh.scale);
       s.bloomMesh.visible = bloomMult > 0.005;
       s.bloomMat.uniforms.uProgress.value = p;
-      s.bloomMat.uniforms.uGain.value = s.baseGain * 0.68 * bloomMult;
+      s.bloomMat.uniforms.uGain.value = s.baseGain * (0.68 - 0.60 * readPressure) * bloomMult;
     }
 
     let pCount = 0;
@@ -865,14 +865,14 @@ export class HitVfxSystem {
       pSlot.sceneMesh.visible = true;
       pSlot.sceneMat.uniforms.uProgress.value = p;
       pSlot.sceneMat.uniforms.uTime.value = nowSec;
-      pSlot.sceneMat.uniforms.uGain.value = pSlot.baseGain * (1 - 0.48 * readPressure);
+      pSlot.sceneMat.uniforms.uGain.value = pSlot.baseGain * (1 - 0.52 * readPressure);
 
       pSlot.bloomMesh.position.copy(pSlot.sceneMesh.position);
       pSlot.bloomMesh.scale.copy(pSlot.sceneMesh.scale);
       pSlot.bloomMesh.visible = bloomMult > 0.005;
       pSlot.bloomMat.uniforms.uProgress.value = p;
       pSlot.bloomMat.uniforms.uTime.value = nowSec;
-      pSlot.bloomMat.uniforms.uGain.value = pSlot.baseGain * (0.55 - 0.37 * readPressure) * bloomMult;
+      pSlot.bloomMat.uniforms.uGain.value = pSlot.baseGain * (0.55 - 0.44 * readPressure) * bloomMult;
     }
 
     let fCount = 0;

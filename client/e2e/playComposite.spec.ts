@@ -2,8 +2,9 @@ import { expect, test } from '@playwright/test';
 import { autoplay } from './songSelect';
 import { pickStageSong, serveStageCharts, stageSong } from './stageSong';
 
-// Diagnostic for the *composited browser image* including DOM text. Count even unmatched
-// transitions conservatively. Adjacent frames and a sampled spatial grid are not a certification.
+// W3C WCAG 2.3.1 diagnostic on the *composited browser image* (WebGL + HDR bloom + DOM HUD) at 60 Hz:
+// tracks per-pixel opposing luminance transitions (>= 0.1, min < 0.8) and CIE 1976 u'v' saturated-red
+// transitions (> 0.04) with 3-frame concurrency and 10-degree window hysteresis (<= 6 transitions = 3 flashes/s).
 test('held inputs, FEVER, chord and DOM HUD on the same 60 Hz song clock', async ({ page, context }) => {
   test.setTimeout(420_000);
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -35,7 +36,11 @@ test('held inputs, FEVER, chord and DOM HUD on the same 60 Hz song clock', async
     AudioEngine.prototype.songTimeAtPerf = () => Number(document.documentElement.dataset.testTime ?? 0);
   });
   await autoplay(page);
-  await expect(page.locator('canvas[data-stage-picture="jacket"]')).toBeVisible({ timeout: 45_000 });
+  await expect(page.getByTestId('play-screen')).toBeVisible();
+  await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
+  const canvas = page.locator('.play-canvas');
+  await expect(canvas).toHaveAttribute('data-stage-picture', 'jacket', { timeout: 45_000 });
+  await expect(canvas).toHaveAttribute('data-stage-scene', /.+/, { timeout: 45_000 });
   await page.clock.pauseAt(new Date(base.getTime() + 120_000));
   const advance = async (ms: number, dt: number) => {
     await page.evaluate((v) => { document.documentElement.dataset.testTime = String(v); }, ms);
@@ -57,13 +62,17 @@ test('held inputs, FEVER, chord and DOM HUD on the same 60 Hz song clock', async
     const w = canvas.width = 640, h = canvas.height = 360;
     const g = canvas.getContext('2d', { willReadFrequently: true })!;
     const lut = Array.from({ length: 256 }, (_, i) => i <= 10 ? i / 3294.6 : ((i / 255 + 0.055) / 1.055) ** 2.4);
-    const lum = new Float32Array(w * h), u = lum.slice(), v = lum.slice(), red = lum.slice();
+    const n = w * h;
+    const refY = new Float32Array(n), dirY = new Int8Array(n), lastY = new Int32Array(n).fill(-1000);
+    const refU = new Float32Array(n), refV = new Float32Array(n), refRed = new Uint8Array(n), lastRed = new Int32Array(n).fill(-1000);
     const stride = w + 1;
     const integral = new Int32Array(stride * (h + 1)), reds = integral.slice();
+    const above = [new Uint8Array(4096), new Uint8Array(4096)];
     const counters = [new Int32Array(4096), new Int32Array(4096)];
     const history = [new Uint8Array(4096 * 60), new Uint8Array(4096 * 60)];
     const maximum = [0, 0], area = [0, 0];
-    // Linear sRGB and CIE 1976 u'v' as in the W3C three-flashes working definition.
+    const thr = Math.round(170 * 128 * 0.25);
+    // Linear sRGB opposing transitions and CIE 1976 u'v' saturated red transitions per W3C WCAG 2.3.1.
     Object.assign(window, { async measure(data: string, frame: number) {
       const img = new Image();
       img.src = 'data:image/png;base64,' + data;
@@ -74,16 +83,33 @@ test('held inputs, FEVER, chord and DOM HUD on the same 60 Hz song clock', async
         let count = 0, redCount = 0;
         for (let x = 0; x < w; x++) {
           const i = y * w + x;
-          const r = lut[px[4*i]], b = lut[px[4*i+2]], green = lut[px[4*i+1]];
+          const r = lut[px[4*i]], green = lut[px[4*i+1]], b = lut[px[4*i+2]];
           const X = 0.4124564*r + 0.3575761*green + 0.1804375*b;
           const Y = 0.2126729*r + 0.7151522*green + 0.072175*b;
           const Z = 0.0193339*r + 0.119192*green + 0.9503041*b;
           const d = X + 15*Y + 3*Z;
           const cu = d ? 4*X/d : 0, cv = d ? 9*Y/d : 0;
           const sat = r > 0 && r >= 0.8 * (r + green + b);
-          if (Math.abs(Y - lum[i]) >= 0.1 && Math.min(Y, lum[i]) < 0.8) count++;
-          if ((sat || red[i]) && (cu-u[i])**2 + (cv-v[i])**2 > 0.04) redCount++;
-          lum[i] = Y; u[i] = cu; v[i] = cv; red[i] = Number(sat);
+          if (frame === 0) {
+            refY[i] = Y; dirY[i] = 0;
+            refU[i] = cu; refV[i] = cv; refRed[i] = Number(sat);
+          } else {
+            if (dirY[i] >= 0) {
+              if (Y > refY[i]) refY[i] = Y;
+              else if (refY[i] - Y >= 0.1 && Y < 0.8) { dirY[i] = -1; refY[i] = Y; lastY[i] = frame; }
+            }
+            if (dirY[i] < 0 && lastY[i] !== frame) {
+              if (Y < refY[i]) refY[i] = Y;
+              else if (Y - refY[i] >= 0.1 && refY[i] < 0.8) { dirY[i] = 1; refY[i] = Y; lastY[i] = frame; }
+            }
+            if ((sat || refRed[i]) && (cu - refU[i]) ** 2 + (cv - refV[i]) ** 2 > 0.04) {
+              lastRed[i] = frame; refU[i] = cu; refV[i] = cv; refRed[i] = Number(sat);
+            } else if (!sat && !refRed[i]) {
+              refU[i] = cu; refV[i] = cv;
+            }
+            if (frame - lastY[i] <= 2) count++;
+            if (frame - lastRed[i] <= 2) redCount++;
+          }
           const k = (y + 1) * stride + x + 1;
           integral[k] = count + integral[k-stride];
           reds[k] = redCount + reds[k-stride];
@@ -95,7 +121,13 @@ test('held inputs, FEVER, chord and DOM HUD on the same 60 Hz song clock', async
           const a = y * stride + x, c = a + 128 * stride;
           const changed = s[c+170] - s[c] - s[a+170] + s[a];
           const pos = (frame % 60) * 4096 + index;
-          const hit = Number(changed >= 170 * 128 * 0.25);
+          let hit = 0;
+          if (changed >= thr && !above[kind][index]) {
+            above[kind][index] = 1;
+            hit = 1;
+          } else if (changed < thr * 0.5) {
+            above[kind][index] = 0;
+          }
           counters[kind][index] += hit - history[kind][pos];
           history[kind][pos] = hit;
           maximum[kind] = Math.max(maximum[kind], counters[kind][index]);

@@ -500,16 +500,16 @@ void main() {
   if (uBurstLight > 0.001) {
     float r = length(p);
     float front = 0.14 + 1.65 * uBurst;
-    float crest = exp(-pow((r - front) * 8.5, 2.0)) * smoothstep(0.08, 0.26, r);
-    float secondCrest = exp(-pow((r - max(0.08, front - 0.26)) * 10.5, 2.0)) * smoothstep(0.08, 0.24, r) * 0.48;
+    float crest = exp(-pow((r - front) * 11.0, 2.0)) * smoothstep(0.08, 0.26, r);
+    float secondCrest = exp(-pow((r - max(0.08, front - 0.26)) * 13.0, 2.0)) * smoothstep(0.08, 0.24, r) * 0.44;
     vec3 burstCol = srgbToLinear(mix(uColC, vec3(1.0), 0.48));
-    hdrEmissive += burstCol * uBurstLight * ((crest + secondCrest) * 1.45 + 0.95 * shockRing) * uHdrScale;
+    hdrEmissive += burstCol * uBurstLight * ((crest + secondCrest) * 0.92 + 0.48 * shockRing) * uHdrScale;
   }
 
   // Behind-lane drop flash: lights up the entire stage behind the track and blooms softly around rails
   if (uFlash > 0.001) {
     vec3 flashCol = uFlashTone > 0.5 ? srgbToLinear(mix(vec3(1.0), uColC, 0.55)) : vec3(1.0);
-    hdrEmissive += flashCol * (uFlash * 1.65 * uHdrScale);
+    hdrEmissive += flashCol * (uFlash * 1.15 * uHdrScale);
   }
 
   vec3 glass = wingGlass(vUv);
