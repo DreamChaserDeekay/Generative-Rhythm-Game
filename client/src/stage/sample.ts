@@ -11,6 +11,8 @@ export { eased };
  */
 export interface StageState {
   phrase?: import('./phraseMemory').PhraseTrace;
+  songMs?: number;
+  sceneKind?: import('./structure').SceneKind | '';
   // ── the camera (about the judge line, which stays put)
   /** How much closer the view is (0 as set; + closer). */
   zoom: number;

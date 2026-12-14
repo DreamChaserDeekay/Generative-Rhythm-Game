@@ -168,6 +168,8 @@ export class StageDirector {
   frame(songMs: number, perfNow: number, live = true): StageState {
     const s = sampleShow(this.show, songMs, this.state);
     s.phrase = this.phrases.sample(songMs);
+    s.songMs = songMs;
+    s.sceneKind = this.sceneAt(songMs);
     const dt = Number.isNaN(this.lastPerf) ? 0 : clamp(perfNow - this.lastPerf, 0, 100);
     this.lastPerf = perfNow;
     const target = live ? clamp(this.combo / HEAT_COMBO, 0, 1) : 0;

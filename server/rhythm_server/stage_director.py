@@ -94,6 +94,7 @@ _JAZZ_KEYWORDS = (
 )
 _ELECTRONIC_KEYWORDS = (
     "electronic",
+    "electronica", "drum n bass", "drum&bass", "jungle", "breakbeat", "드럼앤베이스",
     "edm",
     "trance",
     "hardcore",
@@ -144,6 +145,7 @@ _MELODIC_KEYWORDS = (
     "ost",
     "hip-hop",
     "hiphop",
+    "hip hop", "synthpop", "synth pop", "citypop", "city pop", "ballad", "발라드", "메탈",
     "rap",
     "alternative",
     "singer",

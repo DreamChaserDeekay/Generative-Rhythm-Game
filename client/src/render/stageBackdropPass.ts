@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { jacketForm, materialOf, materials } from '../stage/jacketForm';
+import { WING_ART } from './wingArt';
 import { backdropBrightness, backdropRoll } from '../stage/backdrop';
 import { filterSat } from '../stage/layers';
 import { cssColor, paletteOf, seededPalette, turnHue, type Palette } from '../stage/palette';
@@ -24,6 +26,7 @@ import { shockwaveParams } from './postFx';
  */
 
 export interface BackdropPassOptions {
+  genre?: string | null;
   /** Song jacket URL (null or failed load stays on deterministic dark seeded-palette gradient). */
   coverUrl: string | null;
   /** Deterministic song seed (fallback palette colors, starting phase, procedural geometry layout). */
@@ -96,6 +99,7 @@ uniform float uShockAmp;
 uniform float uSpeed;
 uniform float uReducedFlash;
 uniform float uProfile;
+uniform float uRibFlow;
 
 const float PI = 3.14159265;
 
@@ -153,6 +157,8 @@ vec3 turned(vec3 c) {
 vec3 pic(vec2 uv, float lod) {
   return turned(textureLod(uTex, uv, lod).rgb);
 }
+
+${WING_ART}
 
 // ── Scene 0: DRIFT — EZ2ON Lyrical / Atmospheric MV (silk caustics + crisp hexagonal lens bokeh + cover glass echoes)
 vec3 drift(vec2 p, float t, out vec3 emissive) {
@@ -310,7 +316,7 @@ vec3 tunnel(vec2 p, float t, float v, out vec3 emissive) {
   // Perspective log(rPoly) rib spacing: guarantees 4-6 crisp advancing wireframe ribs across BOTH left & right wings (rPoly 0.14..1.72)
   float ringSpeed = mix(1.0, 1.22, clamp((uSpeed - 1.0) / 0.85, 0.0, 1.0));
   float logR = -log(max(rPoly, 0.04));
-  float ringPhase = logR * 12.6 - t * mix(3.2, 1.6, hiBright) * mix(ringSpeed, 1.0, hiBright);
+  float ringPhase = logR * 12.6 - uRibFlow * mix(3.2, 1.6, hiBright) * mix(ringSpeed, 1.0, hiBright);
   float ringMask = smoothstep(0.08, 0.22, rPoly) * smoothstep(1.78, 1.08, rPoly);
   float ribSin = sin(ringPhase * 0.5);
   float ribAA = min(0.095, max(fwidth(ribSin) * 1.55, 0.026));
@@ -483,7 +489,7 @@ void main() {
     float hiBrightAmb = smoothstep(0.72, 1.0, uBright);
     float ambRingSpeed = mix(1.0, 1.30, clamp((uSpeed - 1.0) / 0.85, 0.0, 1.0));
     float ambDepth = 0.32 / rAmb;
-    float ambSin = sin((ambDepth * 6.4 - uFlow * mix(3.6, 2.0, hiBrightAmb) * mix(ambRingSpeed, 1.0, hiBrightAmb)) * 0.5);
+    float ambSin = sin((ambDepth * 6.4 - uRibFlow * mix(3.6, 2.0, hiBrightAmb) * mix(ambRingSpeed, 1.0, hiBrightAmb)) * 0.5);
     float ambRing = 1.0 - smoothstep(0.0, max(fwidth(ambSin) * 1.7, 0.055), abs(ambSin));
     float ambMask = smoothstep(0.14, 0.32, rAmb) * smoothstep(0.88, 0.38, rAmb) * (1.0 - isTunnel);
     float ambGain = (0.20 + 0.24 * uPulse + 0.22 * uFever) * (1.0 - uDim) * (1.0 - hiBrightAmb) * (1.0 - uReducedFlash) * profileRing;
@@ -506,6 +512,8 @@ void main() {
     hdrEmissive += flashCol * (uFlash * 1.65 * uHdrScale);
   }
 
+  vec3 glass = wingGlass(vUv);
+  linear += srgbToLinear(glass) * (0.42 * uBright * (1.0 - uDim));
   outColor = vec4(max(linear + hdrEmissive, vec3(0.0)), 1.0);
 }`;
 
@@ -544,6 +552,9 @@ export class StageBackdropPass {
   private readonly options: BackdropPassOptions;
   private palette: Palette;
   private flow: number;
+  private ribFlow: number;
+  private ribDirection = 1;
+  private readonly blankMarks = new Float32Array(16);
   private lastPerf = NaN;
   private centerX = 0.5;
   private centerY = 0.9;
@@ -563,6 +574,7 @@ export class StageBackdropPass {
     options.onPalette?.(this.palette);
     options.onPicture?.('colors');
     this.flow = (options.seed % 1000) / 10;
+    this.ribFlow = this.flow;
 
     this.texture = new THREE.CanvasTexture(this.picture as HTMLCanvasElement);
     this.texture.wrapS = THREE.MirroredRepeatWrapping;
@@ -614,6 +626,13 @@ export class StageBackdropPass {
         uSpeed: { value: 1.0 },
         uReducedFlash: { value: options.reducedFlash ? 1 : 0 },
         uProfile: { value: VISUAL_PROFILE_SPECS[this.visualProfile].shaderIndex },
+        uForm: { value: new THREE.Vector4(0, 0.5, 0.5, 0.5) },
+        uMaterial: { value: 0 },
+        uRibFlow: { value: this.ribFlow },
+        uPerformance: { value: new THREE.Vector4() },
+        uPhrase: { value: new THREE.Vector4() },
+        uMarks: { value: this.blankMarks },
+        uEchoes: { value: this.blankMarks },
       },
       depthTest: false,
       depthWrite: false,
@@ -671,7 +690,14 @@ export class StageBackdropPass {
     this.lastPerf = perfNow;
     const clampedSpeed = Math.max(0.55, Math.min(1.85, speedScale));
     const flowScale = Math.max(0.04, 1 - Math.min(1, Math.max(0, tapeStop)) * 0.96);
-    if (moving && !this.options.still) this.flow += (dt / 1000) * s.speed * flowScale * profSpec.flowMul;
+    if (moving && !this.options.still) {
+      const delta = (dt / 1000) * s.speed * flowScale * profSpec.flowMul;
+      this.flow += delta;
+      // Integrate signed velocity so a build-to-drop reversal never resets the ring phase.
+      const direction = s.sceneKind === 'peak' ? -1 : 1;
+      this.ribDirection += (direction - this.ribDirection) * (1 - Math.exp(-dt / 130));
+      this.ribFlow += delta * this.ribDirection;
+    }
 
     const u = this.material.uniforms;
     const { main, second, accent } = this.palette;
@@ -680,6 +706,22 @@ export class StageBackdropPass {
     u.uColC.value.set(accent[0], accent[1], accent[2]);
     u.uAspect.value = Math.max(0.1, aspect);
     u.uFlow.value = this.flow;
+    u.uRibFlow.value = this.ribFlow;
+    u.uMaterial.value = materials.indexOf(materialOf(this.options.genre, this.visualProfile));
+    const trace = this.options.still ? undefined : s.phrase;
+    const age = trace ? Math.max(0, (s.songMs ?? 0) - trace.lastMs) : Infinity;
+    const accent = Math.exp(-age / 240) * (this.options.reducedFlash ? 0.22 : 1);
+    u.uMarks.value = trace?.slots ?? this.blankMarks;
+    u.uEchoes.value = trace?.previous ?? this.blankMarks;
+    u.uPhrase.value.set(((trace?.seed ?? this.options.seed) % 997) * 0.0063,
+      s.sceneKind === 'intro' && trace && !trace.lastHand ? 0 : 1,
+      s.sceneKind === 'outro' || s.sceneKind === 'break' ? 1 : 0, trace?.lastHand ?? 0);
+    u.uPerformance.value.set(
+      trace?.lastStem === 'drums' || trace?.lastStem === 'other' ? accent : 0,
+      trace?.lastStem === 'bass' ? accent : 0,
+      trace?.lastStem === 'vocals' ? accent : 0,
+      trace && trace.slots.some((v) => v > 0.5) ? accent : 0,
+    );
     u.uPulse.value = s.pulse;
     u.uGlow.value = s.glow;
     // Composite pass applies filterSat(s.sat); backdrop handles the inner quiet-scene share so both compose to s.sat
@@ -744,6 +786,8 @@ export class StageBackdropPass {
       g.drawImage(image, sx, sy, side, side, 0, 0, PICTURE_PX, PICTURE_PX);
       this.pictureTurn = (((turn % 360) + 360) % 360) / 360;
       turnHue(colors, turn);
+      const form = jacketForm(colors, SWATCH_PX);
+      this.material.uniforms.uForm.value.set(form.angle, form.space, form.x, form.y);
       this.palette = paletteOf(colors, this.options.seed);
       this.texture.needsUpdate = true;
       this.options.onPalette?.(this.palette);

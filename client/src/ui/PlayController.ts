@@ -641,6 +641,7 @@ export class PlayController {
         this.renderer.setBackdrop({
           coverUrl,
           seed,
+          genre: song?.genre,
           brightness: settings.bgBrightness,
           reducedFlash: settings.reducedFlash,
           visualProfile: this.director.visualProfile,

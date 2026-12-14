@@ -127,12 +127,14 @@ const JAZZ_KEYWORDS = [
   'fusion', '재즈', '라운지', '로파이',
 ];
 const ELECTRONIC_KEYWORDS = [
+  'electronica', 'drum n bass', 'drum&bass', 'jungle', 'breakbeat', '드럼앤베이스',
   'electronic', 'edm', 'trance', 'hardcore', 'techno', 'house', 'dubstep', 'dnb', 'drum & bass',
   'drum and bass', 'cyber', 'synthwave', 'electro', 'rave', 'psy', 'breakcore', 'gabber',
   'artcore', 'future bass', 'chiptune', 'eurobeat', 'speedcore', 'frenchcore', 'phonk',
   'industrial', 'club', 'dance', 'bgm', 'vgm', 'game', '일렉', '트랜스', '하드코어',
 ];
 const MELODIC_KEYWORDS = [
+  'hip hop', 'synthpop', 'synth pop', 'citypop', 'city pop', 'ballad', '발라드', '메탈',
   'pop', 'rock', 'j-pop', 'jpop', 'k-pop', 'kpop', 'anime', 'anison', 'indie', 'metal',
   'punk', 'vocaloid', 'soundtrack', 'ost', 'hip-hop', 'hiphop', 'rap', 'alternative', 'singer',
   '팝', '록', '애니',
