@@ -695,6 +695,7 @@ export class PlayController {
     this.releaseFx();
     this.engine.pause();
     this.state = 'paused';
+    this.hud.compactSong(false);
     this.redrawPaused = true;
     this.callbacks.onPauseChange(true);
   }
@@ -1368,6 +1369,7 @@ export class PlayController {
       stats.breaks = session.breakCount;
       stats.fast = session.fastCount;
       stats.slow = session.slowCount;
+      this.hud.compactSong(this.state === 'running' && songNow >= this.firstNoteMs - 400);
       this.hud.update(perfNow, stats);
     });
     this.renderer.frameDone(perfNow, this.state, startedAt);

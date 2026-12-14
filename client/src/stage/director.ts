@@ -4,6 +4,7 @@ import { restState, sampleShow, type StageState } from './sample';
 import { planShow, seedOf, type Show, type StageLevel } from './show';
 import { lastAtOrBefore, structureOf, type SceneKind, type Structure } from './structure';
 import type { VisualProfile } from './visualProfile';
+import { readingPeaks, readingWeight } from './reading';
 
 /**
  * The stage's director for one play: the chart's show (show.ts) read on the song's clock each frame, with what
@@ -21,6 +22,7 @@ import type { VisualProfile } from './visualProfile';
  * as far, as the chart's own cues do) and the system's 동작 줄이기 (no camera at all).
  */
 export interface StageSettings {
+  spectacle?: boolean;
   level: StageLevel;
   /** 카메라 연출 (0..1). */
   camera: number;
@@ -78,6 +80,7 @@ export class StageDirector {
   private readonly cameraScale: number;
   private readonly settings: StageSettings;
   private readonly showSeed: number;
+  private readonly peaks: number[];
   private combo = 0;
   private feverOn = false;
   private missAt = -Infinity;
@@ -89,7 +92,8 @@ export class StageDirector {
 
   constructor(chart: Pick<Chart, 'notes' | 'timing' | 'sections' | 'meta'>, lanes: LaneKinds, durationMs: number, settings: StageSettings) {
     this.settings = settings;
-    this.showSeed = seedOf(chart.meta.chartId);
+    this.showSeed = seedOf(chart.meta.songId || chart.meta.chartId);
+    this.peaks = settings.spectacle ? [] : readingPeaks(chart.notes, lanes);
     this.visualProfile = settings.visualProfile ?? 'electronic_cyber';
     this.structure = structureOf({ notes: chart.notes, lanes, timing: chart.timing, sections: chart.sections, durationMs });
     this.cameraScale = settings.still ? 0 : clamp(settings.camera / CAMERA_DEFAULT, 0, CAMERA_SCALE_MAX) * (settings.reducedFlash ? 0.5 : 1);
@@ -182,6 +186,14 @@ export class StageDirector {
     s.pitch = clamp(s.pitch * k, PITCH_MIN, PITCH_MAX);
     s.shiftX *= k * calm;
     s.shiftY *= k * calm;
+    const protect = readingWeight(this.peaks, songMs);
+    // Never damp a fraction of a full spin: the end must still match its start.
+    const lean = s.roll - s.spin;
+    s.roll += (clamp(lean, -0.85, 0.85) - lean) * protect;
+    s.zoom *= 1 - 0.8 * protect;
+    s.pitch *= 1 - 0.8 * protect;
+    s.shiftX *= 1 - protect;
+    s.shiftY *= 1 - protect;
     return s;
   }
 

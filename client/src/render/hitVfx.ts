@@ -834,13 +834,13 @@ export class HitVfxSystem {
       s.sceneMesh.scale.set(diam, 1, depth);
       s.sceneMesh.visible = true;
       s.sceneMat.uniforms.uProgress.value = p;
-      s.sceneMat.uniforms.uGain.value = s.baseGain * (s.isMiss ? 0.9 : 0.57);
+      s.sceneMat.uniforms.uGain.value = s.baseGain * 0.9;
 
       s.bloomMesh.position.copy(s.sceneMesh.position);
       s.bloomMesh.scale.copy(s.sceneMesh.scale);
       s.bloomMesh.visible = bloomMult > 0.005;
       s.bloomMat.uniforms.uProgress.value = p;
-      s.bloomMat.uniforms.uGain.value = s.baseGain * (s.isMiss ? 0.68 : 0.33) * bloomMult;
+      s.bloomMat.uniforms.uGain.value = s.baseGain * 0.68 * bloomMult;
     }
 
     let pCount = 0;
@@ -892,14 +892,14 @@ export class HitVfxSystem {
       f.sceneMesh.scale.set(f.maxWidth * expandX, f.height * squeezeY, 1);
       f.sceneMesh.visible = true;
       f.sceneMat.uniforms.uProgress.value = p;
-      f.sceneMat.uniforms.uGain.value = f.baseGain * 0.32;
+      f.sceneMat.uniforms.uGain.value = f.baseGain * 0.82;
 
       f.bloomMesh.position.copy(f.sceneMesh.position);
       f.bloomMesh.quaternion.copy(f.sceneMesh.quaternion);
       f.bloomMesh.scale.copy(f.sceneMesh.scale);
       f.bloomMesh.visible = bloomMult > 0.005;
       f.bloomMat.uniforms.uProgress.value = p;
-      f.bloomMat.uniforms.uGain.value = f.baseGain * 0.33 * bloomMult;
+      f.bloomMat.uniforms.uGain.value = f.baseGain * 0.92 * bloomMult;
     }
 
     this.activeShockwaves = shCount;
