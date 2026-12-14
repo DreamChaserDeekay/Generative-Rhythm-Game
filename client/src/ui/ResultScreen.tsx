@@ -528,7 +528,20 @@ export function ResultScreen({ request, outcome, settings, onSettingsChange, onR
             <div className="result-top">
               <section className="result-left">
                 <div className="result-hero">
-                  <div className="hero-art">{song ? <SongArt song={song} size={232} fit /> : <Disc size={232} fit />}</div>
+                  <div className="hero-art">
+                    {song ? <SongArt song={song} size={232} fit /> : <Disc size={232} fit />}
+                    {outcome.signature && (
+                      <svg className="result-signature" viewBox="0 0 160 22" role="img" aria-label="이번 연주의 좌우 입력 무늬">
+                        <path d="M8 11H152" stroke="currentColor" strokeOpacity=".38" />
+                        {outcome.signature.map((v, i) => {
+                          const x = 12 + 9 * i;
+                          const h = 1 + 8 * v;
+                          return <path key={i} d={`M${x} ${11 - h}l3 ${h} -3 ${h} -3 -${h}Z`}
+                            fill={i < 8 ? '#70efff' : '#ffcc75'} opacity={v ? 1 : 0.3} />;
+                        })}
+                      </svg>
+                    )}
+                  </div>
                   <div className="result-song">
                     <p className="album">{song?.album ?? ''}</p>
                     <h1 title={meta.title}>{meta.title}</h1>

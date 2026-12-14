@@ -126,6 +126,7 @@ export interface PlaySetup {
 }
 
 export interface PlayOutcome {
+  signature?: number[];
   result: SessionResult;
   /** The chart as played (after the placement option and the practice segment). */
   chart: Chart;
@@ -430,6 +431,8 @@ export class PlayController {
 
     const seed = request.replay?.settings.placementSeed ?? request.placementSeed ?? Math.floor(Math.random() * 2 ** 31);
     this.placementSeed = seed;
+    setup.canvas.dataset.placementSeed = String(seed);
+    setup.canvas.dataset.playRate = String(this.rate);
     const placed = applyPlacement(request.chart, settings.placement, seed);
     this.placement = { ...placed, label: placementLabels[settings.placement] };
     this.chart = this.practice ? segmentOf(placed.chart, this.practice) : placed.chart;
@@ -1594,7 +1597,8 @@ export class PlayController {
           result: { score: result.score, rate: result.rate, maxCombo: result.maxCombo, lamp: result.lamp },
         }
       : null;
-    this.callbacks.onFinish({ result, chart: this.chart, placement: this.placement, practice: this.practice, replay, offsets });
+    const signature = this.settings.stageBackdrop ? this.director?.phrases.signature() : undefined;
+    this.callbacks.onFinish({ result, chart: this.chart, placement: this.placement, practice: this.practice, replay, offsets, signature });
   }
 
   private readonly onSessionEvent = (e: SessionEvent): void => {
@@ -1618,12 +1622,18 @@ export class PlayController {
       this.director?.onCombo(e.combo, e.isBreak, now);
       if (!e.isBreak && e.kind !== 'tail') this.director?.phrases.hit(this.session.notes[e.noteIndex]);
       if (e.isBreak) this.renderer.missEffect(e.lane, now);
+      else if (e.kind === 'tail') this.renderer.releaseEffect(e.lane, now);
       else this.renderer.hitEffect(e.lane, GRADE_COLORS[e.cls] ?? 0xffffff, now, classifyHitGrade(e.percent, false), e.kind !== 'tail' && e.errorMs !== null);
       if (this.stemVoices && !this.setup.request.autoPlay && e.kind !== 'tail' && e.errorMs !== null) {
         // a hit plays its slice of the stem right away; a missed note leaves it silent, and a press
         // judged BREAK sounds like an empty press (the start of its slice over the song)
         const slice = this.stemPlan?.noteSlice[e.noteIndex] ?? null;
-        if (slice !== null && !e.isBreak) this.stemVoices.play(slice, this.engine.ctx.currentTime);
+        if (slice !== null && !e.isBreak) {
+          this.stemVoices.play(slice, this.engine.ctx.currentTime);
+          if (this.settings.stemAttack && this.session.notes[e.noteIndex].src !== 'vocals') {
+            this.engine.playStemAttack(this.settings.hitSoundPack);
+          }
+        }
         else if (slice !== null) this.stemVoices.ghost(slice, this.engine.ctx.currentTime);
       }
     } else if (e.type === 'tick') {

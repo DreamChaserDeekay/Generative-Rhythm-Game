@@ -720,7 +720,7 @@ export class StageBackdropPass {
       trace?.lastStem === 'drums' || trace?.lastStem === 'other' ? attack : 0,
       trace?.lastStem === 'bass' ? attack : 0,
       trace?.lastStem === 'vocals' ? attack : 0,
-      trace && trace.slots.some((v) => v > 0.5) ? attack : 0,
+      trace && trace.holdUntil > (s.songMs ?? 0) ? 1 : 0,
     );
     u.uPulse.value = s.pulse;
     u.uGlow.value = s.glow;

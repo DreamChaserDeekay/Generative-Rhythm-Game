@@ -411,6 +411,41 @@ test('the offset fix of a late play: the song offset changed in play counted, on
 
 const UNSAVED_SONG = 'Demo Groove 138';
 
+test('F6 takes the missed bars into a slowed loop on the same random placement without another score', async ({ page }) => {
+  test.setTimeout(150_000);
+  const errors = trackErrors(page);
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('grg.settings.v1')) localStorage.setItem('grg.settings.v1', JSON.stringify({
+      lastKeyMode: '4K', lastDifficulty: 'NORMAL', placement: 'RANDOM', gaugeType: 'HAZARD',
+      presentation: { '4K': 'focus' },
+    }));
+  });
+  const title = 'Demo Groove 146';
+  const find = async () => ((await (await page.request.get('/api/songs')).json()).songs as { title: string; status: string }[]).find((s) => s.title === title);
+  expect((await page.request.post('/api/songs/demo', { data: { bpm: 146, bars: 8, seed: 14 } })).ok()).toBe(true);
+  await expect.poll(async () => (await find())?.status, { timeout: 60_000 }).toBe('ready');
+  let saves = 0;
+  page.on('request', (q) => { if (q.method() === 'POST' && q.url().endsWith('/api/scores')) saves++; });
+  await page.goto('/');
+  await page.getByTestId('song-item').filter({ hasText: title }).click();
+  await expect(page.getByTestId('chart-level')).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId('hint-enter').click();
+  await settled(page);
+  await expect(page.getByTestId('result-practice')).toBeEnabled();
+  const seed = await page.getByTestId('result-placement').getAttribute('data-seed');
+  expect(seed).toBeTruthy();
+  await page.screenshot({ path: 'test-results/drill-result.png' });
+  await page.keyboard.press('F6');
+  const canvas = page.locator('canvas[data-play-rate="0.85"]');
+  await expect(canvas).toBeVisible({ timeout: 30_000 });
+  await expect(canvas).toHaveAttribute('data-placement-seed', seed!);
+  await expect(canvas).toHaveAttribute('data-stage-fx', 'low');
+  await page.waitForTimeout(14_000);
+  await expect(canvas).toBeVisible();
+  expect(saves).toBe(1);
+  expect(errors).toEqual([]);
+});
+
 test("a play the server could not store: the first Enter or Esc (a pad's B) says so and the second leaves; 다시 저장 stores it and shows the record", async ({ page }) => {
   const errors = trackErrors(page);
   await page.addInitScript(() => {

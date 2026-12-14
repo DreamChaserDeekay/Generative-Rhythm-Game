@@ -898,6 +898,8 @@ export function SettingsScreen({
             help="메뉴에서 커서를 옮기거나 값을 바꾸고, 화면에 들어가고 나올 때 짧은 소리를 냅니다. 크기는 효과음을 따릅니다. 플레이 중에는 나지 않습니다."
           />
           <Toggle {...row} label="타격음" testId="opt-hit-sound" value={settings.hitSound} defaultValue={d.hitSound} onChange={(v) => set('hitSound', v)} help="키를 누를 때 0ms 어택의 타격 효과음을 냅니다(키음이 없는 채보)." />
+          <Toggle {...row} label="스템 키음 어택" testId="opt-stem-attack" value={settings.stemAttack} defaultValue={d.stemAttack}
+            onChange={(v) => set('stemAttack', v)} help="분리한 악기 키음을 맞히면 선택한 타격음을 작게 섞습니다. 보컬에는 적용하지 않으며 동시치기는 한 번만 울립니다." />
           <Choice
             {...row}
             label="타격음 팩"

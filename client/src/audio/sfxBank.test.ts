@@ -226,6 +226,17 @@ describe('Phase 6 SfxBank & audio asset contract', () => {
     expect(env.gains[0].ramps).toContain(0.0001);
   });
 
+  it('plays one subtle stem attack for simultaneous notes', () => {
+    const env = createMockAudioEnv();
+    const bank = new SfxBank(env.ctx, env.out);
+    bank.playStemAttack('arcade');
+    const before = env.gains.length;
+    expect(before).toBeGreaterThan(0);
+    bank.playStemAttack('arcade');
+    expect(env.gains.length).toBe(before);
+    expect(DEFAULT_SETTINGS.stemAttack).toBe(false);
+  });
+
   it('scales simultaneous chord hit taps by 1/sqrt(n) to prevent limiter distortion', () => {
     const env = createMockAudioEnv();
     const bank = new SfxBank(env.ctx, env.out);

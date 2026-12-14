@@ -4314,6 +4314,33 @@ p.hint {
 }
 
 /* the run: the gauge and where a BREAK came, nothing more; the sections under it */
+.result-signature {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  background: linear-gradient(transparent, #080d1cf0 32%);
+  padding-top: 4%;
+  color: white;
+  pointer-events: none;
+}
+
+.run-panel .result-drill {
+  padding: 0 0.65em;
+  min-height: 1.45em;
+  font-size: inherit;
+  color: #8aeaff;
+  font-variant-numeric: tabular-nums;
+  background: #103142;
+  border: 1px solid #36728a;
+}
+
+.run-panel .result-drill:hover,
+.run-panel .result-drill:focus-visible {
+  color: #081322;
+  background: #8aeaff;
+}
+
 .run-panel {
   display: flex;
   flex-direction: column;

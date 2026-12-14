@@ -1032,6 +1032,7 @@ export class TrackRenderer {
   private readonly hits: EffectQuad[] = [];
   /** Per lane, the flash on its judge line at a hit (lineFlash): none under 번쩍임 줄이기, nor on a side lane laid over the keys (sideFlash is its). */
   private readonly lineFlashes: (EffectQuad | null)[] = [];
+  private readonly keyMarks: { mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>; at: number; miss: boolean }[] = [];
   /** Per lane, what shows while a long note is held there (with sparks, a late frame of the burst under them). */
   private readonly holds: EffectQuad[] = [];
   private readonly holdCores: EffectQuad[] = [];
@@ -1933,6 +1934,7 @@ export class TrackRenderer {
     for (const h of this.hits) h.mesh.visible = false;
     for (const f of this.flashes) f.mesh.visible = false;
     for (const f of this.lineFlashes) if (f) f.mesh.visible = false;
+    this.keyMarks.forEach(({ mesh }) => { mesh.visible = false; });
     this.hitVfx.reset();
     this.holdVfx.reset();
     this.judgeRipple.reset();
@@ -2039,6 +2041,29 @@ export class TrackRenderer {
   /** Distinct crimson error shatter & localized glitch ripple when a note is missed/broken. */
   missEffect(lane: number, perfNow: number): void {
     this.hitEffect(lane, MISS_COLOR, perfNow, 'miss');
+    this.keyMark(lane, perfNow, true);
+  }
+
+  releaseEffect(lane: number, perfNow: number): void {
+    this.keyMark(lane, perfNow, false);
+  }
+
+  /** A lane-local error survives a simultaneous MAX on another key. Releases close toward the key centre. */
+  private keyMark(lane: number, at: number, miss: boolean): void {
+    if (this.hit === 'none' || !this.geometry.lanes[lane]) return;
+    let mark = this.keyMarks[lane];
+    if (!mark) {
+      const material = new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false, fog: false });
+      const mesh = new THREE.Mesh(this.flatGeometry, material);
+      mesh.renderOrder = 18;
+      this.scene.add(mesh);
+      mark = this.keyMarks[lane] = { mesh, at, miss };
+    }
+    if (!miss && mark.miss && mark.mesh.visible && at - mark.at < 160) return;
+    mark.at = at;
+    mark.miss = miss;
+    mark.mesh.visible = true;
+    mark.mesh.material.color.setHex(miss ? 0xff4366 : this.laneColors[lane]);
   }
 
   /**
@@ -3389,6 +3414,19 @@ export class TrackRenderer {
   }
 
   private drawHits(perfNow: number): void {
+    this.keyMarks.forEach(({ mesh, at, miss }, lane) => {
+      if (!mesh.visible) return;
+      const p = Math.max(0, (perfNow - at) / (miss ? 340 : 190));
+      if (p >= 1) {
+        mesh.visible = false;
+        return;
+      }
+      const g = this.geometry.lanes[lane];
+      const shrink = miss || this.stillMotion ? 1 : 1 - p * p;
+      mesh.scale.set(Math.min(g.width, 2.4) * (miss ? 0.54 : 0.84) * shrink, 1, 0.095 * this.stretch);
+      mesh.position.set(g.x, 0.07, this.judgeZ + (g.over ? 0.63 : 0.38) * this.stretch);
+      mesh.material.opacity = (this.reducedFlash ? 0.6 : 0.94) * Math.min(1, (1 - p) * 2);
+    });
     for (const h of this.hits) if (h.mesh.visible) this.drawHit(h, perfNow);
     for (const f of this.flashes) if (f.mesh.visible) this.drawSideFlash(f, perfNow);
     for (const f of this.lineFlashes) if (f?.mesh.visible) this.drawLineFlash(f, perfNow);

@@ -10,10 +10,11 @@ export interface PhraseTrace {
   lastHand: -1 | 0 | 1;
   lastStem: StemName | null;
   lastMs: number;
+  holdUntil: number;
 }
 
 function makeTrace(seed: number, previous: Float32Array | null): PhraseTrace {
-  return { seed, slots: new Float32Array(16), previous, lastHand: 0, lastStem: null, lastMs: -Infinity };
+  return { seed, slots: new Float32Array(16), previous, lastHand: 0, lastStem: null, lastMs: -Infinity, holdUntil: -Infinity };
 }
 
 /** Driven only by successful head judgements. Previous phrases are never inferred from future notes. */
@@ -61,6 +62,19 @@ export class PhraseMemory {
     trace.lastHand = hand;
     trace.lastStem = n.src ?? null;
     trace.lastMs = n.t;
+    if (n.endT > n.t) trace.holdUntil = Math.max(trace.holdUntil, n.endT);
+  }
+
+  /** Prefer the last performed reprise over a sparse outro. Snapshot before the next run clears it. */
+  signature(): number[] | undefined {
+    let latest: PhraseTrace | undefined;
+    for (const trace of [...this.traces, this.fallback]) {
+      if (!trace.lastHand) continue;
+      if (!latest || trace.previous || (!latest.previous && trace.lastMs > latest.lastMs)) latest = trace;
+    }
+    if (!latest) return;
+    const previous = latest.previous;
+    return Array.from(latest.slots, (value, i) => Math.max(value, (previous?.[i] ?? 0) * 0.65));
   }
 
   reset(): void {
@@ -69,6 +83,7 @@ export class PhraseMemory {
       t.lastHand = 0;
       t.lastStem = null;
       t.lastMs = -Infinity;
+      t.holdUntil = -Infinity;
     }
   }
 }

@@ -84,6 +84,7 @@ export interface Settings {
   /** All sound off (the song select's 음소거, by Esc 메뉴), the volumes kept for when it is on again. */
   muted: boolean;
   hitSound: boolean;
+  stemAttack: boolean;
   /** 타격음 팩: 5 commercial zero-latency hit sound packs (audio/sfxBank.ts). */
   hitSoundPack: HitSoundPack;
   /** 아나운서 보이스: READY / FEVER / FULL COMBO / ALL PERFECT / CLEAR / TRACK CRASH callouts (default off while procedural fallback assets are shipped). */
@@ -237,6 +238,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sfxVolume: 0.6,
   muted: false,
   hitSound: false,
+  stemAttack: false,
   hitSoundPack: 'arcade',
   announcerVoice: false,
   showErrorMs: true,
@@ -418,6 +420,7 @@ export function sanitizeSettings(raw: Partial<Settings>): Settings {
   s.fxSound = typeof s.fxSound === 'boolean' ? s.fxSound : d.fxSound;
   s.uiSound = typeof s.uiSound === 'boolean' ? s.uiSound : d.uiSound;
   s.hitSoundPack = pick(s.hitSoundPack, HIT_SOUND_PACKS, d.hitSoundPack);
+  s.stemAttack = s.stemAttack === true;
   s.announcerVoice = typeof s.announcerVoice === 'boolean' ? s.announcerVoice : d.announcerVoice;
   s.hitEffectSize = pick(s.hitEffectSize, HIT_EFFECT_SIZES, d.hitEffectSize);
   // side notes are always laid over half the keys (DJMAX's side tracks); lanes of their own are no longer offered

@@ -428,6 +428,7 @@ export class SfxBank {
   private readonly loading = new Map<SfxCueKey, Promise<AudioBuffer | null>>();
   private preloaded = false;
   private lastHitPerfMs = -Infinity;
+  private lastStemTime = -Infinity;
   private chordCount = 0;
   private readonly lastCuePerfMs = new Map<string, number>();
   private activeVoice: { src?: AudioBufferSourceNode; gain: GainNode } | null = null;
@@ -488,6 +489,19 @@ export class SfxBank {
     src.connect(g).connect(out);
     src.start(when);
     return src;
+  }
+
+  /** One quiet attack per chord, independent of menu previews and regular key-down sounds. */
+  playStemAttack(pack: HitSoundPack): void {
+    const now = this.ctx.currentTime;
+    if ((now - this.lastStemTime) * 1000 <= CHORD_WINDOW_MS) return;
+    this.lastStemTime = now;
+    const cue: SfxCueKey = `hit_${pack}`;
+    void this.loadCue(cue);
+    const gain = HIT_GAIN * 0.23;
+    if (!this.playBuffer(cue, this.sfxOut, gain, 1, now)) {
+      scheduleHitPackSynth(this.ctx, this.sfxOut, pack, now, gain);
+    }
   }
 
   /** Play one of the 5 commercial hit sound packs with 0 ms attack & chord headroom scaling. */
