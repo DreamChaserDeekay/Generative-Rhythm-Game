@@ -1623,7 +1623,7 @@ export class PlayController {
       if (!e.isBreak && e.kind !== 'tail') this.director?.phrases.hit(this.session.notes[e.noteIndex]);
       if (e.isBreak) this.renderer.missEffect(e.lane, now);
       else if (e.kind === 'tail') this.renderer.releaseEffect(e.lane, now);
-      else this.renderer.hitEffect(e.lane, GRADE_COLORS[e.cls] ?? 0xffffff, now, classifyHitGrade(e.percent, false), e.kind !== 'tail' && e.errorMs !== null);
+      else this.renderer.hitEffect(e.lane, GRADE_COLORS[e.cls] ?? 0xffffff, now, classifyHitGrade(e.percent, false), e.errorMs !== null);
       if (this.stemVoices && !this.setup.request.autoPlay && e.kind !== 'tail' && e.errorMs !== null) {
         // a hit plays its slice of the stem right away; a missed note leaves it silent, and a press
         // judged BREAK sounds like an empty press (the start of its slice over the song)
