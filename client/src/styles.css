@@ -1681,6 +1681,11 @@ p.hint {
 
 .hud-judge-text,
 .hud-combo-num {
+  /* Let the strokes and glint extend past the glyph box when a note crosses the text. */
+  mask-position: center;
+  mask-clip: no-clip;
+  mask-repeat: no-repeat;
+  mask-size: calc(100% + 128px) calc(100% + 96px);
   -webkit-text-stroke: var(--stroke) var(--hud-outline);
   paint-order: stroke fill;
 }

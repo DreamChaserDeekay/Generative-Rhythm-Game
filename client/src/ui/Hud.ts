@@ -5,6 +5,8 @@ import { emblemUrl } from '../render/emblemTextures';
 import { GAUGE_NAMES } from '../render/gearHud';
 import { classifyHitGrade, type HitGrade } from '../render/hitVfx';
 import type { HudPlane } from '../render/TrackRenderer';
+import { HudOverlap } from '../render/hudOverlap';
+import type { LaneGeom } from '../render/layout';
 import { HUD_FONTS, type HudFont, type HudType } from '../render/skins';
 import { context2d, keepPainted } from '../render/paintCanvas';
 import { activeTrail, noteTrail } from '../render/trail';
@@ -392,6 +394,9 @@ function jacketOf(jacket: HudJacket): HTMLCanvasElement {
  */
 export class Hud {
   private readonly readouts: HTMLElement | null;
+  readonly textOverlap?: HudOverlap;
+  private maskedJudge = 0;
+  private maskedCombo = 0;
   private readonly root: HTMLElement;
   private readonly type: HudType;
   private readonly plane: HTMLElement;
@@ -734,6 +739,7 @@ export class Hud {
     this.toast = q('.hud-toast');
     // Calibration keeps its measured plane layout, including the offset controls.
     this.readouts = info.syncKeys ? null : document.createElement('div');
+    if (this.readouts && !this.still && !this.reducedFlash) this.textOverlap = new HudOverlap();
     if (this.readouts) {
       this.readouts.className = 'hud-readouts';
       this.rateRow.classList.remove('under-judge');
@@ -854,6 +860,19 @@ export class Hud {
     right.style.bottom = Math.max(0, Math.ceil(height - Math.max(foot, right.offsetHeight + 8))) + 'px';
   }
 
+  applyTextOverlap(lanes: readonly LaneGeom[]): void {
+    const layer = this.textOverlap;
+    if (!layer) return;
+    if (layer.judge !== this.maskedJudge) {
+      this.judgeText.style.maskImage = layer.mask(layer.judge, lanes, UNIT);
+      this.maskedJudge = layer.judge;
+    }
+    if (layer.combo !== this.maskedCombo) {
+      this.comboNum.style.maskImage = layer.mask(layer.combo, lanes, UNIT);
+      this.maskedCombo = layer.combo;
+    }
+  }
+
   /**
    * Lays the plane's parts out for the camera's view of the track (on start, resize and a speed,
    * cover or position change): each is sized for the screen where it lies, and drawn longer along
@@ -874,7 +893,7 @@ export class Hud {
     // the judgement and the combo, centred on the track; the judgement no wider than the track
     const j = at(0, -judgeAt, TEXT_ASPECT);
     this.place(this.judgeBox, 0, -judgeAt, `translate(-50%, -50%) scaleY(${j.stretch.toFixed(3)})`);
-    const [fit] = this.measure(this.judgeText, [
+    const [fit, labelHeight] = this.measure(this.judgeText, [
       [this.judgeLabel, 'MAX 100%'],
     ], () => (this.judgeBox.style.fontSize = px(t.size * j.k)));
     const jk = j.k * Math.min(1, (2 * p.halfWidth - 24) / Math.max(1, fit));
@@ -923,6 +942,9 @@ export class Hud {
     this.comboBox.style.setProperty('--stroke', px(t.stroke * c.k));
     this.comboBox.style.setProperty('--label-size', px(16 * c.k));
     this.comboBox.style.setProperty('--label-stroke', px(Math.max(3, t.stroke - 2) * c.k));
+    const judgeHalf = labelHeight * (jk / j.k) * j.stretch / 2;
+    this.textOverlap?.layout(judgeAt + tall * j.stretch / 2 - judgeHalf, judgeHalf,
+      comboAt + 10 * c.k * c.stretch, t.combo * c.k * c.stretch / 2);
 
     this.layDeck(p);
     if (!this.readouts) this.layoutCalibration(p, comboAt, at, px);

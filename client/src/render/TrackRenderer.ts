@@ -10,6 +10,7 @@ import { HitVfxSystem, MISS_COLOR, type HitGrade } from './hitVfx';
 import { HoldVfxSystem, type HoldVfxStats } from './holdVfx';
 import { JudgeRippleFx } from './judgeRippleFx';
 import { ImpactMask } from './impactMask';
+import type { HudOverlap } from './hudOverlap';
 import { CyberStage3D, type CyberStageStats } from './cyberStage';
 import { FxRibbon3D, type FxVisualStats } from './fxRibbon3d';
 import { CinematicFx3D, feverTierOf, type CinematicFxStats, type EndingCinematicState } from './cinematicFx';
@@ -430,6 +431,7 @@ export interface TrackFrame {
   ending?: EndingCinematicState | null;
   /** Stage show + backdrop state fed into the unified HDR post-processing pipeline. */
   post?: PostStageFrame;
+  textOverlap?: HudOverlap;
 }
 
 /** Plane px per track unit of the HUD lying on the track: the approved sheets' px. */
@@ -2970,6 +2972,7 @@ export class TrackRenderer {
 
   private drawNotes(frame: TrackFrame): void {
     const { notes, timeMs, scroll } = frame;
+    frame.textOverlap?.begin();
     const L = this.geometry.length;
     const z = (t: number) => scroll.z(t, timeMs);
     while (this.firstLive < notes.length && isGone(notes[this.firstLive], timeMs)) this.firstLive++;
@@ -3002,6 +3005,7 @@ export class TrackRenderer {
         if (!n.headDone) {
           if (lane.over) this.placeSideTap(lane, z(n.t), color);
           else this.placeNote(lane.x, lane.width, z(n.t), this.laneDepths[n.lane], color, height, kind);
+          if (frame.textOverlap) this.markOverlap(frame.textOverlap, n.lane, this.extent);
         } else if (n.broken && n.t > timeMs - MISSED_VISIBLE_MS) {
           if (lane.over) this.placeSideTap(lane, z(n.t), MISSED_COLOR);
           else this.placeNote(lane.x, lane.width, z(n.t), this.laneDepths[n.lane], MISSED_COLOR, height, kind);
@@ -3016,6 +3020,7 @@ export class TrackRenderer {
       const span = noteSpan(z(n.t), lane.over ? this.sideNoteDepth : this.laneDepths[n.lane], z(n.endT), held ? this.judgeZ : null, this.extent);
       const tailZ = Math.max(-L, span.far);
       if (span.near <= tailZ) continue;
+      if (!n.broken && frame.textOverlap) this.markOverlap(frame.textOverlap, n.lane, span);
       const state = n.broken ? 'missed' : held ? 'held' : 'idle';
       if (lane.over) this.placeSideLong(lane, span.near, tailZ, span.far, n.broken ? MISSED_COLOR : color, state);
       else this.placeLong(lane, span.near, tailZ, span.far, n.broken ? MISSED_COLOR : color, state);
@@ -3026,6 +3031,12 @@ export class TrackRenderer {
     this.endPool.end();
     this.sidePool.end();
     this.sideBodyPool.end();
+  }
+
+  /** Only the visible part can cover a label. Both tap painters populate the shared extent. */
+  private markOverlap(text: HudOverlap, lane: number, span: NoteSpan): void {
+    text.note(lane, (this.judgeZ - Math.min(span.near, this.clipNearWorldZ)) * HUD_UNIT,
+      (this.judgeZ - Math.max(span.far, this.clipFarWorldZ)) * HUD_UNIT);
   }
 
   /** A tap note centred on `z`: where noteSpan puts a long note's ends, so a chord lines up. */

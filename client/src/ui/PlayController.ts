@@ -1275,6 +1275,7 @@ export class PlayController {
           timeMs: 0,
           scroll: this.scroll,
           notes: session.notes,
+          textOverlap: this.hud.textOverlap,
           heldNote: (lane) => (this.trackFailed ? null : this.session.heldNoteIndex(lane)),
           keyDown: (lane) => !this.trackFailed && this.session.isKeyDown(lane),
           barTimes: this.barTimes,
@@ -1342,6 +1343,7 @@ export class PlayController {
         this.postFrame.fx = this.fx && stageMoving ? this.fx.visualAt(songNow) : null;
         track.post = this.postFrame;
         this.renderer.render(track, perfNow);
+        this.hud.applyTextOverlap(this.renderer.geometry.lanes);
         // the HUD lying on the track follows the camera's tilt and zoom
         if (this.renderer.hudVersion !== this.hudVersion) {
           this.hudVersion = this.renderer.hudVersion;

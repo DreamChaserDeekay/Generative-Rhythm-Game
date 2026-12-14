@@ -7,17 +7,27 @@ test('wide gear: level readouts avoid the track and song plate on resize', async
   test.setTimeout(150_000);
   const song = await stageSong(page);
   const width = 1.4;
-  await serveStageCharts(page, song, { noEffects: true });
+  await serveStageCharts(page, song, { noEffects: true, alter: ({ notes }) => {
+    const first = notes.findIndex(n => n.t >= 11_000);
+    const end = notes.findIndex(n => n.t >= 16_000);
+    // A hold crosses the left half of both labels, followed by a rest.
+    notes.splice(first, end - first,
+      { lane: 2, type: 'tap', t: 12_000, beat: 25.6 },
+      { lane: 1, type: 'hold', t: 12_030, beat: 25.664, endT: 13_500, endBeat: 28.8 });
+  } });
   await page.addInitScript((laneWidthScale) => localStorage.setItem('grg.settings.v1', JSON.stringify({
     lastKeyMode: '4K', lastDifficulty: 'HARD', stageFx: 'standard', laneWidthScale, judgeCounter: true, pacemaker: '95',
   })), width);
   await pickStageSong(page, '4K', 'HARD');
   await page.evaluate(async () => {
     const { AudioEngine } = await import('/src/audio/AudioEngine.ts' as string);
-    AudioEngine.prototype.songTimeAtPerf = () => 12_000;
+    AudioEngine.prototype.songTimeAtPerf = () => Number(document.body.dataset.songMs ?? 12_000);
   });
   await autoplay(page);
   await expect(page.locator('.hud.playing-compact .hud-readouts')).toBeVisible({ timeout: 40_000 });
+  const labels = page.locator('.hud-judge-text, .hud-combo-num');
+  const masked = () => labels.evaluateAll(els => els.map(el => getComputedStyle(el).maskImage.includes('linear-gradient')));
+  await expect.poll(masked).toEqual([true, true]);
   const sizes = [[1280, 720], [1024, 768], [960, 540], [1920, 1080]];
   for (const [w, h] of sizes) {
     await page.setViewportSize({ width: w, height: h });
@@ -49,4 +59,6 @@ test('wide gear: level readouts avoid the track and song plate on resize', async
     expect.soft(stats.rate).toBeGreaterThanOrEqual(14);
     expect.soft(stats.maxCombo).toBeGreaterThanOrEqual(14);
   }
+  await page.evaluate(() => { document.body.dataset.songMs = '14000'; });
+  await expect.poll(masked).toEqual([false, false]);
 });
