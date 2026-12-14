@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { StemName } from '../engine/types';
 import { SparkField } from './sparkField';
 import type { ImpactMask } from './impactMask';
 import type { VfxTextureSet } from './vfxTextures';
@@ -22,6 +23,174 @@ import type { VfxTextureSet } from './vfxTextures';
  */
 
 export type HitGrade = 'max100' | 'max90' | 'good' | 'miss';
+
+/**
+ * Six musical instrument voices derived from separated stem source + genre material (Phase 3).
+ * Lane color stays strictly preserved for sight-reading; only impact geometry, spark ballistics,
+ * outer rim tinting, and rail swell adapt to the instrument being played.
+ */
+export type InstrumentVoice = 'default' | 'drums' | 'bass' | 'piano' | 'guitar' | 'synth' | 'vocals';
+
+export interface InstrumentVfxMod {
+  voice: InstrumentVoice;
+  /** Shader mode uniform passed to shockwave & pillar shaders (0 = classic balanced). */
+  shaderMode: number;
+  shockRadiusMul: number;
+  shockMsMul: number;
+  shockGainMul: number;
+  pillarHeightMul: number;
+  pillarMsMul: number;
+  flareWidthMul: number;
+  flareHeightMul: number;
+  sparkSpeedMul: number;
+  sparkLifeMul: number;
+  sparkGravityMul: number;
+  sparkUpBiasMul: number;
+  sparkSizeMul: number;
+  /** Subtle harmonic accent blended only into outer shock/spark rim (never overrides lane identity). */
+  accentHex: number;
+  accentMix: number;
+}
+
+export const INSTRUMENT_VFX_MODS: Readonly<Record<InstrumentVoice, InstrumentVfxMod>> = {
+  default: {
+    voice: 'default',
+    shaderMode: 0,
+    shockRadiusMul: 1,
+    shockMsMul: 1,
+    shockGainMul: 1,
+    pillarHeightMul: 1,
+    pillarMsMul: 1,
+    flareWidthMul: 1,
+    flareHeightMul: 1,
+    sparkSpeedMul: 1,
+    sparkLifeMul: 1,
+    sparkGravityMul: 1,
+    sparkUpBiasMul: 1,
+    sparkSizeMul: 1,
+    accentHex: 0xffffff,
+    accentMix: 0,
+  },
+  drums: {
+    voice: 'drums',
+    shaderMode: 1,
+    shockRadiusMul: 0.96,
+    shockMsMul: 0.84,
+    shockGainMul: 1.0,
+    pillarHeightMul: 0.94,
+    pillarMsMul: 0.86,
+    flareWidthMul: 0.96,
+    flareHeightMul: 0.9,
+    sparkSpeedMul: 1.24,
+    sparkLifeMul: 0.78,
+    sparkGravityMul: 1.26,
+    sparkUpBiasMul: 1.12,
+    sparkSizeMul: 0.92,
+    accentHex: 0xffe49e,
+    accentMix: 0.14,
+  },
+  bass: {
+    voice: 'bass',
+    shaderMode: 2,
+    shockRadiusMul: 1.12,
+    shockMsMul: 1.12,
+    shockGainMul: 0.96,
+    pillarHeightMul: 0.76,
+    pillarMsMul: 1.08,
+    flareWidthMul: 1.08,
+    flareHeightMul: 1.02,
+    sparkSpeedMul: 0.74,
+    sparkLifeMul: 1.14,
+    sparkGravityMul: 0.76,
+    sparkUpBiasMul: 0.66,
+    sparkSizeMul: 1.12,
+    accentHex: 0x6284ff,
+    accentMix: 0.16,
+  },
+  piano: {
+    voice: 'piano',
+    shaderMode: 3,
+    shockRadiusMul: 1.06,
+    shockMsMul: 1.18,
+    shockGainMul: 0.86,
+    pillarHeightMul: 0.88,
+    pillarMsMul: 1.16,
+    flareWidthMul: 0.92,
+    flareHeightMul: 0.86,
+    sparkSpeedMul: 0.68,
+    sparkLifeMul: 1.28,
+    sparkGravityMul: 0.52,
+    sparkUpBiasMul: 0.78,
+    sparkSizeMul: 0.94,
+    accentHex: 0xdcf4ff,
+    accentMix: 0.2,
+  },
+  guitar: {
+    voice: 'guitar',
+    shaderMode: 4,
+    shockRadiusMul: 0.94,
+    shockMsMul: 0.88,
+    shockGainMul: 0.98,
+    pillarHeightMul: 1.02,
+    pillarMsMul: 0.88,
+    flareWidthMul: 1.12,
+    flareHeightMul: 0.78,
+    sparkSpeedMul: 1.22,
+    sparkLifeMul: 0.84,
+    sparkGravityMul: 1.12,
+    sparkUpBiasMul: 1.08,
+    sparkSizeMul: 0.88,
+    accentHex: 0xffb366,
+    accentMix: 0.16,
+  },
+  synth: {
+    voice: 'synth',
+    shaderMode: 5,
+    shockRadiusMul: 1.04,
+    shockMsMul: 1.05,
+    shockGainMul: 0.98,
+    pillarHeightMul: 1.02,
+    pillarMsMul: 1.06,
+    flareWidthMul: 1.04,
+    flareHeightMul: 0.96,
+    sparkSpeedMul: 1.04,
+    sparkLifeMul: 1.08,
+    sparkGravityMul: 0.82,
+    sparkUpBiasMul: 1.04,
+    sparkSizeMul: 1.0,
+    accentHex: 0x9ef4ff,
+    accentMix: 0.16,
+  },
+  vocals: {
+    voice: 'vocals',
+    shaderMode: 6,
+    shockRadiusMul: 1.05,
+    shockMsMul: 1.15,
+    shockGainMul: 0.84,
+    pillarHeightMul: 0.84,
+    pillarMsMul: 1.14,
+    flareWidthMul: 0.96,
+    flareHeightMul: 0.94,
+    sparkSpeedMul: 0.7,
+    sparkLifeMul: 1.24,
+    sparkGravityMul: 0.48,
+    sparkUpBiasMul: 0.82,
+    sparkSizeMul: 1.02,
+    accentHex: 0xffb6e6,
+    accentMix: 0.22,
+  },
+};
+
+/** Resolves a chart note's separated stem + song stage material into one of 6 distinct instrument VFX voices. */
+export function resolveInstrumentVoice(stem?: StemName | null, material?: string | null): InstrumentVoice {
+  if (!stem) return 'default';
+  if (stem === 'drums') return 'drums';
+  if (stem === 'bass') return 'bass';
+  if (stem === 'vocals') return 'vocals';
+  if (material === 'water' || material === 'brass' || material === 'silk') return 'piano';
+  if (material === 'metal') return 'guitar';
+  return 'synth';
+}
 
 export interface HitGradeVfxProfile {
   grade: HitGrade;
@@ -238,6 +407,7 @@ uniform vec3 uColor;
 uniform float uProgress;
 uniform float uGain;
 uniform float uMiss;
+uniform float uInstMode;
 uniform float uOutputSrgb;
 out vec4 outColor;
 
@@ -263,6 +433,49 @@ void main() {
   float halo = ringSample.g * (0.65 + 0.5 * noiseSample.r);
   float rays = ringSample.b * (0.5 + 0.7 * noiseSample.g);
 
+  // Instrument-specific ring morphology (Phase 3): uInstMode 0 keeps exact baseline geometry
+  vec3 instTint = uColor;
+  if (uMiss <= 0.5 && uInstMode > 0.5) {
+    float radAngle = atan(d.y, d.x);
+    if (uInstMode < 1.5) {
+      // 1 = drums: crisp faceted percussive micro-shards
+      float shard = 0.65 + 0.55 * pow(abs(cos(radAngle * 6.0)), 3.0);
+      core *= shard;
+      rays *= 1.35 * shard;
+      halo *= 0.72;
+    } else if (uInstMode < 2.5) {
+      // 2 = bass: deep double sub-pressure wave crest
+      float subWave = 0.60 + 0.55 * (0.5 + 0.5 * sin(r * 13.0 - uProgress * 6.5));
+      halo *= 1.25 * subWave;
+      core *= 0.88 + 0.22 * subWave;
+    } else if (uInstMode < 3.5) {
+      // 3 = piano: delicate translucent concentric water/glass ripples
+      float ripple = 0.5 + 0.5 * sin(r * 22.0 - uProgress * 9.0);
+      float fineRing = exp(-pow((r - (0.35 + 0.52 * uProgress)) * 10.0, 2.0));
+      core = core * 0.68 + fineRing * 0.62;
+      halo *= 0.85 + 0.30 * ripple;
+      rays *= 0.55;
+    } else if (uInstMode < 4.5) {
+      // 4 = guitar: sharp crossed riff slash accents
+      float slash = pow(abs(cos(radAngle * 2.0 - 0.65)), 6.0);
+      core *= 0.82 + 0.45 * slash;
+      rays *= 0.75 + 0.85 * slash;
+      halo *= 0.76;
+    } else if (uInstMode < 5.5) {
+      // 5 = synth: fluid organic harmonic waveform ring
+      float fluid = 0.75 + 0.38 * sin(radAngle * 3.0 + r * 7.5 - uProgress * 8.0);
+      core *= fluid;
+      halo *= 0.90 + 0.25 * fluid;
+    } else {
+      // 6 = vocals: velvety aurora halo with gentle harmonic color shift
+      float breath = 0.5 + 0.5 * sin(radAngle * 2.0 - uProgress * 3.2);
+      core *= 0.76;
+      halo *= 1.18 * (0.82 + 0.24 * breath);
+      rays *= 0.50;
+      instTint = mix(uColor, vec3(1.0, 0.78, 0.94), 0.22 * breath);
+    }
+  }
+
   // On MISS: crisp fractured crimson warning ring with angular glitch breaks
   if (uMiss > 0.5) {
     float glitch = step(0.28, fract(ang * 14.0 + uProgress * 1.5)) * (0.65 + 0.35 * noiseSample.b);
@@ -274,7 +487,7 @@ void main() {
   float shape = (core * 1.15 + halo * 0.55 + rays * 0.42) * fade;
   if (shape <= 0.004) discard;
 
-  vec3 tinted = mix(uColor, vec3(1.0), clamp(core * (1.0 - uMiss) * 0.40 * (1.0 - uProgress), 0.0, 0.78));
+  vec3 tinted = mix(instTint, vec3(1.0), clamp(core * (1.0 - uMiss) * 0.40 * (1.0 - uProgress), 0.0, 0.78));
   vec3 lit = tinted * (shape * uGain);
   if (uOutputSrgb > 0.5) {
     vec3 s = linearToSrgb(lit);
@@ -449,6 +662,7 @@ export class HitVfxSystem {
   private readonly sizeScale: number;
   private readonly enabled: boolean;
   private readonly colorScratch = new THREE.Color();
+  private readonly accentScratch = new THREE.Color();
 
   private shockCursor = 0;
   private pillarCursor = 0;
@@ -457,6 +671,7 @@ export class HitVfxSystem {
 
   /** Telemetry counters for E2E & unit verification. */
   lastGrade: HitGrade | '' = '';
+  lastInstrument: InstrumentVoice = 'default';
   lastChordCount = 0;
   activePillars = 0;
   activeShockwaves = 0;
@@ -507,6 +722,7 @@ export class HitVfxSystem {
         uProgress: { value: 0 },
         uGain: { value: 1 },
         uMiss: { value: 0 },
+        uInstMode: { value: 0 },
         uOutputSrgb: { value: 1 },
       });
       const bMat = makeMat(SHOCKWAVE_FRAGMENT, {
@@ -516,6 +732,7 @@ export class HitVfxSystem {
         uProgress: { value: 0 },
         uGain: { value: 1 },
         uMiss: { value: 0 },
+        uInstMode: { value: 0 },
         uOutputSrgb: { value: 0 },
       });
       const sMesh = new THREE.Mesh(this.shockGeo, sMat);
@@ -643,8 +860,8 @@ export class HitVfxSystem {
   }
 
   /**
-   * Triggers 3D volumetric hit feedback differentiated by judgement tier & simultaneous chord size.
-   * Returns `{ grade, chordCount, rippleStrength }` so JudgeRippleFx stays synchronized.
+   * Triggers 3D volumetric hit feedback differentiated by judgement tier, chord size, and musical instrument voice.
+   * Returns `{ grade, chordCount, rippleStrength, tint, instrument }` so JudgeRippleFx & rails stay synchronized.
    */
   trigger(
     lane: number,
@@ -656,34 +873,55 @@ export class HitVfxSystem {
     grade: HitGrade,
     perfNow: number,
     lowQuality: boolean,
-  ): { grade: HitGrade; chordCount: number; rippleStrength: number; tint: number } {
+    instrument: InstrumentVoice = 'default',
+  ): { grade: HitGrade; chordCount: number; rippleStrength: number; tint: number; instrument: InstrumentVoice } {
     const profile = GRADE_VFX_PROFILES[grade];
-    const tint = grade === 'miss' ? MISS_COLOR : color;
-    if (!this.enabled) return { grade, chordCount: 1, rippleStrength: 0, tint };
+    const mod = grade === 'miss' ? INSTRUMENT_VFX_MODS.default : INSTRUMENT_VFX_MODS[instrument];
+    let tint = grade === 'miss' ? MISS_COLOR : color;
+    if (grade !== 'miss' && mod.accentMix > 0) {
+      this.colorScratch.setHex(color);
+      this.accentScratch.setHex(mod.accentHex);
+      this.colorScratch.lerp(this.accentScratch, mod.accentMix);
+      tint = this.colorScratch.getHex();
+    }
+    if (!this.enabled) return { grade, chordCount: 1, rippleStrength: 0, tint, instrument: mod.voice };
 
     const chord = grade === 'miss' ? { count: 1, minX: laneX, maxX: laneX, centerX: laneX, span: 0 } : this.chords.record(lane, laneX, perfNow);
     const chordBoost = chord.count >= 3 ? 1.32 : chord.count === 2 ? 1.16 : 1.0;
     const sz = this.sizeScale;
 
     this.lastGrade = grade;
+    this.lastInstrument = mod.voice;
     this.lastChordCount = chord.count;
 
     // 1) 3D Floor Shockwave Ring (expands UNDER falling notes; compact & calm under reducedFlash)
     const shockScale = this.reducedFlash ? 0.68 : chord.count >= 2 ? 1.08 : 1.0;
-    const shockGain = profile.shockGain * (this.reducedFlash ? 0.26 : 1.0);
-    const shockDur = Math.round(profile.shockMs * (this.reducedFlash ? 0.8 : 1.0));
-    this.spawnShock(lane, laneX, judgeZ, laneWidth * profile.shockRadius * sz * shockScale, shockDur, tint, shockGain, grade === 'miss', perfNow);
+    const shockGain = profile.shockGain * mod.shockGainMul * (this.reducedFlash ? 0.26 : 1.0);
+    const shockDur = Math.round(profile.shockMs * mod.shockMsMul * (this.reducedFlash ? 0.8 : 1.0));
+    this.spawnShock(
+      lane,
+      laneX,
+      judgeZ,
+      laneWidth * profile.shockRadius * mod.shockRadiusMul * sz * shockScale,
+      shockDur,
+      tint,
+      shockGain,
+      grade === 'miss',
+      mod.shaderMode,
+      perfNow,
+    );
 
     // 2) Vertical 3D Volumetric Light Pillar (MAX 100% / MAX 90% only; disabled under reducedFlash for WCAG 2.3.1 margin)
     if (profile.pillarHeight > 0 && !this.reducedFlash) {
-      const pHeight = profile.pillarHeight * sz * (chord.count >= 2 ? 1.08 : 1);
-      this.spawnPillar(lane, laneX, judgeZ, laneWidth * 0.9 * Math.min(sz, 1.12), pHeight, profile.pillarMs, tint, profile.pillarGain, perfNow);
+      const pHeight = profile.pillarHeight * mod.pillarHeightMul * sz * (chord.count >= 2 ? 1.08 : 1);
+      const pDur = Math.round(profile.pillarMs * mod.pillarMsMul);
+      this.spawnPillar(lane, laneX, judgeZ, laneWidth * 0.9 * Math.min(sz, 1.12), pHeight, pDur, tint, profile.pillarGain, perfNow);
     }
 
     // 3) Anamorphic Horizontal Lens Flare (clamped to track width; disabled under reducedFlash for WCAG 2.3.1 margin)
     if (profile.flareWidth > 0 && !this.reducedFlash) {
-      const maxSingleW = Math.min(trackWidth * 1.12, laneWidth * profile.flareWidth) * sz;
-      this.spawnFlare(lane, laneX, judgeZ, maxSingleW, profile.flareHeight * sz, profile.flareMs, tint, profile.flareGain, perfNow);
+      const maxSingleW = Math.min(trackWidth * 1.12, laneWidth * profile.flareWidth * mod.flareWidthMul) * sz;
+      this.spawnFlare(lane, laneX, judgeZ, maxSingleW, profile.flareHeight * mod.flareHeightMul * sz, profile.flareMs, tint, profile.flareGain, perfNow);
       if (chord.count >= 2) {
         // Track-framed synchronized chord bridge flare spanning across all simultaneously struck lanes
         const bridgeW = Math.min(trackWidth * 1.16, chord.span + laneWidth * 1.8) * sz;
@@ -717,14 +955,14 @@ export class HitVfxSystem {
       count: sparkCount,
       color: tint,
       coreMix: profile.coreMix,
-      speedMin: profile.sparkSpeedMin * (chord.count >= 2 ? 1.08 : 1),
-      speedMax: profile.sparkSpeedMax * (chord.count >= 2 ? 1.12 : 1),
-      upBias: profile.sparkUpBias,
+      speedMin: profile.sparkSpeedMin * mod.sparkSpeedMul * (chord.count >= 2 ? 1.08 : 1),
+      speedMax: profile.sparkSpeedMax * mod.sparkSpeedMul * (chord.count >= 2 ? 1.12 : 1),
+      upBias: profile.sparkUpBias * mod.sparkUpBiasMul,
       spreadX: laneWidth * 0.72,
-      lifeMin: profile.sparkLifeMin,
-      lifeMax: profile.sparkLifeMax,
-      size: profile.sparkSize * sz * (this.reducedFlash ? 0.72 : 1),
-      gravity: profile.sparkGravity,
+      lifeMin: profile.sparkLifeMin * mod.sparkLifeMul,
+      lifeMax: profile.sparkLifeMax * mod.sparkLifeMul,
+      size: profile.sparkSize * mod.sparkSizeMul * sz * (this.reducedFlash ? 0.72 : 1),
+      gravity: profile.sparkGravity * mod.sparkGravityMul,
       nowSec: perfNow / 1000,
     });
 
@@ -733,6 +971,7 @@ export class HitVfxSystem {
       chordCount: chord.count,
       rippleStrength: Math.min(1.25, profile.rippleStrength * chordBoost * (this.reducedFlash ? 0.22 : 1)),
       tint,
+      instrument: mod.voice,
     };
   }
 
@@ -758,7 +997,18 @@ export class HitVfxSystem {
     });
   }
 
-  private spawnShock(lane: number, x: number, z: number, maxRadius: number, durMs: number, color: number, gain: number, isMiss: boolean, perfNow: number): void {
+  private spawnShock(
+    lane: number,
+    x: number,
+    z: number,
+    maxRadius: number,
+    durMs: number,
+    color: number,
+    gain: number,
+    isMiss: boolean,
+    instMode: number,
+    perfNow: number,
+  ): void {
     const s = this.shocks[this.shockCursor];
     this.shockCursor = (this.shockCursor + 1) % this.shocks.length;
     s.startMs = perfNow;
@@ -775,6 +1025,8 @@ export class HitVfxSystem {
     s.bloomMat.uniforms.uColor.value.copy(this.colorScratch);
     s.sceneMat.uniforms.uMiss.value = isMiss ? 1 : 0;
     s.bloomMat.uniforms.uMiss.value = isMiss ? 1 : 0;
+    s.sceneMat.uniforms.uInstMode.value = instMode;
+    s.bloomMat.uniforms.uInstMode.value = instMode;
   }
 
   private spawnPillar(lane: number, x: number, z: number, width: number, maxHeight: number, durMs: number, color: number, gain: number, perfNow: number): void {
@@ -950,6 +1202,7 @@ export class HitVfxSystem {
     this.activePillars = 0;
     this.activeFlares = 0;
     this.lastGrade = '';
+    this.lastInstrument = 'default';
     this.lastChordCount = 0;
   }
 

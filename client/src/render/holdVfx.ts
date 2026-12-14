@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ImpactMask } from './impactMask';
 import type { VfxTextureSet } from './vfxTextures';
 
 /**
@@ -33,7 +34,9 @@ export interface HoldLaneSlotSpec {
 export interface HoldVfxStats {
   activeHolds: number;
   activeColumns: number;
+  activeReleases: number;
   totalTicks: number;
+  totalReleases: number;
   lastTickLane: number;
 }
 
@@ -87,6 +90,7 @@ const VORTEX_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uGain;
   uniform float uTick;
+  uniform float uRelease;
   varying vec2 vUv;
 
   void main() {
@@ -96,6 +100,25 @@ const VORTEX_FRAG = /* glsl */ `
     if (r > 1.0) discard;
 
     float ang = atan(p.y, p.x);
+
+    // Phase 3: Clean geometric fold-in dissolve when a long note finishes cleanly
+    if (uRelease > 0.001) {
+      float rel = clamp(uRelease, 0.0, 1.0);
+      float ease = 1.0 - pow(1.0 - rel, 2.6);
+      float foldR = mix(0.68, 0.14, ease);
+      float ring = exp(-pow((r - foldR) * 8.5, 2.0));
+      // 4-point diamond fold petals converging toward the lane key center
+      float diamond = abs(p.x) + abs(p.y);
+      float petal = exp(-pow((diamond - mix(0.76, 0.18, ease)) * 9.5, 2.0)) * 0.72;
+      float coreSpark = exp(-r * r * 18.0) * smoothstep(0.15, 0.75, rel) * (1.0 - rel) * 0.85;
+      float fade = (1.0 - smoothstep(0.55, 1.0, rel)) * smoothstep(1.0, 0.78, r);
+      float energy = (ring + petal + coreSpark) * fade * uGain;
+      if (energy <= 0.004) discard;
+      vec3 col = mix(uColor, vec3(1.0), clamp(coreSpark * 0.65 + petal * 0.35, 0.0, 0.82));
+      gl_FragColor = vec4(col * energy, clamp(energy, 0.0, 1.0));
+      return;
+    }
+
     // Counter-rotating helical plasma spiral arms + caustic noise
     float spiralA = 0.5 + 0.5 * sin(ang * 3.0 + r * 9.5 - uTime * 6.5);
     float spiralB = 0.5 + 0.5 * sin(ang * 5.0 - r * 7.0 + uTime * 4.2);
@@ -184,6 +207,7 @@ interface HoldSlot {
   color: THREE.Color;
   env: number;
   tickStartMs: number;
+  releaseStartMs: number;
   ringScene: THREE.Mesh;
   ringBloom: THREE.Mesh;
   ringSceneMat: THREE.ShaderMaterial;
@@ -195,6 +219,7 @@ interface HoldSlot {
 }
 
 const TICK_DUR_MS = 220;
+const RELEASE_DUR_MS = 180;
 
 export class HoldVfxSystem {
   private readonly slots: HoldSlot[] = [];
@@ -207,7 +232,9 @@ export class HoldVfxSystem {
   private lastPerfMs = -1;
   private activeHolds = 0;
   private activeColumns = 0;
+  private activeReleases = 0;
   private totalTicks = 0;
+  private totalReleases = 0;
   private lastTickLane = -1;
 
   constructor(
@@ -238,6 +265,7 @@ export class HoldVfxSystem {
           uTime: { value: 0 },
           uGain: { value: 0 },
           uTick: { value: 0 },
+          uRelease: { value: 0 },
         },
         transparent: true,
         blending: THREE.AdditiveBlending,
@@ -298,6 +326,7 @@ export class HoldVfxSystem {
         color,
         env: 0,
         tickStartMs: -1e9,
+        releaseStartMs: -1e9,
         ringScene,
         ringBloom,
         ringSceneMat,
@@ -314,7 +343,9 @@ export class HoldVfxSystem {
     return {
       activeHolds: this.activeHolds,
       activeColumns: this.activeColumns,
+      activeReleases: this.activeReleases,
       totalTicks: this.totalTicks,
+      totalReleases: this.totalReleases,
       lastTickLane: this.lastTickLane,
     };
   }
@@ -349,6 +380,16 @@ export class HoldVfxSystem {
     this.lastTickLane = lane;
   }
 
+  /** Launches a crisp 180ms geometric fold-in dissolve when a long note ends cleanly (suppressed under still/reducedFlash). */
+  triggerRelease(lane: number, perfNow: number): void {
+    if (this.sizeScale <= 0 || this.still || this.reducedFlash) return;
+    const slot = this.slots.find((s) => s.lane === lane);
+    if (!slot) return;
+    slot.releaseStartMs = perfNow;
+    slot.env = 0;
+    this.totalReleases++;
+  }
+
   update(
     isHeld: (lane: number) => boolean,
     judgeZ: number,
@@ -358,6 +399,7 @@ export class HoldVfxSystem {
     bloomEnabled: boolean,
     bloomScale: number,
     feverLevel: number,
+    mask?: ImpactMask,
   ): void {
     const profile = computeHoldVfxProfile(this.sizeScale, this.still, this.reducedFlash, feverLevel);
     if (profile.ringGain <= 0.001) {
@@ -382,9 +424,11 @@ export class HoldVfxSystem {
     const bloomMult = bloomEnabled ? Math.max(0, bloomScale) : 0;
     let holds = 0;
     let cols = 0;
+    let releases = 0;
 
     for (const s of this.slots) {
       const held = isHeld(s.lane);
+      if (held) s.releaseStartMs = -1e9;
       if (!moving || this.still) {
         s.env = held ? 1 : 0;
       } else {
@@ -394,9 +438,45 @@ export class HoldVfxSystem {
         if (s.env < 0.01 && !held) s.env = 0;
       }
 
-      if (s.env <= 0.01) {
+      const relP = !held && !this.still && !this.reducedFlash && moving ? (perfNow - s.releaseStartMs) / RELEASE_DUR_MS : -1;
+      const relActive = relP >= 0 && relP < 1;
+
+      if (s.env <= 0.01 && !relActive) {
         s.ringScene.visible = false;
         s.ringBloom.visible = false;
+        s.colScene.visible = false;
+        s.colBloom.visible = false;
+        continue;
+      }
+
+      // Clean fold-in release ring: shrinks tightly toward lane center & respects oncoming ImpactMask so next-note contrast stays >= 8:1
+      if (!held && relActive) {
+        releases++;
+        const rp = mask?.impact[s.lane] ?? 0;
+        const foldShrink = 1 - 0.62 * (1 - (1 - relP) ** 2);
+        const diamW = (s.over ? s.width * 0.68 : s.width * 1.18) * this.sizeScale * foldShrink;
+        const diamZ = (s.over ? 0.72 : s.width * 0.78 * stretch) * this.sizeScale * foldShrink;
+        const relGain = profile.ringGain * 0.78 * (1 - 0.88 * rp) * (s.over ? 0.72 : 1.0);
+
+        s.ringScene.position.set(s.x, 0.026, judgeZ);
+        s.ringScene.scale.set(diamW, 1, diamZ);
+        s.ringScene.visible = relGain > 0.01;
+        s.ringSceneMat.uniforms.uTime.value = this.timeSec;
+        s.ringSceneMat.uniforms.uGain.value = relGain;
+        s.ringSceneMat.uniforms.uTick.value = 0;
+        s.ringSceneMat.uniforms.uRelease.value = Math.max(0.002, relP);
+
+        const relBloomVis = bloomMult > 0.005 && !this.reducedFlash && relGain > 0.02 && rp < 0.5;
+        s.ringBloom.position.copy(s.ringScene.position);
+        s.ringBloom.scale.copy(s.ringScene.scale);
+        s.ringBloom.visible = relBloomVis;
+        if (relBloomVis) {
+          s.ringBloomMat.uniforms.uTime.value = this.timeSec;
+          s.ringBloomMat.uniforms.uGain.value = relGain * 0.42 * bloomMult;
+          s.ringBloomMat.uniforms.uTick.value = 0;
+          s.ringBloomMat.uniforms.uRelease.value = Math.max(0.002, relP);
+        }
+
         s.colScene.visible = false;
         s.colBloom.visible = false;
         continue;
@@ -418,6 +498,7 @@ export class HoldVfxSystem {
       s.ringSceneMat.uniforms.uTime.value = this.timeSec;
       s.ringSceneMat.uniforms.uGain.value = ringGain;
       s.ringSceneMat.uniforms.uTick.value = tickKick;
+      s.ringSceneMat.uniforms.uRelease.value = 0;
 
       const ringBloomVis = bloomMult > 0.005 && !this.reducedFlash;
       s.ringBloom.position.copy(s.ringScene.position);
@@ -427,6 +508,7 @@ export class HoldVfxSystem {
         s.ringBloomMat.uniforms.uTime.value = this.timeSec;
         s.ringBloomMat.uniforms.uGain.value = ringGain * 0.62 * bloomMult;
         s.ringBloomMat.uniforms.uTick.value = tickKick;
+        s.ringBloomMat.uniforms.uRelease.value = 0;
       }
 
       // 2) 3D Vertical Helical Energy Column (disabled in still / reducedFlash)
@@ -460,6 +542,7 @@ export class HoldVfxSystem {
 
     this.activeHolds = holds;
     this.activeColumns = cols;
+    this.activeReleases = releases;
   }
 
   private hideAll(): void {
@@ -472,14 +555,19 @@ export class HoldVfxSystem {
     }
     this.activeHolds = 0;
     this.activeColumns = 0;
+    this.activeReleases = 0;
   }
 
   reset(): void {
     this.hideAll();
-    for (const s of this.slots) s.tickStartMs = -1e9;
+    for (const s of this.slots) {
+      s.tickStartMs = -1e9;
+      s.releaseStartMs = -1e9;
+    }
     this.timeSec = 0;
     this.lastPerfMs = -1;
     this.totalTicks = 0;
+    this.totalReleases = 0;
     this.lastTickLane = -1;
   }
 

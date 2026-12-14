@@ -26,7 +26,7 @@ import { laneTakes, playActionsOf, type PlayAction } from '../input/playKeys';
 import { CameraFx, type CameraPoseFx } from '../render/cameraFx';
 import { comboMilestoneReached, type EndingCinematicKind, type EndingCinematicState } from '../render/cinematicFx';
 import { guard } from '../render/frameWatch';
-import { classifyHitGrade } from '../render/hitVfx';
+import { classifyHitGrade, resolveInstrumentVoice } from '../render/hitVfx';
 import { hexString } from '../render/noteColors';
 import { GRADE_COLORS } from '../render/palette';
 import type { SkinArt } from '../render/skinArt';
@@ -51,6 +51,7 @@ import {
 } from '../render/stageFx';
 import { hudTypeFor } from '../render/gearHud';
 import { StageDirector } from '../stage/director';
+import { materialOf, materials } from '../stage/jacketForm';
 import {
   fallbackStageScript,
   restStageDirective,
@@ -1341,6 +1342,9 @@ export class PlayController {
           this.postFrame.directive = null;
         }
         this.postFrame.fx = this.fx && stageMoving ? this.fx.visualAt(songNow) : null;
+        this.postFrame.materialIndex = materials.indexOf(
+          materialOf(this.setup.request.song?.genre, this.director?.visualProfile ?? 'electronic_cyber'),
+        );
         track.post = this.postFrame;
         this.renderer.render(track, perfNow);
         this.hud.applyTextOverlap(this.renderer.geometry.lanes);
@@ -1625,7 +1629,11 @@ export class PlayController {
       if (!e.isBreak && e.kind !== 'tail') this.director?.phrases.hit(this.session.notes[e.noteIndex]);
       if (e.isBreak) this.renderer.missEffect(e.lane, now);
       else if (e.kind === 'tail') this.renderer.releaseEffect(e.lane, now);
-      else this.renderer.hitEffect(e.lane, GRADE_COLORS[e.cls] ?? 0xffffff, now, classifyHitGrade(e.percent, false), e.errorMs !== null);
+      else {
+        const mat = materialOf(this.setup.request.song?.genre, this.director?.visualProfile ?? 'electronic_cyber');
+        const inst = resolveInstrumentVoice(this.session.notes[e.noteIndex]?.src, mat);
+        this.renderer.hitEffect(e.lane, GRADE_COLORS[e.cls] ?? 0xffffff, now, classifyHitGrade(e.percent, false), e.errorMs !== null, inst);
+      }
       if (this.stemVoices && !this.setup.request.autoPlay && e.kind !== 'tail' && e.errorMs !== null) {
         // a hit plays its slice of the stem right away; a missed note leaves it silent, and a press
         // judged BREAK sounds like an empty press (the start of its slice over the song)
