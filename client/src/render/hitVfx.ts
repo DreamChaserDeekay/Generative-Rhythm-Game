@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SparkField } from './sparkField';
+import type { ImpactMask } from './impactMask';
 import type { VfxTextureSet } from './vfxTextures';
 
 /**
@@ -378,6 +379,7 @@ void main() {
 }`;
 
 interface ShockSlot {
+  lane: number;
   sceneMesh: THREE.Mesh;
   bloomMesh: THREE.Mesh;
   sceneMat: THREE.RawShaderMaterial;
@@ -393,6 +395,7 @@ interface ShockSlot {
 }
 
 interface PillarSlot {
+  lane: number;
   sceneMesh: THREE.Mesh;
   bloomMesh: THREE.Mesh;
   sceneMat: THREE.RawShaderMaterial;
@@ -408,6 +411,7 @@ interface PillarSlot {
 }
 
 interface FlareSlot {
+  lane: number;
   sceneMesh: THREE.Mesh;
   bloomMesh: THREE.Mesh;
   sceneMat: THREE.RawShaderMaterial;
@@ -522,6 +526,7 @@ export class HitVfxSystem {
       scene.add(sMesh);
       bloomScene.add(bMesh);
       this.shocks.push({
+        lane: -1,
         sceneMesh: sMesh,
         bloomMesh: bMesh,
         sceneMat: sMat,
@@ -573,6 +578,7 @@ export class HitVfxSystem {
       scene.add(sMesh);
       bloomScene.add(bMesh);
       this.pillars.push({
+        lane: -1,
         sceneMesh: sMesh,
         bloomMesh: bMesh,
         sceneMat: sMat,
@@ -619,6 +625,7 @@ export class HitVfxSystem {
       scene.add(sMesh);
       bloomScene.add(bMesh);
       this.flares.push({
+        lane: -1,
         sceneMesh: sMesh,
         bloomMesh: bMesh,
         sceneMat: sMat,
@@ -665,18 +672,18 @@ export class HitVfxSystem {
     const shockScale = this.reducedFlash ? 0.68 : chord.count >= 2 ? 1.08 : 1.0;
     const shockGain = profile.shockGain * (this.reducedFlash ? 0.26 : 1.0);
     const shockDur = Math.round(profile.shockMs * (this.reducedFlash ? 0.8 : 1.0));
-    this.spawnShock(laneX, judgeZ, laneWidth * profile.shockRadius * sz * shockScale, shockDur, tint, shockGain, grade === 'miss', perfNow);
+    this.spawnShock(lane, laneX, judgeZ, laneWidth * profile.shockRadius * sz * shockScale, shockDur, tint, shockGain, grade === 'miss', perfNow);
 
     // 2) Vertical 3D Volumetric Light Pillar (MAX 100% / MAX 90% only; disabled under reducedFlash for WCAG 2.3.1 margin)
     if (profile.pillarHeight > 0 && !this.reducedFlash) {
       const pHeight = profile.pillarHeight * sz * (chord.count >= 2 ? 1.08 : 1);
-      this.spawnPillar(laneX, judgeZ, laneWidth * 0.9 * Math.min(sz, 1.12), pHeight, profile.pillarMs, tint, profile.pillarGain, perfNow);
+      this.spawnPillar(lane, laneX, judgeZ, laneWidth * 0.9 * Math.min(sz, 1.12), pHeight, profile.pillarMs, tint, profile.pillarGain, perfNow);
     }
 
     // 3) Anamorphic Horizontal Lens Flare (clamped to track width; disabled under reducedFlash for WCAG 2.3.1 margin)
     if (profile.flareWidth > 0 && !this.reducedFlash) {
       const maxSingleW = Math.min(trackWidth * 1.12, laneWidth * profile.flareWidth) * sz;
-      this.spawnFlare(laneX, judgeZ, maxSingleW, profile.flareHeight * sz, profile.flareMs, tint, profile.flareGain, perfNow);
+      this.spawnFlare(lane, laneX, judgeZ, maxSingleW, profile.flareHeight * sz, profile.flareMs, tint, profile.flareGain, perfNow);
       if (chord.count >= 2) {
         // Track-framed synchronized chord bridge flare spanning across all simultaneously struck lanes
         const bridgeW = Math.min(trackWidth * 1.16, chord.span + laneWidth * 1.8) * sz;
@@ -686,6 +693,7 @@ export class HitVfxSystem {
           bridge.x = chord.centerX;
           bridge.maxWidth = bridgeW;
         } else this.bridge = this.spawnFlare(
+          -1,
           chord.centerX,
           judgeZ,
           bridgeW,
@@ -750,7 +758,7 @@ export class HitVfxSystem {
     });
   }
 
-  private spawnShock(x: number, z: number, maxRadius: number, durMs: number, color: number, gain: number, isMiss: boolean, perfNow: number): void {
+  private spawnShock(lane: number, x: number, z: number, maxRadius: number, durMs: number, color: number, gain: number, isMiss: boolean, perfNow: number): void {
     const s = this.shocks[this.shockCursor];
     this.shockCursor = (this.shockCursor + 1) % this.shocks.length;
     s.startMs = perfNow;
@@ -758,6 +766,7 @@ export class HitVfxSystem {
     s.x = x;
     s.z = z;
     s.maxRadius = maxRadius;
+    s.lane = lane;
     s.baseGain = gain;
     s.isMiss = isMiss;
     s.active = true;
@@ -768,7 +777,7 @@ export class HitVfxSystem {
     s.bloomMat.uniforms.uMiss.value = isMiss ? 1 : 0;
   }
 
-  private spawnPillar(x: number, z: number, width: number, maxHeight: number, durMs: number, color: number, gain: number, perfNow: number): void {
+  private spawnPillar(lane: number, x: number, z: number, width: number, maxHeight: number, durMs: number, color: number, gain: number, perfNow: number): void {
     const p = this.pillars[this.pillarCursor];
     this.pillarCursor = (this.pillarCursor + 1) % this.pillars.length;
     p.startMs = perfNow;
@@ -777,6 +786,7 @@ export class HitVfxSystem {
     p.z = z;
     p.width = width;
     p.maxHeight = maxHeight;
+    p.lane = lane;
     p.baseGain = gain;
     p.active = true;
     this.colorScratch.setHex(color);
@@ -784,7 +794,7 @@ export class HitVfxSystem {
     p.bloomMat.uniforms.uColor.value.copy(this.colorScratch);
   }
 
-  private spawnFlare(x: number, z: number, maxWidth: number, height: number, durMs: number, color: number, gain: number, perfNow: number): FlareSlot {
+  private spawnFlare(lane: number, x: number, z: number, maxWidth: number, height: number, durMs: number, color: number, gain: number, perfNow: number): FlareSlot {
     const f = this.flares[this.flareCursor];
     if (this.bridge === f) this.bridge = null;
     this.flareCursor = (this.flareCursor + 1) % this.flares.length;
@@ -794,6 +804,7 @@ export class HitVfxSystem {
     f.z = z;
     f.maxWidth = maxWidth;
     f.height = height;
+    f.lane = lane;
     f.baseGain = gain;
     f.active = true;
     this.colorScratch.setHex(color);
@@ -810,7 +821,7 @@ export class HitVfxSystem {
     camera: THREE.Camera,
     hdrActive: boolean,
     emissiveScale: number,
-    readPressure = 0,
+    mask?: ImpactMask,
   ): void {
     const nowSec = perfNow / 1000;
     // In reducedFlash mode, suppress Phase 2 additive HDR bloom to keep WCAG 2.3.1 10-degree flash area low
@@ -827,6 +838,7 @@ export class HitVfxSystem {
         continue;
       }
       shCount++;
+      const readPressure = mask?.impact[s.lane] ?? 0;
       // Snappy OutQuart expansion; Z-foreshortened (0.60x) so ground shockwaves hug judge line and keep 40ms oncoming notes clear
       const ease = s.isMiss ? 0.55 + 0.45 * (1 - (1 - p) ** 2) : 0.24 + 0.76 * (1 - (1 - p) ** 4);
       const diam = s.maxRadius * ease * (1 - 0.24 * readPressure);
@@ -855,6 +867,7 @@ export class HitVfxSystem {
         continue;
       }
       pCount++;
+      const readPressure = mask?.impact[pSlot.lane] ?? 0;
       // Shoots upward fast on impact, narrows gracefully as it dissolves
       const rise = 0.25 + 0.75 * (1 - (1 - p) ** 3);
       const shrink = 1 - 0.35 * p;
@@ -865,14 +878,14 @@ export class HitVfxSystem {
       pSlot.sceneMesh.visible = true;
       pSlot.sceneMat.uniforms.uProgress.value = p;
       pSlot.sceneMat.uniforms.uTime.value = nowSec;
-      pSlot.sceneMat.uniforms.uGain.value = pSlot.baseGain * (1 - 0.52 * readPressure);
+      pSlot.sceneMat.uniforms.uGain.value = pSlot.baseGain * (1 - 0.91 * readPressure);
 
       pSlot.bloomMesh.position.copy(pSlot.sceneMesh.position);
       pSlot.bloomMesh.scale.copy(pSlot.sceneMesh.scale);
       pSlot.bloomMesh.visible = bloomMult > 0.005;
       pSlot.bloomMat.uniforms.uProgress.value = p;
       pSlot.bloomMat.uniforms.uTime.value = nowSec;
-      pSlot.bloomMat.uniforms.uGain.value = pSlot.baseGain * (0.55 - 0.44 * readPressure) * bloomMult;
+      pSlot.bloomMat.uniforms.uGain.value = pSlot.baseGain * (0.55 - 0.54 * readPressure) * bloomMult;
     }
 
     let fCount = 0;
@@ -886,6 +899,7 @@ export class HitVfxSystem {
         continue;
       }
       fCount++;
+      const readPressure = (f.lane < 0 ? mask?.bridge(f.x, f.maxWidth) : mask?.impact[f.lane]) ?? 0;
       const expandX = 0.78 + 0.22 * (1 - (1 - p) ** 3);
       const squeezeY = 1 - 0.42 * p;
       f.sceneMesh.position.set(f.x, 0.075, f.z);
@@ -909,7 +923,7 @@ export class HitVfxSystem {
 
     const sparkSceneGain = this.reducedFlash ? 0.42 : 1.0;
     const sparkBloomGain = bloomMult * 0.65;
-    this.sparks.update(nowSec, aspect, this.sizeScale, sparkSceneGain, sparkBloomGain);
+    this.sparks.update(nowSec, aspect, this.sizeScale, sparkSceneGain, sparkBloomGain, mask?.zones);
   }
 
   /** Resets all active 3D hit VFX & sparks on song restart. */

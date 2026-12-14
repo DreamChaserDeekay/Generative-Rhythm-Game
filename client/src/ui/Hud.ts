@@ -5,6 +5,8 @@ import { emblemUrl } from '../render/emblemTextures';
 import { GAUGE_NAMES } from '../render/gearHud';
 import { classifyHitGrade, type HitGrade } from '../render/hitVfx';
 import type { HudPlane } from '../render/TrackRenderer';
+import { HudOverlap } from '../render/hudOverlap';
+import type { LaneGeom } from '../render/layout';
 import { HUD_FONTS, type HudFont, type HudType } from '../render/skins';
 import { context2d, keepPainted } from '../render/paintCanvas';
 import { activeTrail, noteTrail } from '../render/trail';
@@ -392,6 +394,9 @@ function jacketOf(jacket: HudJacket): HTMLCanvasElement {
  */
 export class Hud {
   private readonly readouts: HTMLElement | null;
+  readonly textOverlap?: HudOverlap;
+  private maskedJudge = 0;
+  private maskedCombo = 0;
   private readonly root: HTMLElement;
   private readonly type: HudType;
   private readonly plane: HTMLElement;
@@ -734,6 +739,7 @@ export class Hud {
     this.toast = q('.hud-toast');
     // Calibration keeps its measured plane layout, including the offset controls.
     this.readouts = info.syncKeys ? null : document.createElement('div');
+    if (this.readouts && !this.still && !this.reducedFlash) this.textOverlap = new HudOverlap();
     if (this.readouts) {
       this.readouts.className = 'hud-readouts';
       this.rateRow.classList.remove('under-judge');
@@ -815,6 +821,56 @@ export class Hud {
     const used = Math.ceil(Math.max(reach + linePad.right, rows)) + 2;
     if (used < info.offsetWidth) info.style.setProperty('--info-room', `${used}px`);
     this.infoBottom = info.offsetTop + info.offsetHeight * shrink;
+    if (this.readouts) this.fitReadouts(p, this.readouts);
+  }
+
+  /** Fit once at the held camera envelope, not at every kick. The cards stay level and stationary. */
+  private fitReadouts(p: HudPlane, left: HTMLElement): void {
+    const right = this.root.querySelector<HTMLElement>('.hud-meter')!;
+    const width = this.root.clientWidth;
+    const height = this.screenHeight;
+    const margin = 12 * this.hudScale;
+    const x = p.halfWidth + p.sideOut;
+    const room = (row: number) => {
+      const l = planePoint(p.h, -x, planeYAt(p.h, -x, row))[0];
+      const r = planePoint(p.h, x, planeYAt(p.h, x, row))[0];
+      return Math.min(l, width - r);
+    };
+    const limit = (card: HTMLElement, inset: number) => {
+      // The projected edges are straight. Search for the lowest safe row.
+      const need = inset + card.offsetWidth + margin;
+      let lo = 0, hi = height * 0.81;
+      if (room(hi) >= need) return hi;
+      for (let i = 0; i < 10; i++) {
+        const mid = (lo + hi) * 0.5;
+        if (room(mid) >= need) lo = mid;
+        else hi = mid;
+      }
+      return lo;
+    };
+    this.root.classList.remove('hud-tight');
+    const bottom = () => Math.min(limit(left, left.offsetLeft), limit(right, width - right.offsetLeft - right.offsetWidth));
+    let foot = bottom();
+    if (foot < Math.max(0.64 * height, this.infoBottom + left.offsetHeight + margin, right.offsetHeight + margin)) {
+      this.root.classList.add('hud-tight');
+      foot = bottom();
+    }
+    const leftFoot = Math.max(foot, this.infoBottom + left.offsetHeight + 8);
+    left.style.bottom = Math.max(0, Math.ceil(height - leftFoot)) + 'px';
+    right.style.bottom = Math.max(0, Math.ceil(height - Math.max(foot, right.offsetHeight + 8))) + 'px';
+  }
+
+  applyTextOverlap(lanes: readonly LaneGeom[]): void {
+    const layer = this.textOverlap;
+    if (!layer) return;
+    if (layer.judge !== this.maskedJudge) {
+      this.judgeText.style.maskImage = layer.mask(layer.judge, lanes, UNIT);
+      this.maskedJudge = layer.judge;
+    }
+    if (layer.combo !== this.maskedCombo) {
+      this.comboNum.style.maskImage = layer.mask(layer.combo, lanes, UNIT);
+      this.maskedCombo = layer.combo;
+    }
   }
 
   /**
@@ -837,7 +893,7 @@ export class Hud {
     // the judgement and the combo, centred on the track; the judgement no wider than the track
     const j = at(0, -judgeAt, TEXT_ASPECT);
     this.place(this.judgeBox, 0, -judgeAt, `translate(-50%, -50%) scaleY(${j.stretch.toFixed(3)})`);
-    const [fit] = this.measure(this.judgeText, [
+    const [fit, labelHeight] = this.measure(this.judgeText, [
       [this.judgeLabel, 'MAX 100%'],
     ], () => (this.judgeBox.style.fontSize = px(t.size * j.k)));
     const jk = j.k * Math.min(1, (2 * p.halfWidth - 24) / Math.max(1, fit));
@@ -886,6 +942,9 @@ export class Hud {
     this.comboBox.style.setProperty('--stroke', px(t.stroke * c.k));
     this.comboBox.style.setProperty('--label-size', px(16 * c.k));
     this.comboBox.style.setProperty('--label-stroke', px(Math.max(3, t.stroke - 2) * c.k));
+    const judgeHalf = labelHeight * (jk / j.k) * j.stretch / 2;
+    this.textOverlap?.layout(judgeAt + tall * j.stretch / 2 - judgeHalf, judgeHalf,
+      comboAt + 10 * c.k * c.stretch, t.combo * c.k * c.stretch / 2);
 
     this.layDeck(p);
     if (!this.readouts) this.layoutCalibration(p, comboAt, at, px);
@@ -1054,10 +1113,8 @@ export class Hud {
   }
 
   /**
-   * The score, SPEED and the rate in the windows of the gear's deck (HudPlane.deck), each upright in
-   * the middle of its window and no larger than the window lets it be; the panel left of the gear
-   * then keeps only what a player asked for beside them (the pacemaker, the judge counter): MAX COMBO
-   * goes, the combo standing on the track. A gear without windows leaves all of it in the column.
+   * The score and SPEED fit the gear's own deck windows when present. In regular play MAX COMBO
+   * and the rate stay in the side card. Calibration retains the original on-track rate layout.
    */
   private layDeck(p: HudPlane): void {
     const d = p.deck;
@@ -1068,7 +1125,7 @@ export class Hud {
       this.onDeck = on;
       if (this.readouts) (on ? this.plane : this.readouts).append(this.speed);
       const moved = [this.scoreRow];
-      const kept = this.allRows.filter((row) => !on || (!moved.includes(row) && row !== this.maxComboRow));
+      const kept = this.allRows.filter(row => !on || (!moved.includes(row) && (this.readouts !== null || row !== this.maxComboRow)));
       this.panel.replaceChildren(...kept);
       if (on) this.plane.append(...moved);
       else this.maxComboRow.removeAttribute('style');
@@ -1160,7 +1217,7 @@ export class Hud {
 
   /** SPEED beside the gear (on start and when it changes). */
   setSpeed(hiSpeed: number): void {
-    if (this.readouts && this.speedNum.textContent && !this.still && !this.reducedFlash) {
+    if (this.readouts && this.speedNum.textContent && this.speedNum.textContent !== speedText(hiSpeed) && !this.still && !this.reducedFlash) {
       this.speedNum.animate([{ color: 'var(--g-max)' }, { color: 'inherit' }], { duration: 650 });
     }
     this.speedNum.textContent = speedText(hiSpeed);

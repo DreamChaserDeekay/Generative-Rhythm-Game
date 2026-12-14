@@ -23,6 +23,19 @@ const director = (over: Partial<StageSettings> = {}) => new StageDirector(chart(
 const CLOSE = 15_400;
 
 describe('the director', () => {
+  it('steadies a two-hand chord before its beat without flattening a quiet build', () => {
+    const data = chart();
+    // Beat 30 already has lane 2. One more key on the opposite hand is enough.
+    data.notes.splice(30, 0, { beat: 30, t: 15_000, lane: 0, type: 'tap' });
+    const d = new StageDirector(data, keys4, 32_000, settings());
+    const near = d.frame(14_800, 0);
+    const plain = sampleShow(d.show, 14_800, restState());
+    expect(plain.zoom).toBeGreaterThan(0.03);
+    expect(near.zoom).toBeCloseTo(plain.zoom * 0.2, 6);
+    expect(Math.abs(near.roll)).toBeLessThanOrEqual(0.85001);
+    expect(d.frame(15_900, 1100).zoom).toBeCloseTo(sampleShow(d.show, 15_900, restState()).zoom, 6);
+  });
+
   it('reads the chart’s show on the song’s clock', () => {
     const d = director();
     const shown = { ...d.frame(CLOSE, 0) };

@@ -69,6 +69,9 @@ test('Phase 2 GPU pixel probe: 3D hit VFX grades, 3K chord amplification, 1024+ 
 
   expect(glErrors, glErrors.join('\n')).toEqual([]);
   expect(res.vfxAssetsLoaded, '1K WebP VFX texture atlases should decode cleanly').toBe(true);
+  console.log('Isolated hit', res.isolatedHit);
+  expect(res.isolatedHit.opposite).toBeGreaterThan(res.isolatedHit.empty * 0.9);
+  expect(res.isolatedHit.same).toBeLessThan(res.isolatedHit.empty * 0.8);
 
   // 1) Judgement-grade visual differentiation: MAX 100% > MAX 90% > GOOD, and distinct crimson MISS
   expect(res.max100.impactLift, JSON.stringify(res.max100)).toBeGreaterThan(res.max90.impactLift);
@@ -127,18 +130,25 @@ test('Phase 2 GPU pixel probe: 3D hit VFX grades, 3K chord amplification, 1024+ 
   expect(res.safety.reducedActiveFlares).toBe(0);
 });
 
-for (const keyMode of ['4K', '6K+FX'] as const) {
-  test(`Held key contrast: ${keyMode}, single and stacked hits`, async ({ page }) => {
+for (const [keyMode, visibleMs, action] of [
+  ['4K', 1250, 'held'], ['6K+FX', 1250, 'held'], ['6K+FX', 500, 'held'], ['6K+FX', 1250, 'release'],
+] as const) {
+  test(`Held key contrast: ${keyMode}, ${visibleMs}ms, ${action}, single and stacked hits`, async ({ page }) => {
     const errors = watchWebGlErrors(page);
     await page.goto('/');
-    const rows = await page.evaluate(async (mode) => {
+    const rows = await page.evaluate(async ({ mode, visible, action }) => {
       const mod = (await import('/e2e/hitVfxProbe.ts' as string)) as typeof import('./hitVfxProbe');
       await mod.loadVfxImages();
-      return mod.runSameLaneContrastProbe(mode, true);
-    }, keyMode);
+      return mod.runSameLaneContrastProbe(mode, action, visible);
+    }, { mode: keyMode, visible: visibleMs, action });
     expect(errors).toEqual([]);
     expect(rows).toHaveLength(9);
-    for (const row of rows) expect(row.ratio, JSON.stringify(row)).toBeGreaterThanOrEqual(row.ahead <= 40 ? 4.5 : 7);
+    console.log(keyMode, 'above/below/bare below', rows.map((r) => [r.ratio, r.lowerRatio, r.lowerBare].join('/')).join(' '));
+    for (const row of rows) {
+      const minimum = row.ahead <= 40 ? 4.5 : 7;
+      expect(row.ratio, JSON.stringify(row)).toBeGreaterThanOrEqual(minimum);
+      expect(row.lowerRatio, JSON.stringify(row)).toBeGreaterThanOrEqual(minimum);
+    }
   });
 }
 
@@ -167,6 +177,7 @@ test('Phase 2 same-lane oncoming note WCAG contrast (>= 4.5:1 @40ms, >= 7.0:1 @6
   expect(contrastRows.length).toBe(9);
   for (const row of contrastRows) {
     const minRatio = row.ahead <= 40 ? 4.5 : 7.0;
+    expect(row.lowerRatio, JSON.stringify(row)).toBeGreaterThanOrEqual(minRatio);
     expect(
       row.ratio,
       `same-lane contrast ahead=${row.ahead}ms after=${row.after}ms: ratio=${row.ratio}:1 (bare=${row.bareRatio}:1)`,

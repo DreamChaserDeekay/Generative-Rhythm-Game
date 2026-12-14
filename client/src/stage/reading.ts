@@ -2,11 +2,14 @@ import type { StageNote } from './structure';
 
 /** Pressure points on the song clock, so a seek, retry and replay get the same motion. */
 export function readingPeaks(notes: readonly StageNote[], lanes: readonly { kind: 'key' | 'side' }[]): number[] {
+  // Imported and editor charts need not be in the order the session ultimately plays them.
+  if (notes.some((n, i) => i > 0 && n.t < notes[i - 1].t)) notes = [...notes].sort((a, b) => a.t - b.t);
   const times = new Set<number>();
   const lastByLane: number[] = [];
   const holds = notes.filter(n => n.endT !== undefined && n.endT > n.t).map(n => n.endT!).sort((a, b) => a - b);
   let tail = 0;
   let start = 0;
+  const lastHand = [-Infinity, -Infinity];
   for (let i = 0; i < notes.length; i++) {
     const { t, lane } = notes[i];
     while (tail < holds.length && holds[tail] < t - 120) tail++;
@@ -16,6 +19,17 @@ export function readingPeaks(notes: readonly StageNote[], lanes: readonly { kind
       times.add(t);
     }
     lastByLane[lane] = t;
+    // In odd modes the middle key is playable with either hand. Do not assume a hand for it.
+    const side = 2 * lane - (lanes.length - 1);
+    if (side !== 0) {
+      const hand = side < 0 ? 0 : 1;
+      const other = lastHand[1 - hand];
+      if (t - other <= 35) {
+        times.add(other);
+        times.add(t);
+      }
+      lastHand[hand] = t;
+    }
     if (i - start >= 4) {
       times.add(notes[start].t);
       times.add(t);

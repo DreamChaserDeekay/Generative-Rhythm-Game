@@ -1,6 +1,19 @@
 import { expect, it } from 'vitest';
 import { readingPeaks, readingWeight } from './reading';
 
+it('protects staggered two-hand chords even before the session sorts the chart', () => {
+  const lanes = Array.from({ length: 4 }, () => ({ kind: 'key' as const }));
+  const times = readingPeaks([
+    { t: 1028, lane: 3 }, { t: 1000, lane: 0 },
+    { t: 2000, lane: 0 }, { t: 2020, lane: 1 },
+    { t: 3000, lane: 1 }, { t: 3040, lane: 2 },
+  ], lanes);
+  expect(times).toEqual([1000, 1028]);
+  expect(readingWeight(times, 500)).toBeGreaterThan(0.5);
+  expect(readingWeight(times, 1000)).toBe(1);
+  expect(readingWeight(times, 2000)).toBe(0);
+});
+
 it('anticipates jacks, dense streams, chords and FX overlapping a hold release', () => {
   const lanes = [{kind:'key'}, {kind:'key'}, {kind:'key'}, {kind:'side'}] as const;
   const peaks = readingPeaks([
