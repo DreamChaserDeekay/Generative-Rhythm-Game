@@ -119,12 +119,12 @@ export const VISUAL_PROFILE_SPECS: Readonly<Record<VisualProfile, VisualProfileS
 const CLASSICAL_KEYWORDS = [
   'classical', 'orchestra', 'symphony', 'concerto', 'sonata', 'piano', 'chamber', 'opera',
   'baroque', 'romantic', 'choral', 'choir', 'acoustic', 'ballad', 'string quartet', 'nocturne',
-  'etude', 'waltz', '클래식', '피아노', '오케스트라', '발라드',
+  'etude', 'waltz', '클래식', '피아노', '오케스트라', '발라드', '어쿠스틱',
 ];
 const JAZZ_KEYWORDS = [
   'jazz', 'lounge', 'bossa', 'chill', 'lofi', 'lo-fi', 'ambient', 'soul', 'r&b', 'rnb',
   'blues', 'swing', 'funk', 'downtempo', 'smooth', 'easy listening', 'new age', 'folk',
-  'fusion', '재즈', '라운지', '로파이', '어쿠스틱',
+  'fusion', '재즈', '라운지', '로파이',
 ];
 const ELECTRONIC_KEYWORDS = [
   'electronic', 'edm', 'trance', 'hardcore', 'techno', 'house', 'dubstep', 'dnb', 'drum & bass',
@@ -142,16 +142,33 @@ export function isVisualProfile(v: unknown): v is VisualProfile {
   return typeof v === 'string' && (VISUAL_PROFILES as readonly string[]).includes(v);
 }
 
+const isAsciiWord = (c: string) => (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+
+/** Word-boundary match for ASCII tokens (prevents 'trap'->'rap', 'ghost'->'ost'); substring for Korean. */
+function matchesGenreKeyword(low: string, tok: string): boolean {
+  if (!/^[\x20-\x7e]+$/.test(tok)) return low.includes(tok);
+  let from = 0;
+  while (true) {
+    const idx = low.indexOf(tok, from);
+    if (idx < 0) return false;
+    const beforeOk = idx === 0 || !isAsciiWord(low[idx - 1]);
+    const afterIdx = idx + tok.length;
+    const afterOk = afterIdx >= low.length || !isAsciiWord(low[afterIdx]);
+    if (beforeOk && afterOk) return true;
+    from = idx + 1;
+  }
+}
+
 /** Classifies an audio metadata genre string into a VisualProfile, or null if unrecognized. */
 export function classifyVisualProfileFromTag(genre: string | null | undefined): VisualProfile | null {
   if (typeof genre !== 'string') return null;
   const low = genre.trim().toLowerCase();
   if (!low) return null;
-  if (low.includes('classic rock')) return 'melodic_pop';
-  if (ELECTRONIC_KEYWORDS.some((tok) => low.includes(tok))) return 'electronic_cyber';
-  if (CLASSICAL_KEYWORDS.some((tok) => low.includes(tok)) || low === 'classic') return 'classical';
-  if (JAZZ_KEYWORDS.some((tok) => low.includes(tok))) return 'jazz_lounge';
-  if (MELODIC_KEYWORDS.some((tok) => low.includes(tok))) return 'melodic_pop';
+  if (matchesGenreKeyword(low, 'classic rock')) return 'melodic_pop';
+  if (ELECTRONIC_KEYWORDS.some((tok) => matchesGenreKeyword(low, tok))) return 'electronic_cyber';
+  if (CLASSICAL_KEYWORDS.some((tok) => matchesGenreKeyword(low, tok)) || low === 'classic') return 'classical';
+  if (JAZZ_KEYWORDS.some((tok) => matchesGenreKeyword(low, tok))) return 'jazz_lounge';
+  if (MELODIC_KEYWORDS.some((tok) => matchesGenreKeyword(low, tok))) return 'melodic_pop';
   return null;
 }
 

@@ -66,6 +66,7 @@ _CLASSICAL_KEYWORDS = (
     "피아노",
     "오케스트라",
     "발라드",
+    "어쿠스틱",
 )
 _JAZZ_KEYWORDS = (
     "jazz",
@@ -90,7 +91,6 @@ _JAZZ_KEYWORDS = (
     "재즈",
     "라운지",
     "로파이",
-    "어쿠스틱",
 )
 _ELECTRONIC_KEYWORDS = (
     "electronic",
@@ -153,6 +153,13 @@ _MELODIC_KEYWORDS = (
 )
 
 
+def _matches_genre_keyword(low: str, tok: str) -> bool:
+    """Word-boundary match for ASCII tokens (prevents 'trap'->'rap', 'ghost'->'ost'); substring for Korean."""
+    if tok.isascii():
+        return re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", low) is not None
+    return tok in low
+
+
 def classify_visual_profile_from_tag(genre: str | None) -> str | None:
     """Maps an audio metadata genre string (ID3/Vorbis/MP4) to one of VISUAL_PROFILES, or None if unrecognized."""
     if not isinstance(genre, str):
@@ -161,15 +168,15 @@ def classify_visual_profile_from_tag(genre: str | None) -> str | None:
     if not low:
         return None
     # Guard "classic rock" before checking classical keywords
-    if "classic rock" in low:
+    if _matches_genre_keyword(low, "classic rock"):
         return "melodic_pop"
-    if any(tok in low for tok in _ELECTRONIC_KEYWORDS):
+    if any(_matches_genre_keyword(low, tok) for tok in _ELECTRONIC_KEYWORDS):
         return "electronic_cyber"
-    if any(tok in low for tok in _CLASSICAL_KEYWORDS) or low == "classic":
+    if any(_matches_genre_keyword(low, tok) for tok in _CLASSICAL_KEYWORDS) or low == "classic":
         return "classical"
-    if any(tok in low for tok in _JAZZ_KEYWORDS):
+    if any(_matches_genre_keyword(low, tok) for tok in _JAZZ_KEYWORDS):
         return "jazz_lounge"
-    if any(tok in low for tok in _MELODIC_KEYWORDS):
+    if any(_matches_genre_keyword(low, tok) for tok in _MELODIC_KEYWORDS):
         return "melodic_pop"
     return None
 

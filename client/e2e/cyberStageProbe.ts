@@ -53,7 +53,9 @@ export interface CyberStageProbeResult {
   ez2onDriftSharpness: number;
   ez2onPrismSharpness: number;
   ez2onKaleidoSharpness: number;
-  ez2onTunnelSharpness: number;
+  ez2onTunnelV0Sharpness: number;
+  ez2onTunnelV1Sharpness: number;
+  ez2onTunnelV2Sharpness: number;
   ez2onOuterNoteContrast: number;
   ez2onInnerNoteContrast: number;
   classicalWarpIntensity: number;
@@ -71,7 +73,9 @@ export interface CyberStageProbeResult {
   ez2onDriftClassicalPng: string;
   ez2onPrismPng: string;
   ez2onKaleidoPng: string;
-  ez2onTunnelPng: string;
+  ez2onTunnelV0Png: string;
+  ez2onTunnelV1Png: string;
+  ez2onTunnelV2Png: string;
 }
 
 const W = 1280;
@@ -552,14 +556,67 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     (meanLumBox(denseSnap.pixels, 40, 60, 340, 560) + meanLumBox(denseSnap.pixels, 940, 60, 1240, 560)) * 0.5;
   v2.tr.dispose();
 
-  // EZ2ON native-resolution album-cover abstract MV scenes (drift/prism/kaleido/tunnel) + genre profile comparison
-  const mvCtx = makeRenderer();
-  const sampleCover = highContrastJacketUrl('mixed');
-  const jacketLoaded = new Promise<string>((res) => {
-    mvCtx.tr.setBackdrop({
-      coverUrl: sampleCover,
+/** Rich illustrated album-cover stand-in (smooth sky/nebula + crisp architectural motifs, realistic color spectrum). */
+function illustratedJacketUrl(): string {
+  const c = drawingCanvas();
+  c.width = 512;
+  c.height = 512;
+  const g = context2d(c);
+  const bg = g.createLinearGradient(0, 0, 512, 512);
+  bg.addColorStop(0, '#0f1c42');
+  bg.addColorStop(0.45, '#3b1e5e');
+  bg.addColorStop(0.75, '#194a6e');
+  bg.addColorStop(1, '#0c1328');
+  g.fillStyle = bg;
+  g.fillRect(0, 0, 512, 512);
+  // Soft atmospheric nebula pools
+  for (const [cx, cy, r, col] of [
+    [130, 140, 150, 'rgba(65, 224, 255, 0.45)'],
+    [390, 210, 170, 'rgba(255, 76, 176, 0.42)'],
+    [250, 380, 160, 'rgba(255, 206, 86, 0.35)'],
+  ] as const) {
+    const gr = g.createRadialGradient(cx, cy, 4, cx, cy, r);
+    gr.addColorStop(0, col);
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 512, 512);
+  }
+  // Crisp illustrated cityscape silhouettes & bright accents (realistic mid-to-high detail)
+  for (let i = 0; i < 12; i++) {
+    const x = i * 44;
+    const h = 110 + ((i * 67) % 190);
+    g.fillStyle = i % 2 === 0 ? '#121833' : '#1e1638';
+    g.fillRect(x, 512 - h, 38, h);
+    g.fillStyle = i % 3 === 0 ? '#6ef2ff' : i % 3 === 1 ? '#ff8ee0' : '#ffe27a';
+    for (let wy = 512 - h + 14; wy < 498; wy += 18) g.fillRect(x + 6, wy, 26, 6);
+  }
+  g.strokeStyle = '#9cf5ff';
+  g.lineWidth = 4;
+  g.beginPath();
+  g.arc(256, 190, 86, 0, Math.PI * 2);
+  g.stroke();
+  return c.toDataURL('image/png');
+}
+
+/** Pure-backdrop outer-wing sharpness helper (zero 3D particles/rails so backdrop geometry alone is measured). */
+function hideCyberParticles(tr: TrackRenderer): void {
+  const cs = (tr as unknown as { cyberStage: { update: (...args: unknown[]) => void; sceneGroup: { visible: boolean }; bloomGroup: { visible: boolean } } }).cyberStage;
+  cs.update = () => {
+    cs.sceneGroup.visible = false;
+    cs.bloomGroup.visible = false;
+  };
+}
+
+  // EZ2ON native-resolution album-cover abstract MV scenes (drift/prism/kaleido/tunnel v0/v1/v2) + genre profile comparison
+  // 1) Pure backdrop-only renderer (ZERO 3D particles/rails) at default brightness 0.35 on illustrated album art
+  const bdOnlyCtx = makeRenderer();
+  hideCyberParticles(bdOnlyCtx.tr);
+  const photoCover = illustratedJacketUrl();
+  const bdLoaded = new Promise<string>((res) => {
+    bdOnlyCtx.tr.setBackdrop({
+      coverUrl: photoCover,
       seed: 77,
-      brightness: 0.72,
+      brightness: 0.35,
       reducedFlash: false,
       visualProfile: 'electronic_cyber',
       onPicture: (name) => {
@@ -567,12 +624,121 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
       },
     });
   });
-  const ez2onPictureKind = await Promise.race([jacketLoaded, new Promise<string>((r) => setTimeout(() => r('timeout'), 4000))]);
+  const ez2onPictureKind = await Promise.race([bdLoaded, new Promise<string>((r) => setTimeout(() => r('timeout'), 4000))]);
 
   const classicalDir: StageDirective = { ...restStageDirective(), visualProfile: 'classical', warpIntensity: 0.85 };
   const electronicDir: StageDirective = { ...restStageDirective(), visualProfile: 'electronic_cyber', warpIntensity: 0.85 };
   const wingSharpness = (buf: Uint8ClampedArray) =>
     (meanEdgeSharpness(buf, 40, 100, 340, 620) + meanEdgeSharpness(buf, 940, 100, 1240, 620)) * 0.5;
+
+  const bdDrift = renderState(
+    bdOnlyCtx.tr,
+    bdOnlyCtx.canvas,
+    { ...restState(), backdrop: 'drift', backdropFrom: 'drift', glow: 0.62, pulse: 0.25 },
+    null,
+    classicalDir,
+    notes,
+    false,
+    true,
+    1.0,
+    true,
+    null,
+    { t0: 8000, frames: 4 },
+  );
+  const bdPrism = renderState(
+    bdOnlyCtx.tr,
+    bdOnlyCtx.canvas,
+    { ...restState(), backdrop: 'prism', backdropFrom: 'prism', glow: 0.72, pulse: 0.45 },
+    null,
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.0,
+    true,
+    null,
+    { t0: 8300, frames: 4 },
+  );
+  const bdKaleido = renderState(
+    bdOnlyCtx.tr,
+    bdOnlyCtx.canvas,
+    { ...restState(), backdrop: 'kaleido', backdropFrom: 'kaleido', glow: 0.72, pulse: 0.45 },
+    null,
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.0,
+    true,
+    null,
+    { t0: 8600, frames: 4 },
+  );
+  const bdTunV0 = renderState(
+    bdOnlyCtx.tr,
+    bdOnlyCtx.canvas,
+    { ...restState(), backdrop: 'tunnel', backdropFrom: 'tunnel', backdropVariant: 0, backdropFromVariant: 0, glow: 0.72, pulse: 0.45 },
+    null,
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.0,
+    true,
+    null,
+    { t0: 8900, frames: 4 },
+  );
+  const bdTunV1 = renderState(
+    bdOnlyCtx.tr,
+    bdOnlyCtx.canvas,
+    { ...restState(), backdrop: 'tunnel', backdropFrom: 'tunnel', backdropVariant: 1, backdropFromVariant: 1, glow: 0.72, pulse: 0.45 },
+    null,
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.0,
+    true,
+    null,
+    { t0: 9200, frames: 4 },
+  );
+  const bdTunV2 = renderState(
+    bdOnlyCtx.tr,
+    bdOnlyCtx.canvas,
+    { ...restState(), backdrop: 'tunnel', backdropFrom: 'tunnel', backdropVariant: 2, backdropFromVariant: 2, glow: 0.72, pulse: 0.45 },
+    null,
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.0,
+    true,
+    null,
+    { t0: 9500, frames: 4 },
+  );
+
+  const ez2onDriftSharpness = wingSharpness(bdDrift.pixels);
+  const ez2onPrismSharpness = wingSharpness(bdPrism.pixels);
+  const ez2onKaleidoSharpness = wingSharpness(bdKaleido.pixels);
+  const ez2onTunnelV0Sharpness = wingSharpness(bdTunV0.pixels);
+  const ez2onTunnelV1Sharpness = wingSharpness(bdTunV1.pixels);
+  const ez2onTunnelV2Sharpness = wingSharpness(bdTunV2.pixels);
+  bdOnlyCtx.tr.dispose();
+
+  // 2) Full-stage classical vs electronic visual profile + note contrast verification at default brightness 0.35
+  const mvCtx = makeRenderer();
+  const fullLoaded = new Promise<string>((res) => {
+    mvCtx.tr.setBackdrop({
+      coverUrl: photoCover,
+      seed: 77,
+      brightness: 0.35,
+      reducedFlash: false,
+      visualProfile: 'electronic_cyber',
+      onPicture: (name) => {
+        if (name === 'jacket') res(name);
+      },
+    });
+  });
+  await Promise.race([fullLoaded, new Promise<string>((r) => setTimeout(() => r('timeout'), 4000))]);
 
   const driftClassicalSnap = renderState(
     mvCtx.tr,
@@ -616,7 +782,21 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     null,
     { noteDensity: 0.75, beatPulse: 0.4, t0: 9000, frames: 6 },
   );
-  const tunnelSnap = renderState(
+  const tunnelV0Snap = renderState(
+    mvCtx.tr,
+    mvCtx.canvas,
+    { ...restState(), backdrop: 'tunnel', backdropFrom: 'tunnel', backdropVariant: 0, backdropFromVariant: 0, glow: 0.78, pulse: 0.5, lines: 0.85 },
+    makeAudio(0.75, 0.5),
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.4,
+    true,
+    null,
+    { noteDensity: 0.85, beatPulse: 0.5, t0: 9500, frames: 6 },
+  );
+  const tunnelV1Snap = renderState(
     mvCtx.tr,
     mvCtx.canvas,
     { ...restState(), backdrop: 'tunnel', backdropFrom: 'tunnel', backdropVariant: 1, backdropFromVariant: 1, glow: 0.78, pulse: 0.5, lines: 0.85 },
@@ -625,16 +805,26 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     notes,
     false,
     true,
-    1.6,
+    1.4,
     true,
     null,
-    { noteDensity: 0.85, beatPulse: 0.5, t0: 9500, frames: 6 },
+    { noteDensity: 0.85, beatPulse: 0.5, t0: 9900, frames: 6 },
+  );
+  const tunnelV2Snap = renderState(
+    mvCtx.tr,
+    mvCtx.canvas,
+    { ...restState(), backdrop: 'tunnel', backdropFrom: 'tunnel', backdropVariant: 2, backdropFromVariant: 2, glow: 0.78, pulse: 0.5, lines: 0.85 },
+    makeAudio(0.75, 0.5),
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.4,
+    true,
+    null,
+    { noteDensity: 0.85, beatPulse: 0.5, t0: 10300, frames: 6 },
   );
 
-  const ez2onDriftSharpness = wingSharpness(driftClassicalSnap.pixels);
-  const ez2onPrismSharpness = wingSharpness(prismSnap.pixels);
-  const ez2onKaleidoSharpness = wingSharpness(kaleidoSnap.pixels);
-  const ez2onTunnelSharpness = wingSharpness(tunnelSnap.pixels);
   const ez2onOuterC = noteContrastInBand(prismSnap.pixels, noteBare.pixels, emptyBare.pixels, 400, 535);
   const ez2onInnerC = noteContrastInBand(prismSnap.pixels, noteBare.pixels, emptyBare.pixels, 535, 640);
   mvCtx.tr.dispose();
@@ -681,13 +871,15 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     ez2onDriftSharpness,
     ez2onPrismSharpness,
     ez2onKaleidoSharpness,
-    ez2onTunnelSharpness,
+    ez2onTunnelV0Sharpness,
+    ez2onTunnelV1Sharpness,
+    ez2onTunnelV2Sharpness,
     ez2onOuterNoteContrast: ez2onOuterC.stageRatio,
     ez2onInnerNoteContrast: ez2onInnerC.stageRatio,
     classicalWarpIntensity: driftClassicalSnap.stats.warpIntensity,
     classicalSlipstreamIntensity: driftClassicalSnap.stats.slipstreamIntensity,
-    electronicWarpIntensity: tunnelSnap.stats.warpIntensity,
-    electronicSlipstreamIntensity: tunnelSnap.stats.slipstreamIntensity,
+    electronicWarpIntensity: tunnelV1Snap.stats.warpIntensity,
+    electronicSlipstreamIntensity: tunnelV1Snap.stats.slipstreamIntensity,
     groovePng: quiet.png,
     peakPng: loud.png,
     buildWarpPng: build.png,
@@ -699,7 +891,9 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     ez2onDriftClassicalPng: driftClassicalSnap.png,
     ez2onPrismPng: prismSnap.png,
     ez2onKaleidoPng: kaleidoSnap.png,
-    ez2onTunnelPng: tunnelSnap.png,
+    ez2onTunnelV0Png: tunnelV0Snap.png,
+    ez2onTunnelV1Png: tunnelV1Snap.png,
+    ez2onTunnelV2Png: tunnelV2Snap.png,
   };
 }
 
@@ -816,6 +1010,16 @@ export const DEFAULT_BRIGHTNESS_WCAG_CONFIGS: readonly StageVelocityWcagConfig[]
     peakCamera: true,
   },
   {
+    name: 'rf-prism-checker-b072-peak',
+    scene: 'prism',
+    cover: 'jacket',
+    jacket: 'checker',
+    brightness: 0.72,
+    stageSpeed: 2.5,
+    reducedFlash: true,
+    peakCamera: true,
+  },
+  {
     name: 'drift-classical-checker-b1-s25',
     scene: 'drift',
     cover: 'jacket',
@@ -846,9 +1050,9 @@ export async function runDefaultBrightnessWcagCase(cfg: StageVelocityWcagConfig)
 }
 
 /**
- * Full 14-config WCAG 2.3.1 60fps 4s temporal flash gate across default brightness (0.35),
+ * Full 17-config WCAG 2.3.1 60fps 4s temporal flash gate across default brightness (0.35),
  * elevated (0.72), and max (1.0), all 4 backdrop scenes (tunnel/drift/prism/kaleido),
- * HI_SPEED 4 (1.0) & HI_SPEED 10 (2.5), FEVER x5, reducedFlash, and still under 150 BPM kick audio.
+ * HI_SPEED 4 (1.0) & HI_SPEED 10 (2.5), FEVER x5, reducedFlash (tunnel & prism), classical, and still.
  */
 export async function runDefaultBrightnessWcagGate(
   configs: readonly StageVelocityWcagConfig[] = DEFAULT_BRIGHTNESS_WCAG_CONFIGS,
@@ -1056,19 +1260,23 @@ export async function runDefaultBrightnessWcagGate(
       g.fillRect(0, 0, W, H);
       g.drawImage(canvas, 0, 0, W, H);
       const px = g.getImageData(0, 0, W, H).data;
+      const rowBytes = W * 4;
       for (let y = 0; y < DH; y++) {
+        const row0 = 2 * y * rowBytes;
+        const row1 = row0 + rowBytes;
+        const outRow = y * DW;
         for (let x = 0; x < DW; x++) {
-          let l = 0;
-          for (const [ox, oy] of [
-            [0, 0],
-            [1, 0],
-            [0, 1],
-            [1, 1],
-          ] as const) {
-            const idx = ((2 * y + oy) * W + 2 * x + ox) * 4;
-            l += 0.2126 * LIN_LUT[px[idx]] + 0.7152 * LIN_LUT[px[idx + 1]] + 0.0722 * LIN_LUT[px[idx + 2]];
-          }
-          lum[y * DW + x] = l / 4;
+          const x0 = x * 8;
+          const i0 = row0 + x0;
+          const i1 = i0 + 4;
+          const i2 = row1 + x0;
+          const i3 = i2 + 4;
+          const l =
+            0.2126 * LIN_LUT[px[i0]] + 0.7152 * LIN_LUT[px[i0 + 1]] + 0.0722 * LIN_LUT[px[i0 + 2]] +
+            0.2126 * LIN_LUT[px[i1]] + 0.7152 * LIN_LUT[px[i1 + 1]] + 0.0722 * LIN_LUT[px[i1 + 2]] +
+            0.2126 * LIN_LUT[px[i2]] + 0.7152 * LIN_LUT[px[i2 + 1]] + 0.0722 * LIN_LUT[px[i2 + 2]] +
+            0.2126 * LIN_LUT[px[i3]] + 0.7152 * LIN_LUT[px[i3 + 1]] + 0.0722 * LIN_LUT[px[i3 + 2]];
+          lum[outRow + x] = l / 4;
         }
       }
 

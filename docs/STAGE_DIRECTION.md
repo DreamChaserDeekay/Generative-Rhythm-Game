@@ -223,12 +223,12 @@
 
 - **단일 정적 AI 배경 & 사전 생성 추상 배경 8종 완전 삭제:** `stage_backdrop_gen.py`·`/api/songs/{id}/stage-backdrop`·`uArtworkTex` 경로와 `client/public/backdrops/*`·`assets-src/backdrops/*`·`housePictures.ts`·`make_backdrops.py`·`build_backdrops.py`를 모두 제거했습니다.
 - **네이티브 1080p/1440p EZ2ON 추상 MV 4장면 업그레이드 (`stageBackdropPass.ts`, `backdrop.ts`):** 앨범 재킷 색감 대기층과 `fwidth()` 안티앨리어싱 기반 네이티브 해상도 프로시저럴 모션 그래픽·저속 선명 재킷 굴절 반사를 결합했습니다:
-  - `drift`(서정/어트모스피어): 실크 광선 커튼 + 2레이어 육각 광학 보케(셀별 재킷 색상 반사) + 외곽 선명 재킷 유리 에코 카드
-  - `prism`(Lepusnette 크리스털 유리 파편): 2축 교차 다이아몬드 유리 패싯 + 저속 선명(`LOD 1.35`) 재킷 굴절 + 1px 스펙큘러 베벨 엣지·외곽 다이아몬드 프레임
-  - `kaleido`(지오메트릭 트랜스): 6/8겹 대칭 재킷 코어 + 역회전 동심 다각형 와이어프레임·코너 노드·분절 궤도 아크(한 점 방사선 0)
-  - `tunnel`(Flow.D 사이버네틱 터널): WCAG 안전 고정 스크롤(`0.22/0.12`) 벽면 + `fwidth` 네이티브 1080p 다각형 건축 리브·분절 회로 아크·코너 노드 글린트
-- **오프라인 장르/무드 자동 연출 분기 (`audio_io.py`, `library.py`, `jobs.py`, `stage_director.py`, `visualProfile.ts`, `show.ts`, `director.ts`):** PyAV 오디오 태그(`genre`)와 `analysis.json` 스템 비율·조화도(`harmonic`)·템포 안정성·온셋 밀도로 API 키 없이 100% 오프라인 4종 프로파일(`classical` · `jazz_lounge` · `melodic_pop` · `electronic_cyber`)을 자동 판별합니다. `classical`은 차분한 `drift`(실크·보케) 전용 + 카메라 `0.28×` + 스핀/반전/쉐이크/색수차 완전 비활성화 + 저속 부유 파티클로 정적 몰입감을 보장합니다.
-- **키 입력 레일 일렁임 & 주변 파티클 체감 강화 (`cyberStage.ts`):** 무단차 연속 레일 리본 폭을 `1.24u`로 확장하고, 키 입력마다 판정선에서 외곽으로 부풀어 오르는 액체 파동 윤곽(`contour` 0.18→0.88)과 선명한 파동 크레스트 라인(`crestLine`)·언더글로우 파동 동기화를 추가했습니다. 슬립스트림(360개)·워프 스트릭(180개)의 폭·코멧 헤드·헤일로·게인을 강화해 음 밀도 및 `HI_SPEED` 선형 속도감을 선명히 체감할 수 있으며, 전 16종 60fps WCAG 2.3.1 게이트(`cyberStage.spec.ts`)를 통과합니다.
+  - `drift`(서정/어트모스피어): 실크 광선 커튼 + 2레이어 육각 광학 보케(셀별 재킷 색상 반사) + 외곽 선명 재킷 유리 에코 카드(`uProfile` 전환 시 누적 위상 연속성 유지)
+  - `prism`(Lepusnette 크리스털 유리 파편): 2축 교차 다이아몬드 유리 패싯 + 저속 선명(`LOD 1.65`, `번쩍임 줄이기` 시 `+1.55` 완화) 재킷 굴절 + 1px 스펙큘러 베벨 엣지·외곽 다이아몬드 프레임
+  - `kaleido`(지오메트릭 트랜스): 6/8겹 대칭 재킷 코어 + 외곽 선명도 보강 + 역회전 동심 다각형 와이어프레임·코너 노드·분절 궤도 아크(한 점 방사선 0)
+  - `tunnel`(Flow.D 사이버네틱 터널): develop 벽면 LOD(`2.1`) + WCAG 안전 고정 스크롤(`0.22/0.12`) + `fwidth` 네이티브 1080p 원근 `log(rPoly)` 다각형 건축 리브(원/육각/마름모 전 3변형 좌우 외곽 전개)·분절 회로 아크·코너 노드 글린트
+- **오프라인 장르/무드 자동 연출 분기 (`audio_io.py`, `library.py`, `jobs.py`, `stage_director.py`, `visualProfile.ts`, `show.ts`, `director.ts`):** PyAV 오디오 태그(`genre`)와 `analysis.json` 스템 비율·조화도(`harmonic`)·템포 안정성·온셋 밀도로 API 키 없이 100% 오프라인 4종 프로파일(`classical` · `jazz_lounge` · `melodic_pop` · `electronic_cyber`)을 자동 판별합니다(ASCII 단어 경계 매칭 및 한국어 `어쿠스틱`→`classical` 포함). `classical`은 차분한 `drift`(실크·보케) 전용 + 카메라 `0.28×` + 스핀/반전/쉐이크/색수차 완전 비활성화 + 저속 부유 파티클로 정적 몰입감을 보장합니다.
+- **키 입력 레일 일렁임 & 주변 파티클 체감 강화 (`cyberStage.ts`):** 무단차 연속 레일 리본 폭을 `1.24u`로 확장하고, 키 입력마다 판정선에서 외곽으로 부풀어 오르는 액체 파동 윤곽(`contour` 0.18→0.88)과 선명한 파동 크레스트 라인(`crestLine`)·언더글로우 파동 동기화를 추가했습니다. 슬립스트림(320개)·워프 스트릭(160개)의 폭·코멧 헤드·헤일로·게인을 강화해 음 밀도 및 `HI_SPEED` 선형 속도감을 선명히 체감할 수 있으며, 순수 배경 전용 선명도 검증(4장면 + `tunnel` 3변형) 및 전 17종 60fps WCAG 2.3.1 게이트(`cyberStage.spec.ts`)를 통과합니다.
 
 ## 4. 검사
 

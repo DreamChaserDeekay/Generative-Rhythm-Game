@@ -157,13 +157,14 @@ vec3 pic(vec2 uv, float lod) {
 // ── Scene 0: DRIFT — EZ2ON Lyrical / Atmospheric MV (silk caustics + crisp hexagonal lens bokeh + cover glass echoes)
 vec3 drift(vec2 p, float t, out vec3 emissive) {
   float hiBright = smoothstep(0.72, 1.0, uBright);
-  float calmScale = mix(0.65, 1.0, smoothstep(0.0, 2.0, uProfile));
-  float ts = t * calmScale;
+  // Note: flow speed is already integrated smoothly by StageBackdropPass (profSpec.flowMul),
+  // so using t directly guarantees zero position pop if uProfile updates mid-track.
+  float ts = t;
 
   // Deep velvety album-cover atmospheric field
   vec2 q = p * 0.26;
   q += 0.12 * vec2(sin(q.y * 2.1 + ts * 0.16), cos(q.x * 1.9 - ts * 0.13));
-  vec3 c = pic(q + 0.5 + vec2(ts * 0.005, 0.0), 4.6 + 0.8 * hiBright) * 0.84;
+  vec3 c = pic(q + 0.5 + vec2(ts * 0.005, 0.0), 4.6 + 0.8 * hiBright + 0.8 * uReducedFlash) * 0.84;
 
   // Dual soft album-palette aurora wells
   vec2 a = vec2(0.85 * sin(ts * 0.09 + 1.0), 0.42 * cos(ts * 0.11));
@@ -206,7 +207,7 @@ vec3 drift(vec2 p, float t, out vec3 emissive) {
       float fill = (1.0 - smoothstep(-0.012, 0.014, hd)) * (0.16 + 0.12 * smoothstep(-rad, 0.0, hd));
       float rim = aaLine(hd, 0.0065) * (0.52 + 0.35 * rnd.y);
       vec2 coverSampleUv = clamp((id + 0.5) * 0.13 + vec2(0.5), vec2(0.05), vec2(0.95));
-      vec3 tint = mix(pic(coverSampleUv, 1.8 + 1.6 * hiBright), mix(uColC, vec3(1.0), 0.25), 0.42);
+      vec3 tint = mix(pic(coverSampleUv, 1.8 + 1.6 * hiBright + 1.4 * uReducedFlash), mix(uColC, vec3(1.0), 0.25), 0.42);
       float vis = (0.45 + 0.55 * wingMask) * (layer == 0 ? 0.92 : 0.68);
       bokehCol += tint * fill * vis;
       bokehRimEm += mix(tint, vec3(1.0), 0.38) * rim * vis * (0.55 + 0.35 * uPulse * (1.0 - uReducedFlash));
@@ -214,15 +215,15 @@ vec3 drift(vec2 p, float t, out vec3 emissive) {
   }
   c += bokehCol;
 
-  // Outer-wing translucent refracted album-cover glass echoes (sharp calm LOD 1.3 so jacket texture shines cleanly)
+  // Outer-wing translucent refracted album-cover glass echoes (sharp calm LOD 1.3; softened under reducedFlash)
   float cardX = abs(p.x) - 0.68;
   float cardY = p.y - 0.04 * sin(ts * 0.14 + sign(p.x));
   float cardSd = sdHex(vec2(cardX, cardY), 0.24);
   if (cardSd < 0.02) {
     float inside = 1.0 - smoothstep(-0.008, 0.008, cardSd);
     vec2 cardUv = clamp(vec2(cardX, cardY) * 1.45 + vec2(0.5 + 0.04 * sign(p.x), 0.5), vec2(0.04), vec2(0.96));
-    vec3 sharpEcho = pic(cardUv, 1.3 + 1.8 * hiBright);
-    c = mix(c, sharpEcho * 0.78 + uColC * 0.08, inside * 0.34 * (1.0 - 0.45 * hiBright));
+    vec3 sharpEcho = pic(cardUv, 1.3 + 1.8 * hiBright + 1.5 * uReducedFlash);
+    c = mix(c, sharpEcho * 0.78 + uColC * 0.08, inside * 0.34 * (1.0 - 0.45 * hiBright) * (1.0 - 0.55 * uReducedFlash));
     bokehRimEm += mix(uColC, vec3(1.0), 0.35) * aaLine(cardSd, 0.0024) * 0.55;
   }
 
@@ -242,13 +243,13 @@ vec3 kaleido(vec2 p, float t, float v, out vec3 emissive) {
   a = abs(mod(a, 2.0 * seg) - seg);
   vec2 q = r * vec2(cos(a), sin(a));
   q = q * (0.42 + 0.025 * sin(t * 0.20)) + vec2(0.37 + t * 0.010, 0.21 + t * 0.006);
-  // WCAG-safe mipmap base + crisp calm mid-ring crystal detail
+  // WCAG-safe mipmap base (tighter outer wing clarity in normal play; softened +1.2 under reducedFlash)
   float hiBright = smoothstep(0.72, 1.0, uBright);
-  float baseLod = 2.0 + 2.0 * smoothstep(0.25, 1.45, r) + 2.4 * hiBright;
+  float baseLod = 1.9 + 1.6 * smoothstep(0.25, 1.45, r) + 2.4 * hiBright + 1.2 * uReducedFlash;
   vec3 c = pic(q, baseLod);
-  // Subtle crisp inner crystal inlay so album-cover detail stays visibly sharp at 1080p
-  float innerRing = smoothstep(0.18, 0.34, r) * smoothstep(0.78, 0.52, r) * (1.0 - hiBright);
-  vec3 crispDetail = pic(q, 1.25 + 1.8 * hiBright);
+  // Subtle crisp inner/mid crystal inlay so album-cover detail stays visibly sharp at 1080p (off under reducedFlash)
+  float innerRing = smoothstep(0.16, 0.34, r) * smoothstep(0.95, 0.58, r) * (1.0 - hiBright) * (1.0 - uReducedFlash);
+  vec3 crispDetail = pic(q, 1.25 + 1.8 * hiBright + 1.2 * uReducedFlash);
   c = mix(c, crispDetail, innerRing * 0.38);
   c *= 0.55 + 0.45 * smoothstep(0.0, 0.24, r);
 
@@ -297,41 +298,42 @@ vec3 tunnel(vec2 p, float t, float v, out vec3 emissive) {
     k = mod(a + t * 0.028, seg) - seg * 0.5;
     rPoly = max(rEuclid * cos(k) / cos(seg * 0.5), 1e-3);
   }
-  // WCAG 2.3.1 safety: base cover wall uses uniform Euclidean depth & constant scroll (0.22 / 0.12) so corners never thin mip LOD;
-  // razor-sharp 1080p Flow.D circular/polygonal wireframe ribs use rPoly for crisp accelerator/architectural rings.
+  // WCAG 2.3.1 safety: base cover wall restores develop LOD (2.1 + 1.6*log2(1+depth) + 2.8*hiBright) & constant scroll (0.22 / 0.12);
+  // razor-sharp 1080p Flow.D circular/hexagonal/diamond ribs use perspective log(rPoly) spacing spanning both outer wings.
   float depth = 0.3 / rEuclid;
-  float polyDepth = 0.3 / rPoly;
   float hiBright = smoothstep(0.72, 1.0, uBright);
   vec2 uv = vec2(a / PI, depth * 0.35 + t * mix(0.22, 0.12, hiBright));
-  vec3 c = pic(uv, 3.25 + 1.6 * log2(1.0 + depth) + 2.2 * hiBright);
+  vec3 c = pic(uv, 2.1 + 1.6 * log2(1.0 + depth) + 2.8 * hiBright + 1.1 * uReducedFlash);
   float fog = smoothstep(0.04, 0.56, rEuclid);
   c *= fog;
 
-  // Razor-sharp native 1080p/1440p analytical architectural ribs (fwidth-antialiased, foreground-tapered)
-  float ringSpeed = mix(1.0, 1.20, clamp((uSpeed - 1.0) / 0.85, 0.0, 1.0));
-  float ringPhase = polyDepth * 7.0 - t * mix(4.0, 2.0, hiBright) * mix(ringSpeed, 1.0, hiBright);
-  float ringMask = smoothstep(0.08, 0.24, rPoly) * smoothstep(0.88, 0.42, rPoly);
+  // Perspective log(rPoly) rib spacing: guarantees 4-6 crisp advancing wireframe ribs across BOTH left & right wings (rPoly 0.14..1.72)
+  float ringSpeed = mix(1.0, 1.22, clamp((uSpeed - 1.0) / 0.85, 0.0, 1.0));
+  float logR = -log(max(rPoly, 0.04));
+  float ringPhase = logR * 12.6 - t * mix(3.2, 1.6, hiBright) * mix(ringSpeed, 1.0, hiBright);
+  float ringMask = smoothstep(0.08, 0.22, rPoly) * smoothstep(1.78, 1.08, rPoly);
   float ribSin = sin(ringPhase * 0.5);
-  float ribAA = min(0.095, max(fwidth(ribSin) * 1.30, 0.025));
+  float ribAA = min(0.095, max(fwidth(ribSin) * 1.55, 0.026));
   float sharpRib = (1.0 - smoothstep(0.0, ribAA, abs(ribSin))) * ringMask;
 
   // Co-phased architectural double-bevel circuit segments hugging each advancing rib (zero extra crossing cadence)
-  float dashSin = sin((ringPhase + 0.28) * 0.5);
-  float dashAA = min(0.085, max(fwidth(dashSin) * 1.20, 0.028));
-  float dashMask = smoothstep(0.30, 0.62, sin(a * (nodeAngle * 2.0) + floor(ringPhase / (2.0 * PI)) * 1.7));
-  float circuitDash = (1.0 - smoothstep(0.0, dashAA, abs(dashSin))) * dashMask * ringMask * 0.36;
+  float dashSin = sin((ringPhase + 0.38) * 0.5);
+  float dashAA = min(0.085, max(fwidth(dashSin) * 1.45, 0.028));
+  float dashMask = smoothstep(0.22, 0.56, sin(a * (nodeAngle * 2.0) + floor(ringPhase / (2.0 * PI)) * 1.7));
+  float circuitDash = (1.0 - smoothstep(0.0, dashAA, abs(dashSin))) * dashMask * ringMask * 0.58;
 
-  // Subtle corner/orbital node glints riding on each rib vertex (strictly clipped to rib intersections; zero spokes)
-  float cornerHit = exp(-pow(abs(abs(k) - seg * 0.5) * 28.0, 2.0));
-  float cornerGlint = sharpRib * cornerHit * 0.55;
+  // Crisp corner/orbital node glints riding on each rib vertex (strictly clipped to rib intersections; zero spokes)
+  float cornerHit = exp(-pow(abs(abs(k) - seg * 0.5) * 24.0, 2.0));
+  float cornerGlint = sharpRib * cornerHit * 0.78;
 
+  // Boosted low/default-brightness rib clarity (bright at b=0.35, safely damped as hiBright -> 1.0 for WCAG)
   float ribPulse = min(uPulse, 0.85);
-  float ribScale = mix(1.0, 0.16, hiBright) * (1.0 - 0.72 * uReducedFlash);
+  float ribScale = mix(1.22, 0.24, hiBright) * (1.0 - 0.72 * uReducedFlash);
   float portal = exp(-rEuclid * 8.5);
-  vec3 ribCol = mix(uColC, vec3(1.0), 0.22);
+  vec3 ribCol = mix(uColC, vec3(1.0), 0.36);
   emissive =
-    ribCol * (sharpRib * 0.58 + circuitDash * 0.34) * ribScale * fog * (0.56 + 0.42 * ribPulse + 0.24 * uFever) +
-    mix(uColA, vec3(1.0), 0.48) * cornerGlint * ribScale * fog * (0.58 + 0.36 * ribPulse) +
+    ribCol * (sharpRib * 0.94 + circuitDash * 0.58) * ribScale * fog * (0.72 + 0.45 * ribPulse + 0.25 * uFever) +
+    mix(uColA, vec3(1.0), 0.55) * cornerGlint * ribScale * fog * (0.75 + 0.40 * ribPulse) +
     mix(uColA, vec3(1.0), 0.45) * portal * (0.42 + 0.52 * ribPulse);
   return c;
 }
@@ -357,11 +359,11 @@ vec3 prism(vec2 p, float t, float v, out vec3 emissive) {
   float h2 = hash(id1 * 7.11 - id2 * 5.31);
   float dir = mod(id1 + id2, 2.0) < 0.5 ? 1.0 : -1.0;
 
-  // Calm-motion sharp album-cover refraction inside each crystal facet (LOD 1.65 normal -> visibly crisp 1080p jacket detail!)
-  float driftSpeed = mix(0.013, 0.006, hiBright) * mix(0.65, 1.0, smoothstep(0.5, 2.5, uProfile));
+  // Calm-motion sharp album-cover refraction inside each crystal facet (LOD 1.65 normal; softened +1.55 under reducedFlash)
+  float driftSpeed = mix(0.013, 0.006, hiBright) * mix(0.65, 1.0, smoothstep(0.5, 2.5, uProfile)) * mix(1.0, 0.65, uReducedFlash);
   vec2 refractOff = vec2((h - 0.5) * 0.42, (h2 - 0.5) * 0.36);
   vec2 uv = vec2(p.x * 0.44 + 0.5, p.y * 0.44 + 0.5) + refractOff + vec2(0.0, dir * t * driftSpeed * (0.55 + 0.65 * h));
-  float pLod = 1.65 + 2.15 * hiBright;
+  float pLod = 1.65 + 2.15 * hiBright + 1.55 * uReducedFlash;
 
   // Crisp analytical bevel edges on both crystal axes (fwidth-antialiased native 1080p/1440p)
   float dEdge1 = min(f1, 1.0 - f1);

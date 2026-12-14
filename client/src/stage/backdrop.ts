@@ -244,7 +244,7 @@ vec3 kaleido(vec2 p, float t, float v) {
   vec2 q = r * vec2(cos(a), sin(a));
   q = q * (0.42 + 0.025 * sin(t * 0.20)) + vec2(0.37 + t * 0.010, 0.21 + t * 0.006);
   float hiBright = smoothstep(0.72, 1.0, uBright);
-  vec3 c = pic(q, 2.0 + 2.0 * smoothstep(0.25, 1.45, r) + 2.4 * hiBright);
+  vec3 c = pic(q, 1.9 + 1.6 * smoothstep(0.25, 1.45, r) + 2.4 * hiBright);
   float dPoly1 = sdPolygon(p, n, 0.34, t * 0.06 * spinDir);
   float dPoly2 = sdPolygon(p, n, 0.62, -t * 0.045 * spinDir + PI / n);
   float polyLine = aaLine(dPoly1, 0.0026) * 0.45 + aaLine(dPoly2, 0.0024) * 0.38;
@@ -265,19 +265,19 @@ vec3 tunnel(vec2 p, float t, float v) {
     rPoly = max(rEuclid * cos(k) / cos(seg * 0.5), 1e-3);
   }
   float depth = 0.3 / rEuclid;
-  float polyDepth = 0.3 / rPoly;
-  // WCAG 2.3.1 safety margin: constant develop scroll cadence (0.22 / 0.12) & uniform Euclidean mip LOD
+  // WCAG 2.3.1 safety margin: constant develop scroll cadence (0.22 / 0.12) & develop wall LOD (2.1)
   float hiBright = smoothstep(0.72, 1.0, uBright);
   vec2 uv = vec2(a / PI, depth * 0.35 + t * mix(0.22, 0.12, hiBright));
-  vec3 c = pic(uv, 3.25 + 1.6 * log2(1.0 + depth) + 2.2 * hiBright);
+  vec3 c = pic(uv, 2.1 + 1.6 * log2(1.0 + depth) + 2.8 * hiBright);
   float fog = smoothstep(0.04, 0.56, rEuclid);
   c *= fog;
-  // Crisp native 1080p polygonal architectural wireframe ribs coming up the tunnel
-  float ringPhase = polyDepth * 7.0 - t * mix(4.0, 2.0, hiBright);
-  float ringMask = smoothstep(0.08, 0.25, rPoly) * smoothstep(0.96, 0.42, rPoly);
+  // Perspective log(rPoly) polygonal wireframe ribs spanning both outer wings
+  float logR = -log(max(rPoly, 0.04));
+  float ringPhase = logR * 12.6 - t * mix(3.2, 1.6, hiBright);
+  float ringMask = smoothstep(0.08, 0.22, rPoly) * smoothstep(1.78, 1.08, rPoly);
   float ribSin = sin(ringPhase * 0.5);
-  float ribLine = (1.0 - smoothstep(0.0, min(0.11, max(fwidth(ribSin) * 1.35, 0.028)), abs(ribSin))) * ringMask * mix(1.0, 0.18, hiBright);
-  c += mix(uColC, vec3(1.0), 0.24) * ribLine * 0.38 * fog * (0.58 + 0.60 * uPulse);
+  float ribLine = (1.0 - smoothstep(0.0, min(0.095, max(fwidth(ribSin) * 1.55, 0.026)), abs(ribSin))) * ringMask * mix(1.0, 0.22, hiBright);
+  c += mix(uColC, vec3(1.0), 0.34) * ribLine * 0.52 * fog * (0.68 + 0.48 * uPulse);
   c += mix(uColA, vec3(1.0), 0.45) * exp(-rEuclid * 8.5) * (0.4 + 0.6 * uPulse);
   return c;
 }

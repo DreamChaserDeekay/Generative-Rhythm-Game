@@ -309,12 +309,17 @@ def test_offline_genre_and_acoustic_visual_profile_classification() -> None:
     # 1) Explicit metadata genre tags (including Korean tags and classic-rock disambiguation)
     assert classify_visual_profile_from_tag("Classical") == "classical"
     assert classify_visual_profile_from_tag("Solo Piano") == "classical"
+    assert classify_visual_profile_from_tag("Acoustic") == "classical"
+    assert classify_visual_profile_from_tag("어쿠스틱") == "classical"
     assert classify_visual_profile_from_tag("클래식") == "classical"
     assert classify_visual_profile_from_tag("Classic Rock") == "melodic_pop"
     assert classify_visual_profile_from_tag("Jazz Lounge") == "jazz_lounge"
     assert classify_visual_profile_from_tag("Lo-Fi Chill") == "jazz_lounge"
     assert classify_visual_profile_from_tag("J-Pop") == "melodic_pop"
     assert classify_visual_profile_from_tag("UK Hardcore / Trance") == "electronic_cyber"
+    # Word-boundary guard: 'Trap' must not match 'rap', 'Ghost' must not match 'ost'
+    assert classify_visual_profile_from_tag("Trap") is None
+    assert classify_visual_profile_from_tag("Ghost") is None
 
     # 2) Pure acoustic DSP/ML stem + harmonicity + tempo classification (no genre tag!)
     piano_analysis = {

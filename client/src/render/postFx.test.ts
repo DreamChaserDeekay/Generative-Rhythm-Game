@@ -179,9 +179,16 @@ describe('GLSL 300 es split-pass shader invariants', () => {
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('fwidth(');
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('sdHex');
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('sdPolygon');
+    // Perspective log(rPoly) tunnel ribs across full wing span, restored develop wall LOD & reducedFlash LOD softeners
+    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('-log(max(rPoly');
+    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('2.1 + 1.6 * log2(1.0 + depth) + 2.8 * hiBright');
+    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('1.55 * uReducedFlash');
+    expect(INTEGRATED_BACKDROP_FRAGMENT).not.toContain('t * calmScale');
     expect(BACKDROP_FRAGMENT).toContain('fwidth(');
     expect(BACKDROP_FRAGMENT).toContain('sdHex');
     expect(BACKDROP_FRAGMENT).toContain('sdPolygon');
+    expect(BACKDROP_FRAGMENT).toContain('-log(max(rPoly');
+    expect(BACKDROP_FRAGMENT).toContain('2.1 + 1.6 * log2(1.0 + depth) + 2.8 * hiBright');
     // Tunnel picture scroll stays decoupled from uSpeed (uses constant 0.22 / 0.12 develop cadence; speed applies to rings only)
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('t * mix(0.22, 0.12, hiBright)');
     expect(BACKDROP_FRAGMENT).toContain('t * mix(0.22, 0.12, hiBright)');

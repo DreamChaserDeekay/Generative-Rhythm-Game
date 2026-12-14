@@ -25,6 +25,8 @@ describe('Genre-adaptive visual profile classification & show direction', () => 
   it('classifies genre tags accurately including Korean tags and classic-rock disambiguation', () => {
     expect(classifyVisualProfileFromTag('Classical')).toBe('classical');
     expect(classifyVisualProfileFromTag('Solo Piano')).toBe('classical');
+    expect(classifyVisualProfileFromTag('Acoustic')).toBe('classical');
+    expect(classifyVisualProfileFromTag('어쿠스틱')).toBe('classical');
     expect(classifyVisualProfileFromTag('클래식 / 피아노')).toBe('classical');
     expect(classifyVisualProfileFromTag('Classic Rock')).toBe('melodic_pop');
     expect(classifyVisualProfileFromTag('Jazz Fusion')).toBe('jazz_lounge');
@@ -32,6 +34,9 @@ describe('Genre-adaptive visual profile classification & show direction', () => 
     expect(classifyVisualProfileFromTag('J-Pop / Anime')).toBe('melodic_pop');
     expect(classifyVisualProfileFromTag('UK Hardcore')).toBe('electronic_cyber');
     expect(classifyVisualProfileFromTag('Psytrance / EDM')).toBe('electronic_cyber');
+    // Word-boundary guard: 'trap' must not match 'rap', 'ghost' must not match 'ost'
+    expect(classifyVisualProfileFromTag('Trap')).toBeNull();
+    expect(classifyVisualProfileFromTag('Ghost')).toBeNull();
     expect(classifyVisualProfileFromTag('')).toBeNull();
   });
 
