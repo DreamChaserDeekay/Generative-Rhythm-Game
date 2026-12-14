@@ -815,6 +815,43 @@ export class Hud {
     const used = Math.ceil(Math.max(reach + linePad.right, rows)) + 2;
     if (used < info.offsetWidth) info.style.setProperty('--info-room', `${used}px`);
     this.infoBottom = info.offsetTop + info.offsetHeight * shrink;
+    if (this.readouts) this.fitReadouts(p, this.readouts);
+  }
+
+  /** Fit once at the held camera envelope, not at every kick. The cards stay level and stationary. */
+  private fitReadouts(p: HudPlane, left: HTMLElement): void {
+    const right = this.root.querySelector<HTMLElement>('.hud-meter')!;
+    const width = this.root.clientWidth;
+    const height = this.screenHeight;
+    const margin = 12 * this.hudScale;
+    const x = p.halfWidth + p.sideOut;
+    const room = (row: number) => {
+      const l = planePoint(p.h, -x, planeYAt(p.h, -x, row))[0];
+      const r = planePoint(p.h, x, planeYAt(p.h, x, row))[0];
+      return Math.min(l, width - r);
+    };
+    const limit = (card: HTMLElement, inset: number) => {
+      // The projected edges are straight. Search for the lowest safe row.
+      const need = inset + card.offsetWidth + margin;
+      let lo = 0, hi = height * 0.81;
+      if (room(hi) >= need) return hi;
+      for (let i = 0; i < 10; i++) {
+        const mid = (lo + hi) * 0.5;
+        if (room(mid) >= need) lo = mid;
+        else hi = mid;
+      }
+      return lo;
+    };
+    this.root.classList.remove('hud-tight');
+    const bottom = () => Math.min(limit(left, left.offsetLeft), limit(right, width - right.offsetLeft - right.offsetWidth));
+    let foot = bottom();
+    if (foot < Math.max(0.64 * height, this.infoBottom + left.offsetHeight + margin, right.offsetHeight + margin)) {
+      this.root.classList.add('hud-tight');
+      foot = bottom();
+    }
+    const leftFoot = Math.max(foot, this.infoBottom + left.offsetHeight + 8);
+    left.style.bottom = Math.max(0, Math.ceil(height - leftFoot)) + 'px';
+    right.style.bottom = Math.max(0, Math.ceil(height - Math.max(foot, right.offsetHeight + 8))) + 'px';
   }
 
   /**
@@ -1068,7 +1105,7 @@ export class Hud {
       this.onDeck = on;
       if (this.readouts) (on ? this.plane : this.readouts).append(this.speed);
       const moved = [this.scoreRow];
-      const kept = this.allRows.filter((row) => !on || (!moved.includes(row) && row !== this.maxComboRow));
+      const kept = this.allRows.filter((row) => !on || (!moved.includes(row) && (this.readouts || row !== this.maxComboRow)));
       this.panel.replaceChildren(...kept);
       if (on) this.plane.append(...moved);
       else this.maxComboRow.removeAttribute('style');
@@ -1160,7 +1197,7 @@ export class Hud {
 
   /** SPEED beside the gear (on start and when it changes). */
   setSpeed(hiSpeed: number): void {
-    if (this.readouts && this.speedNum.textContent && !this.still && !this.reducedFlash) {
+    if (this.readouts && this.speedNum.textContent && this.speedNum.textContent !== speedText(hiSpeed) && !this.still && !this.reducedFlash) {
       this.speedNum.animate([{ color: 'var(--g-max)' }, { color: 'inherit' }], { duration: 650 });
     }
     this.speedNum.textContent = speedText(hiSpeed);

@@ -2144,11 +2144,19 @@ p.hint {
 .hud-meter .hud-gauge-name { position: absolute; top: 5em; left: 2.6em; }
 .hud.playing-compact .hud-artist, .hud.playing-compact .hud-jacket { display: none; }
 .hud.playing-compact .hud-info { background: #07101aca; }
-@media (max-aspect-ratio: 3/2) {
-  .hud-readouts, .hud-meter { bottom: 32%; }
-  .hud-readouts { left: 1%; min-width: 0; }
-  .hud-meter { right: 1%; }
+.hud-tight .hud-readouts, .hud-tight .hud-meter {
+  --label: clamp(12px, 1.52vh, 16px);
+  --num: clamp(16px, 2.16vh, 25px);
 }
+.hud-tight .hud-readouts {
+  left: 1%;
+  min-width: 13em;
+  gap: 0.18em;
+  padding: 0.55em;
+}
+.hud-tight .hud-readouts .hud-row { gap: 0.4em; }
+.hud-tight .hud-readouts .hud-speed { padding-top: 0.18em; }
+.hud-tight .hud-meter { right: 1%; width: 9em; --meter-height: 23vh; }
 
 .hud-pace.ahead { color: var(--g-high); }
 .hud-pace.behind { color: var(--g-break); }
