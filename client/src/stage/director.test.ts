@@ -26,7 +26,7 @@ describe('the director', () => {
   it('steadies a two-hand chord before its beat without flattening a quiet build', () => {
     const data = chart();
     // Beat 30 already has lane 2. One more key on the opposite hand is enough.
-    data.notes = [...data.notes, { beat: 30, t: 15_000, lane: 0, type: 'tap' }].sort((a, b) => a.t - b.t);
+    data.notes.splice(30, 0, { beat: 30, t: 15_000, lane: 0, type: 'tap' });
     const d = new StageDirector(data, keys4, 32_000, settings());
     const near = d.frame(14_800, 0);
     const plain = sampleShow(d.show, 14_800, restState());
