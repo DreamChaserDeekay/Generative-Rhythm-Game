@@ -7,13 +7,14 @@ test('wide gear: level readouts avoid the track and song plate on resize', async
   test.setTimeout(150_000);
   const song = await stageSong(page);
   const width = 1.4;
+  const { offsetMs, tempoMap } = song.analysis.timing;
+  const beat = (ms: number) => (ms - offsetMs) * tempoMap[0].bpm / 60_000;
   await serveStageCharts(page, song, { noEffects: true, alter: ({ notes }) => {
-    const first = notes.findIndex(n => n.t >= 11_000);
     const end = notes.findIndex(n => n.t >= 16_000);
     // A hold crosses the left half of both labels, followed by a rest.
-    notes.splice(first, end - first,
-      { lane: 2, type: 'tap', t: 12_000, beat: 25.6 },
-      { lane: 1, type: 'hold', t: 12_030, beat: 25.664, endT: 13_500, endBeat: 28.8 });
+    notes.splice(0, end,
+      { lane: 2, type: 'tap', t: 12_000, beat: beat(12_000) },
+      { lane: 1, type: 'hold', t: 12_000, beat: beat(12_000), endT: 13_500, endBeat: beat(13_500) });
   } });
   await page.addInitScript((laneWidthScale) => localStorage.setItem('grg.settings.v1', JSON.stringify({
     lastKeyMode: '4K', lastDifficulty: 'HARD', stageFx: 'standard', laneWidthScale, judgeCounter: true, pacemaker: '95',
