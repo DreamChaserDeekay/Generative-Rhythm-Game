@@ -5,6 +5,7 @@ import { planShow, seedOf, type Show, type StageLevel } from './show';
 import { lastAtOrBefore, structureOf, type SceneKind, type Structure } from './structure';
 import type { VisualProfile } from './visualProfile';
 import { readingPeaks, readingWeight } from './reading';
+import { PhraseMemory } from './phraseMemory';
 
 /**
  * The stage's director for one play: the chart's show (show.ts) read on the song's clock each frame, with what
@@ -74,6 +75,7 @@ export class StageDirector {
   visualProfile: VisualProfile;
   /** The stage as of the last frame() (one object, filled in again each frame). */
   readonly state: StageState = restState();
+  readonly phrases: PhraseMemory;
   /** How warm the play has the stage (0..1), and how much of FEVER is on (0..1). */
   heat = 0;
   fever = 0;
@@ -96,6 +98,7 @@ export class StageDirector {
     this.peaks = settings.spectacle ? [] : readingPeaks(chart.notes, lanes);
     this.visualProfile = settings.visualProfile ?? 'electronic_cyber';
     this.structure = structureOf({ notes: chart.notes, lanes, timing: chart.timing, sections: chart.sections, durationMs });
+    this.phrases = new PhraseMemory(this.structure, chart.sections, lanes.length, this.showSeed);
     this.cameraScale = settings.still ? 0 : clamp(settings.camera / CAMERA_DEFAULT, 0, CAMERA_SCALE_MAX) * (settings.reducedFlash ? 0.5 : 1);
     // (a spin is a whole turn or none: a camera turned well down gets the moves the lower levels have in its place)
     this.show = planShow(this.structure, {
@@ -148,6 +151,7 @@ export class StageDirector {
 
   /** A new run of the same chart (a retry, a practice loop's next round): the play's own part starts over. */
   reset(): void {
+    this.phrases.reset();
     this.combo = 0;
     this.heat = 0;
     this.fever = 0;
@@ -163,6 +167,7 @@ export class StageDirector {
    */
   frame(songMs: number, perfNow: number, live = true): StageState {
     const s = sampleShow(this.show, songMs, this.state);
+    s.phrase = this.phrases.sample(songMs);
     const dt = Number.isNaN(this.lastPerf) ? 0 : clamp(perfNow - this.lastPerf, 0, 100);
     this.lastPerf = perfNow;
     const target = live ? clamp(this.combo / HEAT_COMBO, 0, 1) : 0;

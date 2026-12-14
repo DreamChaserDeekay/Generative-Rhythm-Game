@@ -95,6 +95,7 @@ import { Hud, type HudStats } from './Hud';
 import { LAMP_CLASS } from './lamps';
 import { PlayBackground } from './PlayBackground';
 import { practiceRunStart } from './practiceLead';
+import { presentationFor } from './presentation';
 import { offsetText } from './resultBreakdown';
 import { leadingStem } from './songArt';
 import { judgementChip, judgementSettingsOf, paceRatio, pacemakerLabel, playbackRateText, playedSettings, playModeLabel } from './playRules';
@@ -422,8 +423,8 @@ export class PlayController {
     this.callbacks = callbacks;
     const { request } = setup;
     // a replay plays under the judgement settings it was recorded with, an editor test on the chart as written
-    const settings = playedSettings(request, setup.settings);
-    this.settings = settings;
+    this.settings = playedSettings(request, setup.settings);
+    const { settings, spectacle } = presentationFor(this.settings, request);
     this.practice = request.practice ?? null;
     this.rate = setup.bufferPlacement.rate;
 
@@ -542,6 +543,7 @@ export class PlayController {
             reducedFlash: settings.reducedFlash,
             still: this.still,
             visualProfile: initialScript?.visualProfile,
+            spectacle: spectacle && !this.still,
           })
         : null;
     this.cameraFx = new CameraFx(this.director ? [] : (this.chart.effects ?? []), this.chart.timing, settings.cameraFx * (settings.reducedFlash ? 0.5 : 1));
@@ -1613,6 +1615,7 @@ export class PlayController {
         this.lastMilestoneCombo = e.combo;
       }
       this.director?.onCombo(e.combo, e.isBreak, now);
+      if (!e.isBreak && e.kind !== 'tail') this.director?.phrases.hit(this.session.notes[e.noteIndex]);
       if (e.isBreak) this.renderer.missEffect(e.lane, now);
       else this.renderer.hitEffect(e.lane, GRADE_COLORS[e.cls] ?? 0xffffff, now, classifyHitGrade(e.percent, false), e.kind !== 'tail' && e.errorMs !== null);
       if (this.stemVoices && !this.setup.request.autoPlay && e.kind !== 'tail' && e.errorMs !== null) {

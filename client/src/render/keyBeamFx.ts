@@ -84,7 +84,7 @@ void main() {
   float structure = (bodyFill + centerCore * energyTex + edgeRail * (0.95 + 0.45 * noise.g)) * lengthEnv * scanline;
   float intensity = (structure + baseIgnition * 0.92) * uLevel;
   // Keep the contact point and edge filaments, leave the next note a dark floor.
-  intensity *= mix(0.105 + 0.19 * smoothstep(0.125, 0.22, dist), 0.58, smoothstep(0.87, 0.99, cx))
+  intensity *= mix(0.072 + 0.31 * smoothstep(0.18, 0.27, dist), 0.58, smoothstep(0.87, 0.99, cx))
              + 0.30 * exp(-dist * 80.0);
   if (intensity <= 0.004) discard;
 

@@ -864,14 +864,14 @@ export class HitVfxSystem {
       pSlot.sceneMesh.visible = true;
       pSlot.sceneMat.uniforms.uProgress.value = p;
       pSlot.sceneMat.uniforms.uTime.value = nowSec;
-      pSlot.sceneMat.uniforms.uGain.value = pSlot.baseGain * 0.6;
+      pSlot.sceneMat.uniforms.uGain.value = pSlot.baseGain * 0.69;
 
       pSlot.bloomMesh.position.copy(pSlot.sceneMesh.position);
       pSlot.bloomMesh.scale.copy(pSlot.sceneMesh.scale);
       pSlot.bloomMesh.visible = bloomMult > 0.005;
       pSlot.bloomMat.uniforms.uProgress.value = p;
       pSlot.bloomMat.uniforms.uTime.value = nowSec;
-      pSlot.bloomMat.uniforms.uGain.value = pSlot.baseGain * 0.25 * bloomMult;
+      pSlot.bloomMat.uniforms.uGain.value = pSlot.baseGain * 0.31 * bloomMult;
     }
 
     let fCount = 0;

@@ -164,6 +164,7 @@ export interface Settings {
    * camera's moves, the light over the whole screen and the backdrop. Off, or how much of it.
    */
   stageFx: StageFx;
+  presentation: Partial<Record<KeyModeId, Presentation>>;
   /** 스테이지 배경: the show's moving backdrop made of the song's jacket (a song with a background video shows the video). */
   stageBackdrop: boolean;
   /** 이펙트 품질: HDR Selective Bloom, GPU post-processing and integrated backdrop quality preset. */
@@ -195,6 +196,7 @@ export interface Settings {
 /** 스테이지 연출: off, or one of the show's levels (stage/show.ts StageLevel). */
 export const STAGE_FX = ['off', 'low', 'standard', 'high'] as const;
 export type StageFx = (typeof STAGE_FX)[number];
+export type Presentation = 'concert' | 'focus' | 'cinema';
 
 export const BASE_VISIBLE_MS = 5000;
 export const HI_SPEED_MIN = 0.5;
@@ -275,6 +277,7 @@ export const DEFAULT_SETTINGS: Settings = {
   uiSound: true,
   cameraFx: 0.6,
   stageFx: 'standard',
+  presentation: {},
   stageBackdrop: true,
   fxQuality: 'high',
   hitEffectSize: 'normal',
@@ -404,6 +407,12 @@ export function sanitizeSettings(raw: Partial<Settings>): Settings {
   s.barLines = s.barLines !== false;
   s.cameraFx = num(s.cameraFx, 0, 1, d.cameraFx);
   s.stageFx = pick(s.stageFx, STAGE_FX, d.stageFx);
+  const presentation = s.presentation;
+  s.presentation = {};
+  for (const mode of Object.keys(keyModes) as KeyModeId[]) {
+    const style = presentation?.[mode];
+    if (style === 'focus' || style === 'cinema') s.presentation[mode] = style;
+  }
   s.stageBackdrop = typeof s.stageBackdrop === 'boolean' ? s.stageBackdrop : d.stageBackdrop;
   s.fxQuality = pick(s.fxQuality, FX_QUALITIES, d.fxQuality);
   s.fxSound = typeof s.fxSound === 'boolean' ? s.fxSound : d.fxSound;

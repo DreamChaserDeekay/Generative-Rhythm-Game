@@ -10,6 +10,7 @@ export { eased };
  * own units (see show.ts); the director scales and bounds them for the screen (director.ts).
  */
 export interface StageState {
+  phrase?: import('./phraseMemory').PhraseTrace;
   // ── the camera (about the judge line, which stays put)
   /** How much closer the view is (0 as set; + closer). */
   zoom: number;

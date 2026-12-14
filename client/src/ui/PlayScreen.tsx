@@ -16,6 +16,7 @@ import { leaveLampOrigin } from './jacketFlight';
 import { LoadingCard } from './LoadingCard';
 import { PlayController, type PlayOutcome } from './PlayController';
 import { practicePrerollMs } from './practiceLead';
+import { presentationFor } from './presentation';
 import { hintUiSound, playUiSound, setPlayMenuUp } from './uiSound';
 
 interface Props {
@@ -63,7 +64,7 @@ export function PlayScreen({ request, settings, onSettingsChange, onFinish, onQu
     const skin = skinOf(settings);
     const artLoad = loadSkinArt(skin);
     const fontLoad = loadHudFont(hudTypeFor(skin.style, settings.hudType));
-    const bestReplayLoad = bestReplayOf(request, settings);
+    const bestReplayLoad = bestReplayOf(request, presentationFor(settings, request).settings);
     (async () => {
       try {
         const engine = getAudioEngine();
