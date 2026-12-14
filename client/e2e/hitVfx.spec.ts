@@ -142,7 +142,11 @@ for (const keyMode of ['4K', '6K+FX'] as const) {
     expect(errors).toEqual([]);
     expect(rows).toHaveLength(9);
     console.log(keyMode, 'above/below/bare below', rows.map((r) => [r.ratio, r.lowerRatio, r.lowerBare].join('/')).join(' '));
-    for (const row of rows) expect(row.ratio, JSON.stringify(row)).toBeGreaterThanOrEqual(row.ahead <= 40 ? 4.5 : 7);
+    for (const row of rows) {
+      const minimum = row.ahead <= 40 ? 4.5 : 7;
+      expect(row.ratio, JSON.stringify(row)).toBeGreaterThanOrEqual(minimum);
+      expect(row.lowerRatio, JSON.stringify(row)).toBeGreaterThanOrEqual(minimum);
+    }
   });
 }
 
