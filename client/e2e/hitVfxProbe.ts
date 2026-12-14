@@ -631,14 +631,14 @@ function drawBlackComposite(src: HTMLCanvasElement): Uint8ClampedArray {
  * Verifies WCAG relative-luminance contrast of an oncoming blue note on the SAME struck lane (lane 1)
  * after a MAX 100% hit at `ahead = 40/60/90ms` and `after = 60/100/160ms`.
  */
-export function runSameLaneContrastProbe(keyMode: '4K' | '6K+FX' = '4K', held = false): SameLaneContrastRow[] {
+export function runSameLaneContrastProbe(keyMode: '4K' | '6K+FX' = '4K', held = false, visibleMs = 1250): SameLaneContrastRow[] {
   const mode = keyModes[keyMode];
   const lane = keyMode === '4K' ? 1 : 2;
   const timing = { offsetMs: 0, tempoMap: [{ beat: 0, bpm: 120 }], meter: [{ measure: 0, beatsPerMeasure: 4 }] };
   const tempo = new TempoMap(timing);
   const scroll = new ScrollModel({
     trackLength: cameraConfig.trackLength,
-    visibleMs: 1250,
+    visibleMs,
     lift: 0,
     mode: 'time',
     timing,
@@ -724,6 +724,7 @@ export function runSameLaneContrastProbe(keyMode: '4K' | '6K+FX' = '4K', held = 
         }
       }
     }
+    if (right - left < 8 || top > bottom) throw new Error(`No visible note for ${keyMode} at ${ahead} ms`);
     const [fy0, fy1] = [Math.max(0, top - 12), top - 4];
     const bn = meanLin(bare, left + 3, right - 3, top, bottom);
     const bf = meanLin(bare, left + 3, right - 3, fy0, fy1);

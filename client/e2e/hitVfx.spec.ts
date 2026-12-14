@@ -130,15 +130,15 @@ test('Phase 2 GPU pixel probe: 3D hit VFX grades, 3K chord amplification, 1024+ 
   expect(res.safety.reducedActiveFlares).toBe(0);
 });
 
-for (const keyMode of ['4K', '6K+FX'] as const) {
-  test(`Held key contrast: ${keyMode}, single and stacked hits`, async ({ page }) => {
+for (const [keyMode, visibleMs] of [['4K', 1250], ['6K+FX', 1250], ['6K+FX', 500]] as const) {
+  test(`Held key contrast: ${keyMode}, ${visibleMs}ms, single and stacked hits`, async ({ page }) => {
     const errors = watchWebGlErrors(page);
     await page.goto('/');
-    const rows = await page.evaluate(async (mode) => {
+    const rows = await page.evaluate(async ({ mode, visible }) => {
       const mod = (await import('/e2e/hitVfxProbe.ts' as string)) as typeof import('./hitVfxProbe');
       await mod.loadVfxImages();
-      return mod.runSameLaneContrastProbe(mode, true);
-    }, keyMode);
+      return mod.runSameLaneContrastProbe(mode, true, visible);
+    }, { mode: keyMode, visible: visibleMs });
     expect(errors).toEqual([]);
     expect(rows).toHaveLength(9);
     console.log(keyMode, 'above/below/bare below', rows.map((r) => [r.ratio, r.lowerRatio, r.lowerBare].join('/')).join(' '));
@@ -175,6 +175,7 @@ test('Phase 2 same-lane oncoming note WCAG contrast (>= 4.5:1 @40ms, >= 7.0:1 @6
   expect(contrastRows.length).toBe(9);
   for (const row of contrastRows) {
     const minRatio = row.ahead <= 40 ? 4.5 : 7.0;
+    expect(row.lowerRatio, JSON.stringify(row)).toBeGreaterThanOrEqual(minRatio);
     expect(
       row.ratio,
       `same-lane contrast ahead=${row.ahead}ms after=${row.after}ms: ratio=${row.ratio}:1 (bare=${row.bareRatio}:1)`,
