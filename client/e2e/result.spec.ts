@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { songInfo, tool } from './songSelect';
+import { pickStageSong, serveStageCharts, stageSong } from './stageSong';
 
 function trackErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -420,15 +421,15 @@ test('F6 takes the missed bars into a slowed loop on the same random placement w
       presentation: { '4K': 'focus' },
     }));
   });
-  const title = 'Demo Groove 146';
-  const find = async () => ((await (await page.request.get('/api/songs')).json()).songs as { title: string; status: string }[]).find((s) => s.title === title);
-  expect((await page.request.post('/api/songs/demo', { data: { bpm: 146, bars: 8, seed: 14 } })).ok()).toBe(true);
-  await expect.poll(async () => (await find())?.status, { timeout: 60_000 }).toBe('ready');
+  const song = await stageSong(page);
+  await serveStageCharts(page, song, { noEffects: true });
   let saves = 0;
-  page.on('request', (q) => { if (q.method() === 'POST' && q.url().endsWith('/api/scores')) saves++; });
-  await page.goto('/');
-  await page.getByTestId('song-item').filter({ hasText: title }).click();
-  await expect(page.getByTestId('chart-level')).toBeVisible({ timeout: 30_000 });
+  // The synthetic stage chart is not registered with the score database.
+  await page.route('**/api/scores', (route) => {
+    if (route.request().method() === 'POST') saves++;
+    return route.fulfill({ json: { id: 1, records: [] } });
+  });
+  await pickStageSong(page, '4K', 'NORMAL');
   await page.getByTestId('hint-enter').click();
   await settled(page);
   await expect(page.getByTestId('result-practice')).toBeEnabled();
