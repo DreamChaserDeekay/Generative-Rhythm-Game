@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { MASK_LANES } from './impactMask';
+
+const EMPTY_ZONES = new Float32Array(MASK_LANES * 3);
 
 /**
  * GPU Instanced 3D Velocity-Stretched Spark Particle System (Phase 2).
@@ -57,6 +60,7 @@ uniform mat4 projectionMatrix;
 uniform float uTime;
 uniform float uAspect;
 uniform float uSizeScale;
+uniform vec3 uReadZones[${MASK_LANES}];
 
 out vec2 vUv;
 out vec3 vColor;
@@ -104,7 +108,14 @@ void main() {
   vec2 perp = vec2(-dir.y, dir.x);
 
   // Screen-space velocity-stretched needle dimensions (perspective-aware via clip0.w)
-  float base = aLife.z * uSizeScale / max(clip0.w * 0.14, 0.65);
+  // A spark can drift into another key. Protect the lane it actually crosses, not its emitter.
+  float guard = 0.0;
+  for (int i = 0; i < ${MASK_LANES}; i++) {
+    vec3 zone = uReadZones[i];
+    float fringe = abs(pos.x - zone.x) - zone.y;
+    guard = max(guard, zone.z * (1.0 - smoothstep(0.0, 0.38, fringe)));
+  }
+  float base = aLife.z * uSizeScale * (1.0 - 0.52 * guard) / max(clip0.w * 0.14, 0.65);
   float halfLen = clamp(base * (1.35 + spd * 11.5), base * 1.2, 0.16);
   float halfWid = clamp(base * 0.36 * (1.0 - 0.35 * t), 0.0018, 0.022);
 
@@ -115,7 +126,7 @@ void main() {
   vColor = aColor;
   // Crisp ignition + smooth quadratic tail fade + subtle high-frequency diamond glint
   float glint = 0.82 + 0.18 * sin(age * 48.0 + aLife.x * 19.0);
-  vFade = smoothstep(0.0, 0.06, t) * pow(1.0 - t, 1.55) * glint;
+  vFade = smoothstep(0.0, 0.06, t) * pow(1.0 - t, 1.55) * glint * (1.0 - 0.985 * guard);
   vHot = pow(1.0 - t, 2.2);
 }`;
 
@@ -215,6 +226,7 @@ export class SparkField {
           uTime: { value: 0 },
           uAspect: { value: 16 / 9 },
           uSizeScale: { value: 1 },
+          uReadZones: { value: EMPTY_ZONES },
           uGain: { value: 1 },
           uOutputSrgb: { value: outputSrgb ? 1 : 0 },
         },
@@ -309,7 +321,9 @@ export class SparkField {
   }
 
   /** Syncs GPU buffers & uniforms for the current frame; hides both meshes automatically when idle. */
-  update(nowSec: number, aspect: number, sizeScale: number, sceneGain: number, bloomGain: number): void {
+  update(nowSec: number, aspect: number, sizeScale: number, sceneGain: number, bloomGain: number, zones = EMPTY_ZONES): void {
+    this.sceneMat.uniforms.uReadZones.value = zones;
+    this.bloomMat.uniforms.uReadZones.value = zones;
     if (this.dirty) {
       this.originAttr.needsUpdate = true;
       this.velAttr.needsUpdate = true;
