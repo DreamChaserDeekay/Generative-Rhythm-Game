@@ -1476,7 +1476,10 @@ export class PlayController {
       // the loop's accuracy and timing for a moment as the next one starts, and kept for leaving
       const result = this.session.result();
       this.loops++;
-      this.lastLoop = { result, chart: this.chart, placement: this.placement, practice: this.practice, loop: this.loops, replay: null, offsets: this.playOffsets() };
+      this.lastLoop = {
+        result, chart: this.chart, placement: this.placement, practice: this.practice, loop: this.loops,
+        replay: null, offsets: this.playOffsets(), signature: this.signature(),
+      };
       // the next round starts as it is: no start's show every few seconds
       this.quietStart = true;
       this.restart();
@@ -1603,8 +1606,12 @@ export class PlayController {
           result: { score: result.score, rate: result.rate, maxCombo: result.maxCombo, lamp: result.lamp },
         }
       : null;
-    const signature = this.settings.stageBackdrop ? this.director?.phrases.signature() : undefined;
+    const signature = this.signature();
     this.callbacks.onFinish({ result, chart: this.chart, placement: this.placement, practice: this.practice, replay, offsets, signature });
+  }
+
+  private signature(): number[] | undefined {
+    return this.settings.stageBackdrop ? this.director?.phrases.signature() : undefined;
   }
 
   private readonly onSessionEvent = (e: SessionEvent): void => {
@@ -1626,7 +1633,7 @@ export class PlayController {
         this.lastMilestoneCombo = e.combo;
       }
       this.director?.onCombo(e.combo, e.isBreak, now);
-      if (!e.isBreak && e.kind !== 'tail') this.director?.phrases.hit(this.session.notes[e.noteIndex]);
+      this.director?.phrases.judge(this.session.notes[e.noteIndex], e);
       if (e.isBreak) this.renderer.missEffect(e.lane, now);
       else if (e.kind === 'tail') this.renderer.releaseEffect(e.lane, now);
       else {

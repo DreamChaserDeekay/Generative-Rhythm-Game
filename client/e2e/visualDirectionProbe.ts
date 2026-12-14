@@ -539,6 +539,7 @@ export async function runVisualDirectionProbe(): Promise<VisualDirectionProbeRes
   });
   renderer.reset();
   const emptyTrace: PhraseTrace = {
+    firstHand: 0, occurrence: 1, dominantStem: null, accuracy: null,
     seed: 303,
     slots: new Float32Array(16),
     previous: null,
@@ -560,6 +561,7 @@ export async function runVisualDirectionProbe(): Promise<VisualDirectionProbeRes
 
   // Frame 2..6: first hit on LEFT hand -> left wing opens faster than right wing
   const leftHitTrace: PhraseTrace = {
+    firstHand: -1, occurrence: 1, dominantStem: 'other', accuracy: 1,
     seed: 303,
     slots: new Float32Array([0.9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
     previous: null,
@@ -582,6 +584,7 @@ export async function runVisualDirectionProbe(): Promise<VisualDirectionProbeRes
   const prevChorus = new Float32Array([0.85, 0.7, 0.9, 0.5, 0.8, 0.65, 0.95, 0.75, 0.9, 0.6, 0.85, 0.7, 0.8, 0.9, 0.65, 0.85]);
   const currChorus = new Float32Array([0.95, 0.8, 0.9, 0.0, 0.9, 0.7, 1.0, 0.8, 0.95, 0.75, 0.9, 0.0, 0.85, 0.95, 0.75, 0.9]);
   const repriseTrace: PhraseTrace = {
+    firstHand: -1, occurrence: 2, dominantStem: 'other', accuracy: 1,
     seed: 303,
     slots: currChorus,
     previous: prevChorus,

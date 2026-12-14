@@ -15,7 +15,7 @@ uniform float uChroma;     // 0 = monochrome/B&W film jacket, 1 = vivid saturate
 uniform int uMaterial;     // 0=water, 1=brass, 2=silk, 3=windows, 4=metal, 5=facets, 6=circuit, 7=breaks
 uniform vec4 uPerformance; // acoustic accent/attack, low end/bass, voice/vocals, sustained note/hold
 uniform vec4 uPhrase;      // seed, openL (0..1), openR (0..1), closing (0..1)
-uniform vec4 uPhraseMeta;  // lastHand (-1/0/+1), repriseMix (0..1), activeShare (0..1), stillFlag (0/1)
+uniform vec4 uPhraseMeta;  // lastHand (-1/0/+1), repriseMix (0..1), activeShare (0..1), finale stem tint
 uniform float uMarks[16];
 uniform float uEchoes[16];
 
@@ -262,6 +262,8 @@ vec3 wingGlass(vec2 uv, out vec3 wingEmissive) {
   float glassRim = paneRim * (0.28 + 0.30 * openSide) * (1.0 - 0.35 * closing);
 
   vec3 markCol = mix(uColC, vec3(1.0), 0.38);
+  // Settle into one jacket colour as the motif folds. No per-hit gain change.
+  markCol = mix(markCol, uPhraseMeta.w < 0.0 ? uColA : uColB, abs(uPhraseMeta.w) * closing * 0.32);
   vec3 echoCol = mix(uColA, vec3(0.82, 0.94, 1.0), 0.45);
   vec3 resCol = mix(vec3(1.0, 0.88, 0.56), uColC, 0.32);
 

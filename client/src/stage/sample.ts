@@ -11,6 +11,7 @@ export { eased };
  */
 export interface StageState {
   phrase?: import('./phraseMemory').PhraseTrace;
+  finale?: import('./phraseMemory').Motif;
   songMs?: number;
   sceneKind?: import('./structure').SceneKind | '';
   // ── the camera (about the judge line, which stays put)

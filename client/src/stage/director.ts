@@ -152,6 +152,7 @@ export class StageDirector {
   /** A new run of the same chart (a retry, a practice loop's next round): the play's own part starts over. */
   reset(): void {
     this.phrases.reset();
+    this.state.phrase = this.state.finale = undefined;
     this.combo = 0;
     this.heat = 0;
     this.fever = 0;
@@ -170,6 +171,7 @@ export class StageDirector {
     s.phrase = this.phrases.sample(songMs);
     s.songMs = songMs;
     s.sceneKind = this.sceneAt(songMs);
+    s.finale = s.sceneKind === 'outro' ? this.phrases.finale() : undefined;
     const dt = Number.isNaN(this.lastPerf) ? 0 : clamp(perfNow - this.lastPerf, 0, 100);
     this.lastPerf = perfNow;
     const target = live ? clamp(this.combo / HEAT_COMBO, 0, 1) : 0;

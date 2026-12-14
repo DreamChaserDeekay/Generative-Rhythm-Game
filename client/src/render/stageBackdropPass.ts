@@ -727,7 +727,7 @@ export class StageBackdropPass {
         uRibFlow: { value: this.ribFlow },
         uPerformance: { value: new THREE.Vector4() },
         uPhrase: { value: new THREE.Vector4(0, 1, 1, 0) },
-        uPhraseMeta: { value: new THREE.Vector4(0, 0, 0, options.still ? 1 : 0) },
+        uPhraseMeta: { value: new THREE.Vector4() },
         uMarks: { value: this.blankMarks },
         uEchoes: { value: this.blankMarks },
       },
@@ -819,10 +819,14 @@ export class StageBackdropPass {
     u.uRibFlow.value = this.ribFlow;
     u.uMaterial.value = this.materialIndex;
     const trace = this.options.still ? undefined : s.phrase;
+    // The ending folds the same performed motif as the result card. Attacks stay live.
+    const finale = this.options.still ? undefined : s.finale;
+    const marks = finale?.slots ?? trace?.slots ?? this.blankMarks;
+    const echoes = finale ? this.blankMarks : trace?.previous ?? this.blankMarks;
     const age = trace ? Math.max(0, (s.songMs ?? 0) - trace.lastMs) : Infinity;
     const attack = Math.exp(-age / 240) * (this.options.reducedFlash ? 0.22 : 1);
-    u.uMarks.value = trace?.slots ?? this.blankMarks;
-    u.uEchoes.value = trace?.previous ?? this.blankMarks;
+    u.uMarks.value = marks;
+    u.uEchoes.value = echoes;
 
     // Phase 5 smooth section choreography:
     // - Intro opens gracefully starting from the first-hit hand's wing
@@ -832,10 +836,10 @@ export class StageBackdropPass {
     let hasEcho = false;
     if (trace) {
       for (let i = 0; i < 16; i++) {
-        if (trace.slots[i] > 0.02) activeSlots++;
-        if (trace.previous && trace.previous[i] > 0.02) hasEcho = true;
+        if (marks[i] > 0.02) activeSlots++;
+        if (echoes[i] > 0.02) hasEcho = true;
       }
-      if (this.firstHitHand === 0 && trace.lastHand !== 0) this.firstHitHand = trace.lastHand;
+      if (this.firstHitHand === 0) this.firstHitHand = trace.firstHand;
     }
     const introClosed = s.sceneKind === 'intro' && trace !== undefined && trace.lastHand === 0 && this.firstHitHand === 0;
     const targetOpenL = introClosed ? 0 : 1;
@@ -858,16 +862,17 @@ export class StageBackdropPass {
     }
 
     u.uPhrase.value.set(
-      ((trace?.seed ?? this.options.seed) % 997) * 0.0063,
+      ((finale?.seed ?? trace?.seed ?? this.options.seed) % 997) * 0.0063,
       this.openL,
       this.openR,
       this.closing,
     );
+    const stem = finale?.dominantStem;
     u.uPhraseMeta.value.set(
       trace?.lastHand ?? 0,
       this.repriseMix,
       activeSlots / 16,
-      this.options.still ? 1 : 0,
+      stem === 'bass' ? -1 : stem === 'drums' ? -0.5 : stem === 'vocals' ? 1 : stem === 'other' ? 0.5 : 0,
     );
     u.uPerformance.value.set(
       trace?.lastStem === 'drums' || trace?.lastStem === 'other' ? attack : 0,
@@ -955,12 +960,20 @@ export class StageBackdropPass {
 
   /** Resets interactive choreography state on song retry or practice loop restart. */
   resetChoreography(): void {
+    this.flow = (this.options.seed % 1000) / 10;
+    this.ribFlow = this.flow;
+    this.ribDirection = 1;
     this.openL = 1;
     this.openR = 1;
     this.closing = 0;
     this.repriseMix = 0;
     this.firstHitHand = 0;
     this.lastPerf = NaN;
+    const u = this.material.uniforms;
+    u.uMarks.value = u.uEchoes.value = this.blankMarks;
+    u.uPerformance.value.set(0, 0, 0, 0);
+    u.uPhrase.value.set(0, 1, 1, 0);
+    u.uPhraseMeta.value.set(0, 0, 0, 0);
   }
 
   dispose(): void {
