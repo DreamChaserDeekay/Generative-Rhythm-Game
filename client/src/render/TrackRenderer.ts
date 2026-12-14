@@ -2031,7 +2031,7 @@ export class TrackRenderer {
     // Preserve custom skin flipbooks at full native strength; keep default procedural sheet lean so 3D VFX rings stay crisp
     const size = this.flipbook ? (isMax100 ? 1 : 0.88) : isMax100 ? 0.82 : 0.72;
     const gain = this.flipbook ? (isMax100 ? 1 : 0.84) : isMax100 ? 0.62 : 0.5;
-    this.burst(lane, color, perfNow, size, this.flipbook ? gain : gain * 0.52, true);
+    this.burst(lane, color, perfNow, size, this.flipbook ? gain : gain * 0.78, true);
   }
 
   /** Distinct crimson error shatter & localized glitch ripple when a note is missed/broken. */

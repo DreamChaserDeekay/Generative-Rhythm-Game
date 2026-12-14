@@ -892,14 +892,14 @@ export class HitVfxSystem {
       f.sceneMesh.scale.set(f.maxWidth * expandX, f.height * squeezeY, 1);
       f.sceneMesh.visible = true;
       f.sceneMat.uniforms.uProgress.value = p;
-      f.sceneMat.uniforms.uGain.value = f.baseGain * 0.82;
+      f.sceneMat.uniforms.uGain.value = f.baseGain * 0.92;
 
       f.bloomMesh.position.copy(f.sceneMesh.position);
       f.bloomMesh.quaternion.copy(f.sceneMesh.quaternion);
       f.bloomMesh.scale.copy(f.sceneMesh.scale);
       f.bloomMesh.visible = bloomMult > 0.005;
       f.bloomMat.uniforms.uProgress.value = p;
-      f.bloomMat.uniforms.uGain.value = f.baseGain * 0.92 * bloomMult;
+      f.bloomMat.uniforms.uGain.value = f.baseGain * 1.1 * bloomMult;
     }
 
     this.activeShockwaves = shCount;
