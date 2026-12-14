@@ -15,6 +15,7 @@ import {
   WARP_BEAM_COUNT,
 } from './cyberStage';
 import type { VfxTextureSet } from './vfxTextures';
+import { restStageDirective } from '../stage/aiDirector';
 import { restState } from '../stage/sample';
 
 function dummyTextures(): VfxTextureSet {
@@ -53,7 +54,10 @@ describe('Outer-track 3D velocity cyber stage (Option B rail EQ + gear slipstrea
     }
     // Rail underglow & continuous seamless rail light ribbons strictly keep glow outside the track rail boundary
     expect(CYBER_UNDERGLOW_FRAGMENT).toContain('smoothstep(0.0, 0.14, outward)');
-    expect(CYBER_RAIL_EQ_FRAGMENT).toContain('smoothstep(0.0, 0.06, outward)');
+    expect(CYBER_UNDERGLOW_FRAGMENT).toContain('uWavePos');
+    expect(CYBER_UNDERGLOW_FRAGMENT).toContain('uWaveAmp');
+    expect(CYBER_RAIL_EQ_FRAGMENT).toContain('smoothstep(0.0, 0.04, outward)');
+    expect(CYBER_RAIL_EQ_FRAGMENT).toContain('crestLine');
     expect(CYBER_RAIL_EQ_FRAGMENT).toContain('uWavePos');
     expect(CYBER_RAIL_EQ_FRAGMENT).toContain('uWaveAmp');
     expect(CYBER_RAIL_EQ_FRAGMENT).toContain('uHitPulse');
@@ -180,6 +184,21 @@ describe('Outer-track 3D velocity cyber stage (Option B rail EQ + gear slipstrea
     stillStage.triggerRailKeyPulse(0, 1.0, 1000);
     stillStage.update(activeState, null, null, 1016, true, true, 1.0, 'high', 0, true, 2.0, 0.8, 0.5);
     expect(stillStage.stats.railHitPulse).toBe(0);
+
+    // Genre-adaptive profile throttling: classical calms slipstream & warp intensity vs electronic_cyber
+    const classicalDir = { ...restStageDirective(), visualProfile: 'classical' as const, warpIntensity: 0.9 };
+    const electronicDir = { ...restStageDirective(), visualProfile: 'electronic_cyber' as const, warpIntensity: 0.9 };
+    const peakState = { ...restState(), glow: 0.85, lines: 0.9, speed: 1.5 };
+    stage.update(peakState, null, electronicDir, 3600, true, true, 1.0, 'high', 0, true, 1.5, 0.9, 0.8);
+    const elecWarp = stage.stats.warpIntensity;
+    const elecSlip = stage.stats.slipstreamIntensity;
+    stage.update(peakState, null, classicalDir, 3650, true, true, 1.0, 'high', 0, true, 1.5, 0.9, 0.8);
+    const classWarp = stage.stats.warpIntensity;
+    const classSlip = stage.stats.slipstreamIntensity;
+    expect(classWarp).toBeLessThanOrEqual(0.22);
+    expect(classSlip).toBeLessThanOrEqual(0.45);
+    expect(elecWarp).toBeGreaterThan(classWarp * 2.5);
+    expect(elecSlip).toBeGreaterThan(classSlip * 1.5);
 
     stage.dispose();
     rfStage.dispose();

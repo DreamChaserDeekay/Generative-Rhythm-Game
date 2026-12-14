@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { AudioReactorFrame } from '../audio/audioReactor';
 import type { StageDirective } from '../stage/aiDirector';
 import type { StageState } from '../stage/sample';
+import { VISUAL_PROFILE_SPECS, type VisualProfile } from '../stage/visualProfile';
 import { FEVER_STAGE_SPECS, type FeverStageTier } from './cinematicFx';
 import type { FxQuality } from './postFx';
 import type { VfxTextureSet } from './vfxTextures';
@@ -32,8 +33,8 @@ import type { VfxTextureSet } from './vfxTextures';
  */
 
 export const CYBER_EQ_BANDS = 3; // Continuous 3-band spatial profile (Bass near, Mid middle, High far)
-export const SLIPSTREAM_PARTICLE_COUNT = 280;
-export const WARP_BEAM_COUNT = 144;
+export const SLIPSTREAM_PARTICLE_COUNT = 320;
+export const WARP_BEAM_COUNT = 160;
 
 export interface CyberStageStats {
   active: boolean;
@@ -108,34 +109,40 @@ void main() {
   float wHigh = exp(-pow((vUv.y - 0.86) / 0.34, 2.0));
   float bandLevel = (uBass * wBass + uMid * wMid + uHigh * wHigh) / (wBass + wMid + wHigh + 0.001);
 
-  // Organic key-press shimmer & 4 localized traveling energy ripples launched from judge line up the rail
+  // Organic key-press shimmer & 4 localized traveling energy ripples launched from judge line (upward + short gear echo)
   float ripple = 0.0;
-  ripple += exp(-pow((vUv.y - uWavePos.x) * 13.5, 2.0)) * uWaveAmp.x;
-  ripple += exp(-pow((vUv.y - uWavePos.y) * 13.5, 2.0)) * uWaveAmp.y;
-  ripple += exp(-pow((vUv.y - uWavePos.z) * 13.5, 2.0)) * uWaveAmp.z;
-  ripple += exp(-pow((vUv.y - uWavePos.w) * 13.5, 2.0)) * uWaveAmp.w;
-  ripple = min(1.15, ripple);
+  ripple += exp(-pow((vUv.y - uWavePos.x) * 10.5, 2.0)) * uWaveAmp.x;
+  ripple += exp(-pow((vUv.y - uWavePos.y) * 10.5, 2.0)) * uWaveAmp.y;
+  ripple += exp(-pow((vUv.y - uWavePos.z) * 10.5, 2.0)) * uWaveAmp.z;
+  ripple += exp(-pow((vUv.y - uWavePos.w) * 10.5, 2.0)) * uWaveAmp.w;
+  // Short downward gear-deck echo right near the judge line on fresh key press
+  float judgeZone = exp(-pow((vUv.y - 0.16) * 11.5, 2.0)) * uHitPulse;
+  ripple = min(1.45, ripple + judgeZone * 0.45);
 
-  // Smooth liquid undulation along the rail edge when keys are pressed (frozen when uTime == 0 under still)
-  float undulate = uTime > 0.0
-    ? sin(vUv.y * 24.0 - uTime * 8.5 + uSide * 1.1) * (0.20 * uHitPulse + 0.34 * ripple)
+  // Vivid liquid wave undulation along the rail boundary when keys are pressed (frozen when uTime == 0 under still)
+  float waveOsc = uTime > 0.0
+    ? (sin(vUv.y * 26.0 - uTime * 11.5 + uSide * 1.2) * 0.70 + sin(vUv.y * 44.0 - uTime * 17.5 - uSide * 0.8) * 0.30)
     : 0.0;
-  float shimmerWave = max(0.0, 0.5 * undulate + 0.22 * ripple);
-  float level = clamp(bandLevel + ripple * 0.42 + uHitPulse * 0.12, 0.0, 1.22);
+  float undulate = waveOsc * (0.28 * uHitPulse + 0.42 * min(1.2, ripple));
+  float shimmerWave = max(0.0, 0.55 * undulate + 0.45 * ripple);
+  float level = clamp(bandLevel * 0.72 + ripple * 0.78 + uHitPulse * 0.24, 0.0, 1.45);
 
-  // Smooth continuous outward reach modulated by audio + organic undulating key wave (never steps or strobes)
-  float reach = clamp(0.20 + 0.44 * min(1.0, level) + 0.16 * undulate + 0.14 * ripple, 0.14, 0.84);
-  float innerRim = exp(-pow(outward * 15.5, 2.0)) * (0.48 + 0.48 * min(1.0, level) + 0.38 * ripple);
-  float glowBody = smoothstep(0.0, 0.06, outward) * exp(-max(0.0, outward - 0.06) * (4.2 / max(0.22, reach)));
+  // Geometric outward-swelling wave contour: sleek at rest (~0.16), visibly swells outward (~0.82) as each keypress wave travels up!
+  float contour = clamp(0.14 + 0.20 * bandLevel + 0.44 * min(1.22, ripple) + 0.18 * undulate + 0.09 * uHitPulse, 0.10, 0.82);
+  float innerRim = exp(-pow(outward * 15.0, 2.0)) * (0.44 + 0.42 * min(1.0, bandLevel) + 0.68 * min(1.22, ripple));
+  // Crisp glowing liquid crest riding along the undulating outer edge of the keypress wave
+  float crestLine = exp(-pow((outward - contour) * 15.0, 2.0)) * (0.14 + 0.88 * min(1.22, ripple) + 0.34 * uHitPulse);
+  float insideWave = smoothstep(0.0, 0.04, outward) * (1.0 - smoothstep(contour * 0.55, contour + 0.13, outward));
+  float glowBody = insideWave * (0.24 + 0.52 * min(1.18, level) + 0.38 * shimmerWave);
   // Seamless soft taper only at the very near-camera & far-horizon endpoints
-  float endFade = smoothstep(0.0, 0.05, vUv.y) * smoothstep(1.0, 0.92, vUv.y);
-  float flow = 0.88 + 0.12 * sin(vUv.y * 12.566 - uTime * 4.2);
-  float shape = (innerRim * 1.08 + glowBody * (0.30 + 0.52 * min(1.10, level) + 0.28 * shimmerWave)) * endFade * flow;
+  float endFade = smoothstep(0.0, 0.04, vUv.y) * smoothstep(1.0, 0.92, vUv.y);
+  float flow = 0.90 + 0.10 * sin(vUv.y * 12.566 - uTime * 4.5);
+  float shape = (innerRim * 1.10 + glowBody + crestLine * 0.95) * endFade * flow;
   if (shape <= 0.004) discard;
 
-  vec3 bandCol = mix(uPrimary, uSecondary, smoothstep(0.15, 0.90, vUv.y) * 0.62);
-  bandCol = mix(bandCol, uAccent, clamp(uFever * 0.45 + bandLevel * 0.22 + ripple * 0.32 + uHitPulse * 0.18, 0.0, 0.82));
-  vec3 col = mix(bandCol, vec3(1.0), clamp((innerRim * 0.38 + ripple * 0.34 + shimmerWave * 0.22), 0.0, 0.66));
+  vec3 bandCol = mix(uPrimary, uSecondary, smoothstep(0.15, 0.90, vUv.y) * 0.58);
+  bandCol = mix(bandCol, uAccent, clamp(uFever * 0.42 + bandLevel * 0.18 + ripple * 0.48 + uHitPulse * 0.24, 0.0, 0.88));
+  vec3 col = mix(bandCol, vec3(1.0), clamp((innerRim * 0.32 + crestLine * 0.58 + ripple * 0.32), 0.0, 0.78));
   vec3 lit = col * shape * uGain;
   if (uOutputSrgb > 0.5) lit = linearToSrgb(lit);
   outColor = vec4(lit, 1.0);
@@ -221,14 +228,15 @@ void main() {
   if (uIntensity <= 0.005 || vAlpha <= 0.005) discard;
   // vUv.y: 1 = leading comet head (toward camera/gear), 0 = trailing aerodynamic tail
   float across = abs(vUv.x - 0.5) * 2.0;
-  float coreW = exp(-across * across * 11.5);
-  float head = exp(-pow((1.0 - vUv.y) * 5.0, 2.0));
-  float tail = smoothstep(0.0, 0.88, vUv.y) * smoothstep(1.0, 0.88, vUv.y) * 0.72;
-  float shape = (head * 1.15 + tail) * coreW * vAlpha;
+  float coreW = exp(-across * across * 12.0);
+  float haloW = exp(-across * across * 6.8) * 0.20;
+  float head = exp(-pow((1.0 - vUv.y) * 4.8, 2.0));
+  float tail = smoothstep(0.0, 0.88, vUv.y) * smoothstep(1.0, 0.88, vUv.y) * 0.76;
+  float shape = (head * 1.35 * (coreW + haloW * 0.60) + tail * (coreW + haloW * 0.45)) * vAlpha;
   if (shape <= 0.004) discard;
 
   vec3 base = mix(uPrimary, mix(uSecondary, uAccent, 0.55), vColorMix);
-  vec3 col = mix(base, vec3(1.0), clamp(head * 0.72 * coreW, 0.0, 0.82));
+  vec3 col = mix(base, vec3(1.0), clamp(head * 0.78 * coreW, 0.0, 0.86));
   vec3 lit = col * shape * uIntensity * uGain;
   if (uOutputSrgb > 0.5) lit = linearToSrgb(lit);
   outColor = vec4(lit, 1.0);
@@ -307,14 +315,14 @@ ${LINEAR_TO_SRGB_GLSL}
 void main() {
   if (uIntensity <= 0.005 || vAlpha <= 0.005) discard;
   float across = abs(vUv.x - 0.5) * 2.0;
-  float core = exp(-across * across * 10.5);
+  float core = exp(-across * across * 11.0);
   float tip = smoothstep(0.0, 0.20, vUv.y) * smoothstep(1.0, 0.76, vUv.y);
-  float headHot = smoothstep(0.55, 0.92, vUv.y) * smoothstep(1.0, 0.92, vUv.y);
-  float shape = core * (tip * 0.82 + headHot * 0.55) * vAlpha;
+  float headHot = smoothstep(0.54, 0.92, vUv.y) * smoothstep(1.0, 0.92, vUv.y);
+  float shape = core * (tip * 0.86 + headHot * 0.64) * vAlpha;
   if (shape <= 0.004) discard;
 
   vec3 col = mix(uPrimary, uAccent, vColorMix);
-  col = mix(col, vec3(1.0), clamp(headHot * 0.65 * core, 0.0, 0.72));
+  col = mix(col, vec3(1.0), clamp(headHot * 0.72 * core, 0.0, 0.78));
   vec3 lit = col * shape * uIntensity * uGain;
   if (uOutputSrgb > 0.5) lit = linearToSrgb(lit);
   outColor = vec4(lit, 1.0);
@@ -333,6 +341,8 @@ uniform float uTime;
 uniform float uScroll;
 uniform float uSubBass;
 uniform float uHitPulse;
+uniform vec4 uWavePos;
+uniform vec4 uWaveAmp;
 uniform float uFever;
 uniform float uGain;
 uniform float uTrackLen;
@@ -352,13 +362,19 @@ void main() {
   float speedTick = pow(smoothstep(0.0, 0.18, tickPhase) * smoothstep(0.55, 0.18, tickPhase), 2.0) * smoothstep(0.75, 0.10, outward);
   float flow = texture(uFlowTex, vec2(outward * 1.15, vUv.y * 4.5 + uScroll * 2.4)).b;
   float depthFade = smoothstep(0.0, 0.06, vUv.y) * smoothstep(1.0, 0.90, vUv.y);
-  // Gentle traveling liquid undulation on key press (keeps wide underglow WCAG-calm instead of whole-strip flashing)
-  float rippleShimmer = uTime > 0.0 ? (0.5 + 0.5 * sin(vUv.y * 20.0 - uTime * 8.0 + uSide * 1.3)) * uHitPulse : 0.0;
-  float energy = across * (0.46 + 0.34 * flow + 0.42 * speedTick + 0.26 * uSubBass + 0.16 * rippleShimmer) * depthFade;
+  // Synchronized traveling key-press wave crest along the inner rail optical strip
+  float ugWave = 0.0;
+  ugWave += exp(-pow((vUv.y - uWavePos.x) * 11.0, 2.0)) * uWaveAmp.x;
+  ugWave += exp(-pow((vUv.y - uWavePos.y) * 11.0, 2.0)) * uWaveAmp.y;
+  ugWave += exp(-pow((vUv.y - uWavePos.z) * 11.0, 2.0)) * uWaveAmp.z;
+  ugWave += exp(-pow((vUv.y - uWavePos.w) * 11.0, 2.0)) * uWaveAmp.w;
+  ugWave = min(1.35, ugWave);
+  float rippleShimmer = uTime > 0.0 ? (0.5 + 0.5 * sin(vUv.y * 24.0 - uTime * 11.0 + uSide * 1.3)) * (0.45 * uHitPulse + 0.55 * ugWave) : 0.0;
+  float energy = across * (0.42 + 0.30 * flow + 0.42 * speedTick + 0.24 * uSubBass + 0.58 * ugWave + 0.26 * rippleShimmer) * depthFade;
   if (energy <= 0.004) discard;
 
-  vec3 col = mix(uPrimary, uAccent, clamp(uFever * 0.55 + speedTick * 0.22 + rippleShimmer * 0.28, 0.0, 0.82));
-  col = mix(col, vec3(1.0), clamp((speedTick * 0.40 + rippleShimmer * 0.18) * across, 0.0, 0.58));
+  vec3 col = mix(uPrimary, uAccent, clamp(uFever * 0.52 + speedTick * 0.22 + ugWave * 0.45 + rippleShimmer * 0.22, 0.0, 0.88));
+  col = mix(col, vec3(1.0), clamp((speedTick * 0.40 + ugWave * 0.52 + rippleShimmer * 0.18) * across, 0.0, 0.72));
   vec3 lit = col * energy * uGain;
   if (uOutputSrgb > 0.5) lit = linearToSrgb(lit);
   outColor = vec4(lit, 1.0);
@@ -397,8 +413,8 @@ function buildSlipstreamGeometry(halfW: number, railOuter: number): THREE.Instan
     const y = -0.15 + Math.pow(hash01(i, 5.1), 1.6) * 1.6;
     const zPhase = hash01(i, 6.7);
 
-    const len = 0.65 + hash01(i, 8.3) * 1.55;
-    const wid = 0.022 + hash01(i, 9.9) * 0.030;
+    const len = 0.72 + hash01(i, 8.3) * 1.65;
+    const wid = 0.028 + hash01(i, 9.9) * 0.034;
     const speedMul = 0.85 + hash01(i, 11.1) * 0.85;
 
     const colorMix = hash01(i, 13.7);
@@ -447,8 +463,8 @@ function buildWarpBeamGeometry(halfW: number): THREE.InstancedBufferGeometry {
     const y = Math.max(-0.4, Math.sin(angle) * (4.2 + rBand * 5.8) + 1.4);
     const zPhase = hash01(i, 3.7);
 
-    const len = 1.8 + hash01(i, 5.1) * 4.0;
-    const wid = 0.020 + hash01(i, 7.3) * 0.030;
+    const len = 1.9 + hash01(i, 5.1) * 4.2;
+    const wid = 0.026 + hash01(i, 7.3) * 0.034;
     const colorMix = hash01(i, 9.7);
 
     anchors[i * 3] = x;
@@ -492,7 +508,7 @@ export interface CyberStageOptions {
 }
 
 const RAIL_WAVE_SLOTS = 4;
-const RAIL_WAVE_DURATION_MS = 520;
+const RAIL_WAVE_DURATION_MS = 600;
 const RAIL_JUDGE_UV_Y = 0.18;
 
 export class CyberStage3D {
@@ -537,8 +553,8 @@ export class CyberStage3D {
   private readonly colorAccent = new THREE.Color(0xff3ca6);
   private readonly colorScratch = new THREE.Color();
   private readonly feverColorScratch = new THREE.Color();
-  private readonly wavePosScratch = new THREE.Vector4(-2, -2, -2, -2);
-  private readonly waveAmpScratch = new THREE.Vector4(0, 0, 0, 0);
+  private readonly wavePosScratch = [new THREE.Vector4(-2, -2, -2, -2), new THREE.Vector4(-2, -2, -2, -2)] as const;
+  private readonly waveAmpScratch = [new THREE.Vector4(0, 0, 0, 0), new THREE.Vector4(0, 0, 0, 0)] as const;
 
   private slipScroll = 0;
   private warpScroll = 0;
@@ -600,7 +616,7 @@ export class CyberStage3D {
       });
 
     // 1) Continuous Full-Length Seamless Rail Glow Ribbons (1 unbroken mesh per side -> ZERO step-offs / "단차 없음")
-    const ribbonW = 0.72;
+    const ribbonW = 0.98;
     const ribbonLen = options.trackLength + 5.6;
     const ribbonCenterZ = (-options.trackLength + 5.6) * 0.5;
     this.railRibbonGeo = new THREE.PlaneGeometry(ribbonW, ribbonLen).rotateX(-Math.PI / 2);
@@ -716,6 +732,8 @@ export class CyberStage3D {
         uScroll: { value: 0 },
         uSubBass: { value: 0 },
         uHitPulse: { value: 0 },
+        uWavePos: { value: new THREE.Vector4(-2, -2, -2, -2) },
+        uWaveAmp: { value: new THREE.Vector4(0, 0, 0, 0) },
         uFever: { value: 0 },
         uGain: { value: srgb > 0.5 ? 0.62 : 0.92 },
         uTrackLen: { value: options.trackLength },
@@ -743,10 +761,10 @@ export class CyberStage3D {
   triggerRailKeyPulse(sideBias: number, strength: number, perfNow: number): void {
     if (this.still) return;
     const scale = this.reducedFlash ? 0.35 : 1.0;
-    const amp = Math.max(0.15, Math.min(1.0, strength)) * scale;
+    const amp = Math.max(0.25, Math.min(1.0, strength)) * scale;
     const clampedBias = Math.max(-1, Math.min(1, sideBias));
-    const leftAmp = amp * (clampedBias <= 0 ? 1.0 : Math.max(0.42, 1.0 - clampedBias * 0.58));
-    const rightAmp = amp * (clampedBias >= 0 ? 1.0 : Math.max(0.42, 1.0 + clampedBias * 0.58));
+    const leftAmp = amp * (clampedBias <= 0 ? 1.0 : Math.max(0.55, 1.0 - clampedBias * 0.45));
+    const rightAmp = amp * (clampedBias >= 0 ? 1.0 : Math.max(0.55, 1.0 + clampedBias * 0.45));
 
     const amps: readonly [number, number] = [leftAmp, rightAmp];
     for (let idx = 0; idx < 2; idx++) {
@@ -905,6 +923,8 @@ export class CyberStage3D {
 
     const dimMask = Math.max(0.16, 1 - stage.dim * 0.8);
     const fever = Math.max(stage.fever, effTier > 0.01 ? 0.35 * Math.min(1, effTier) + effTier * 0.16 : 0);
+    const profile: VisualProfile = directive?.visualProfile ?? 'electronic_cyber';
+    const profSpec = VISUAL_PROFILE_SPECS[profile];
     this.lastArchitecture = directive?.architecture ?? 'velocity-corridor';
 
     // Musical density & beat-driven particle density envelope (0.16 in sparse breaks .. 1.0 in intense drops).
@@ -912,9 +932,9 @@ export class CyberStage3D {
     const audioEnergy = Math.min(1, Math.max(audio?.energy ?? 0, (bass + mid + high) / 3));
     const hasChartDensity = noteDensity >= 0;
     const baseDensity = hasChartDensity
-      ? 0.16 + 0.64 * Math.min(1, noteDensity) + 0.16 * audioEnergy + 0.05 * rhythmBeat + 0.14 * stage.lines + 0.12 * fever
+      ? 0.16 + 0.66 * Math.min(1, noteDensity) + 0.16 * audioEnergy + 0.05 * rhythmBeat + 0.14 * stage.lines + 0.12 * fever
       : 0.24 + 0.32 * audioEnergy + 0.24 * stage.glow + 0.05 * rhythmBeat + 0.22 * stage.lines + 0.16 * fever;
-    const densityCap = this.reducedFlash ? 0.45 : 1.0;
+    const densityCap = this.reducedFlash ? 0.45 : Math.max(0.36, profSpec.slipCap);
     const targetDensity = this.still ? 0 : Math.max(0.14, Math.min(densityCap, baseDensity * dimMask));
     const densityRate = targetDensity > this.smoothDensity ? 3.0 : 1.6;
     this.smoothDensity = this.still
@@ -924,20 +944,20 @@ export class CyberStage3D {
     // Strictly note-speed-proportional Z-scroll advancement (doubling HI_SPEED doubles particle velocity!)
     if (moving && !this.still) {
       const rhythmBoost = 1.0 + stage.lines * 0.24 + fever * 0.16 + smoothWarpBoost * 0.18;
-      const slipPace = speedFactor * 0.72 * rhythmBoost;
-      const warpPace = speedFactor * 0.68 * rhythmBoost;
+      const slipPace = speedFactor * 0.72 * profSpec.particleSpeedMul * rhythmBoost;
+      const warpPace = speedFactor * 0.68 * profSpec.particleSpeedMul * rhythmBoost;
       this.slipScroll = (this.slipScroll + dtSec * slipPace) % 1;
       this.warpScroll = (this.warpScroll + dtSec * warpPace) % 1;
-      this.railScroll = (this.railScroll + dtSec * speedFactor * (0.85 + fever * 0.22)) % 1;
+      this.railScroll = (this.railScroll + dtSec * speedFactor * profSpec.particleSpeedMul * (0.85 + fever * 0.22)) % 1;
     }
 
     // Smoothly sustain & decay per-side key-press rail shimmer (fluid undulation during streams, never strobing)
-    const pulseDecay = Math.exp(-dtSec * 3.2);
+    const pulseDecay = Math.exp(-dtSec * 3.0);
     this.railPulse[0] = this.still ? 0 : this.railPulse[0] * pulseDecay;
     this.railPulse[1] = this.still ? 0 : this.railPulse[1] * pulseDecay;
     this.lastRailHitPulse = Math.max(this.railPulse[0], this.railPulse[1]);
 
-    // 1) Update Continuous Seamless Full-Length Rail Ribbons (3-band smooth blend + key-press waves, ZERO step-offs)
+    // 1) Update Continuous Seamless Full-Length Rail Ribbons (3-band smooth blend + vivid key-press waves, ZERO step-offs)
     const rawBands: readonly [number, number, number] = [
       Math.min(1, 0.55 * subBass + 0.45 * bass),
       mid,
@@ -957,20 +977,17 @@ export class CyberStage3D {
     }
     this.lastEqMean = eqSum / CYBER_EQ_BANDS;
 
-    const eqSceneGain = (0.44 + 0.22 * stage.glow + 0.18 * fever) * dimMask * (this.reducedFlash ? 0.48 : 1);
-    const eqBloomGain = Math.min(0.56, eqSceneGain * 0.52 * bloomMult);
-    for (let idx = 0; idx < this.railRibbons.length; idx++) {
-      const ribbon = this.railRibbons[idx];
-      const sideIdx = ribbon.side < 0 ? 0 : 1;
+    // Precompute traveling wave slots per side (shared between railRibbons and underglows)
+    for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
       const waves = this.railWaves[sideIdx];
-      const wPos = this.wavePosScratch;
-      const wAmp = this.waveAmpScratch;
+      const wPos = this.wavePosScratch[sideIdx];
+      const wAmp = this.waveAmpScratch[sideIdx];
       for (let k = 0; k < RAIL_WAVE_SLOTS; k++) {
         const age = perfNow - waves[k].startMs;
         if (!this.still && age >= 0 && age < RAIL_WAVE_DURATION_MS && waves[k].strength > 0.005) {
           const p = age / RAIL_WAVE_DURATION_MS;
-          const pos = RAIL_JUDGE_UV_Y + p * (1.05 - RAIL_JUDGE_UV_Y);
-          const env = Math.sin(Math.min(1, p * 4.0) * (Math.PI * 0.5)) * (1 - p) * (1 - p);
+          const pos = RAIL_JUDGE_UV_Y + p * (1.06 - RAIL_JUDGE_UV_Y);
+          const env = Math.sin(Math.min(1, p * 4.5) * (Math.PI * 0.5)) * Math.pow(1 - p, 1.55);
           wPos.setComponent(k, pos);
           wAmp.setComponent(k, waves[k].strength * env);
         } else {
@@ -978,6 +995,17 @@ export class CyberStage3D {
           wAmp.setComponent(k, 0);
         }
       }
+    }
+
+    // Sleek calm idle rail glow; swells brightly on active key-press waves so ripples pop vividly without idle bloom bleed
+    const activeRailPulse = Math.max(this.railPulse[0], this.railPulse[1]);
+    const eqSceneGain = (0.42 + 0.18 * stage.glow + 0.16 * fever + 0.18 * activeRailPulse) * dimMask * (this.reducedFlash ? 0.45 : 1);
+    const eqBloomGain = Math.min(0.54 + 0.28 * activeRailPulse, eqSceneGain * (0.50 + 0.18 * activeRailPulse) * bloomMult);
+    for (let idx = 0; idx < this.railRibbons.length; idx++) {
+      const ribbon = this.railRibbons[idx];
+      const sideIdx = ribbon.side < 0 ? 0 : 1;
+      const wPos = this.wavePosScratch[sideIdx];
+      const wAmp = this.waveAmpScratch[sideIdx];
       const hitPulse = this.railPulse[sideIdx];
       for (const [mat, gain] of [
         [ribbon.sceneMat, eqSceneGain],
@@ -998,26 +1026,32 @@ export class CyberStage3D {
       }
     }
 
-    // 2) Update Gear-Flank & Rail-Side 3D Slipstream Particles (density-driven + note-speed proportional)
+    // 2) Update Gear-Flank & Rail-Side 3D Slipstream Particles (density-driven + note-speed proportional + genre profile)
     const dirWarp = directive?.warpIntensity ?? 0.35;
     const rawSlip = Math.max(
-      0.34,
-      stage.lines * 0.85,
-      stage.glow * 0.62 + bass * 0.30,
-      fever * 0.65 + smoothStageLift * 0.4,
+      0.38,
+      stage.lines * 0.88,
+      stage.glow * 0.66 + bass * 0.30,
+      fever * 0.68 + smoothStageLift * 0.42,
       stage.burstLight * 0.85,
-      dirWarp * 0.75,
+      dirWarp * 0.78,
     );
-    const slipIntensity = this.still ? 0 : Math.min(this.reducedFlash ? 0.26 : 1.0, rawSlip * dimMask);
+    const slipIntensity = this.still ? 0 : Math.min(this.reducedFlash ? 0.26 : profSpec.slipCap, rawSlip * dimMask);
     this.lastSlipIntensity = slipIntensity;
     const showSlip = slipIntensity > 0.01 && this.smoothDensity > 0.01;
     this.slipSceneMesh.visible = showSlip;
     this.slipBloomMesh.visible = showSlip && bloomMult > 0.005 && !this.reducedFlash;
+    // Energy-conservation motion-blur taper at extreme HI_SPEED (>1.20x): vivid at normal play speed, WCAG-calm at HI_SPEED 10
+    const hyperBlurDamp = 1.0 / (1.0 + 0.58 * Math.max(0, speedFactor - 1.2));
     if (showSlip) {
-      const slipStretch = Math.min(1.35, 0.18 + 0.36 * speedFactor + stage.lines * 0.35 + fever * 0.28 + stage.burstLight * 0.3);
+      const stretchCap = profSpec.shaderIndex === 0 ? 0.45 : profSpec.shaderIndex === 1 ? 0.85 : 1.38;
+      const slipStretch = Math.min(
+        stretchCap,
+        (0.20 + 0.36 * speedFactor + stage.lines * 0.35 + fever * 0.28 + stage.burstLight * 0.3) * profSpec.particleSpeedMul,
+      );
       for (const [mat, gain] of [
-        [this.slipSceneMat, this.reducedFlash ? 0.26 : 0.48],
-        [this.slipBloomMat, Math.min(0.26, 0.22 * bloomMult)],
+        [this.slipSceneMat, this.reducedFlash ? 0.26 : 0.70 * hyperBlurDamp],
+        [this.slipBloomMat, Math.min(0.32, 0.28 * hyperBlurDamp * bloomMult)],
       ] as const) {
         mat.uniforms.uScroll.value = this.slipScroll;
         mat.uniforms.uStretch.value = slipStretch;
@@ -1030,24 +1064,28 @@ export class CyberStage3D {
       }
     }
 
-    // 3) Update Peripheral Hyper-Speed 3D Warp Streaks (density-driven + note-speed proportional)
+    // 3) Update Peripheral Hyper-Speed 3D Warp Streaks (density-driven + note-speed proportional + genre profile)
     const rawWarp = Math.max(
-      0.24,
+      0.28,
       stage.lines,
       stage.burstLight * 0.85,
-      fever * 0.62 + smoothStageLift * 0.45,
-      dirWarp * (0.35 + 0.65 * high),
+      fever * 0.65 + smoothStageLift * 0.45,
+      dirWarp * (0.38 + 0.62 * high),
     );
-    const warpIntensity = this.still ? 0 : Math.min(this.reducedFlash ? 0.24 : 1.0, rawWarp * dimMask);
+    const warpIntensity = this.still ? 0 : Math.min(this.reducedFlash ? 0.24 : profSpec.warpCap, rawWarp * dimMask);
     this.lastWarpIntensity = warpIntensity;
     const showWarp = warpIntensity > 0.01 && this.smoothDensity > 0.01;
     this.warpSceneMesh.visible = showWarp;
     this.warpBloomMesh.visible = showWarp && bloomMult > 0.005 && !this.reducedFlash;
     if (showWarp) {
-      const stretch = Math.min(1.38, 0.16 + 0.34 * speedFactor + stage.lines * 0.45 + fever * 0.32 + stage.burstLight * 0.35 + high * 0.2);
+      const warpStretchCap = profSpec.shaderIndex === 0 ? 0.42 : profSpec.shaderIndex === 1 ? 0.82 : 1.40;
+      const stretch = Math.min(
+        warpStretchCap,
+        (0.18 + 0.34 * speedFactor + stage.lines * 0.45 + fever * 0.32 + stage.burstLight * 0.35 + high * 0.2) * profSpec.particleSpeedMul,
+      );
       for (const [mat, gain] of [
-        [this.warpSceneMat, this.reducedFlash ? 0.24 : 0.44],
-        [this.warpBloomMat, Math.min(0.24, 0.20 * bloomMult)],
+        [this.warpSceneMat, this.reducedFlash ? 0.24 : 0.62 * hyperBlurDamp],
+        [this.warpBloomMat, Math.min(0.28, 0.24 * hyperBlurDamp * bloomMult)],
       ] as const) {
         mat.uniforms.uScroll.value = this.warpScroll;
         mat.uniforms.uIntensity.value = warpIntensity;
@@ -1059,13 +1097,16 @@ export class CyberStage3D {
       }
     }
 
-    // 4) Update Dual Outer Track Rail High-Speed Aero Underglow & Speed Ticks
-    const railGain = (0.38 + 0.24 * subBass + 0.22 * fever) * dimMask * (this.reducedFlash ? 0.48 : 1);
-    const railBloomGain = Math.min(0.55, railGain * 0.46 * bloomMult);
+    // 4) Update Dual Outer Track Rail High-Speed Aero Underglow & Speed Ticks (synchronized with key-press rail waves)
+    const railGain = (0.38 + 0.22 * subBass + 0.20 * fever + 0.14 * activeRailPulse) * dimMask * (this.reducedFlash ? 0.45 : 1);
+    const railBloomGain = Math.min(0.54 + 0.24 * activeRailPulse, railGain * (0.46 + 0.16 * activeRailPulse) * bloomMult);
     this.colorScratch.copy(this.colorPrimary).lerp(this.colorAccent, fever * 0.45);
     for (let i = 0; i < this.underglows.length; i++) {
       const ug = this.underglows[i];
-      const hitPulse = this.railPulse[i === 0 ? 0 : 1];
+      const sideIdx = i === 0 ? 0 : 1;
+      const hitPulse = this.railPulse[sideIdx];
+      const wPos = this.wavePosScratch[sideIdx];
+      const wAmp = this.waveAmpScratch[sideIdx];
       for (const [mat, gain] of [
         [ug.sceneMat, railGain],
         [ug.bloomMat, railBloomGain],
@@ -1076,6 +1117,8 @@ export class CyberStage3D {
         mat.uniforms.uScroll.value = this.still ? 0 : this.railScroll;
         mat.uniforms.uSubBass.value = subBass;
         mat.uniforms.uHitPulse.value = hitPulse;
+        mat.uniforms.uWavePos.value.copy(wPos);
+        mat.uniforms.uWaveAmp.value.copy(wAmp);
         mat.uniforms.uFever.value = fever;
         mat.uniforms.uGain.value = gain;
       }

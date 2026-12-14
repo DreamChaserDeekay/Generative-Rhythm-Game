@@ -3165,7 +3165,9 @@
   >
   > Draw this same sheet again as production game art at the finish level of a top commercial rhythm game: the SAME layout, each dot at the same place and size, perfectly round. Make each a real LED dot seen straight on: a small domed lens with a crisp rim, the lit ones glowing near white in the middle with a tight soft glow just round the lens, the dim ones a dark, faintly visible lens with a small glint. All six of a row alike. Keep how bright each row is: the lit row bright, the dim row faint. Add nothing: no panel, grid lines or housing between the dots; the black between them stays black.
 
-## 재킷 없는 곡의 무대 배경 그림 (`backdrops/`, 2026-12-11)
+## 재킷 없는 곡의 무대 배경 그림 (`backdrops/`, 2026-12-11 — 2026-12-14 폐기·삭제)
+
+> **폐기 안내 (2026-12-14, `feat/ez2on-procedural-stage`):** 사용자 요청에 따라 사전 생성 추상 배경 8종(`client/public/backdrops/*`, `assets-src/backdrops/*`), 목록 모듈(`client/src/stage/housePictures.ts`), 생성 스크립트(`scripts/assets/make_backdrops.py`, `build_backdrops.py`)를 모두 삭제했습니다. 현재는 앨범 재킷 기반 EZ2ON 네이티브 해상도 프로시저럴 셰이더와 결정론적 어두운 시드 팔레트(`colors`) 안전 폴백만 사용하며, 아래 기록은 삭제 이전 생성 이력 보존용입니다.
 
 사용자: "필요에 따라 gemini api를 통한 nano banana 3를 활용해서 에셋 생성을 해도 무방해"(UI/UX 검수와 차별화된 플레이 경험 작업을 두고, 2026-12-11). 플레이 중의 스테이지 배경(`client/src/stage/backdrop.ts`)은 곡의 재킷으로 만드는데, 재킷이 없는 곡은 곡 번호에서 얻은 색의 흐린 빛 얼룩 14개로 만들어 어둡고 밋밋했습니다. 그런 곡이 대신 쓰는 그림 8장입니다. 배경이 그림을 접고(만화경), 터널 벽으로 말고, 유리판으로 잘라 쓰므로 모두 주제가 없는 추상 그림(빛 · 기체 · 액체 · 유리)입니다.
 

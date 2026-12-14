@@ -41,6 +41,213 @@ MOODS = ("cyber-surge", "neon-euphoria", "crimson-overdrive", "stellar-drift", "
 ARCHITECTURES = ("cyber-cathedral", "neon-tunnel", "prism-grid", "orbital-ring")
 LASER_PATTERNS = ("sweep", "fan", "cross", "pulse")
 SPOTLIGHT_MOODS = ("ambient", "sweep", "converge", "rave")
+VISUAL_PROFILES = ("classical", "jazz_lounge", "melodic_pop", "electronic_cyber")
+
+_CLASSICAL_KEYWORDS = (
+    "classical",
+    "orchestra",
+    "symphony",
+    "concerto",
+    "sonata",
+    "piano",
+    "chamber",
+    "opera",
+    "baroque",
+    "romantic",
+    "choral",
+    "choir",
+    "acoustic",
+    "ballad",
+    "string quartet",
+    "nocturne",
+    "etude",
+    "waltz",
+    "클래식",
+    "피아노",
+    "오케스트라",
+    "발라드",
+    "어쿠스틱",
+)
+_JAZZ_KEYWORDS = (
+    "jazz",
+    "lounge",
+    "bossa",
+    "chill",
+    "lofi",
+    "lo-fi",
+    "ambient",
+    "soul",
+    "r&b",
+    "rnb",
+    "blues",
+    "swing",
+    "funk",
+    "downtempo",
+    "smooth",
+    "easy listening",
+    "new age",
+    "folk",
+    "fusion",
+    "재즈",
+    "라운지",
+    "로파이",
+)
+_ELECTRONIC_KEYWORDS = (
+    "electronic",
+    "edm",
+    "trance",
+    "hardcore",
+    "techno",
+    "house",
+    "dubstep",
+    "dnb",
+    "drum & bass",
+    "drum and bass",
+    "cyber",
+    "synthwave",
+    "electro",
+    "rave",
+    "psy",
+    "breakcore",
+    "gabber",
+    "artcore",
+    "future bass",
+    "chiptune",
+    "eurobeat",
+    "speedcore",
+    "frenchcore",
+    "phonk",
+    "industrial",
+    "club",
+    "dance",
+    "bgm",
+    "vgm",
+    "game",
+    "일렉",
+    "트랜스",
+    "하드코어",
+)
+_MELODIC_KEYWORDS = (
+    "pop",
+    "rock",
+    "j-pop",
+    "jpop",
+    "k-pop",
+    "kpop",
+    "anime",
+    "anison",
+    "indie",
+    "metal",
+    "punk",
+    "vocaloid",
+    "soundtrack",
+    "ost",
+    "hip-hop",
+    "hiphop",
+    "rap",
+    "alternative",
+    "singer",
+    "팝",
+    "록",
+    "애니",
+)
+
+
+def _matches_genre_keyword(low: str, tok: str) -> bool:
+    """Word-boundary match for ASCII tokens (prevents 'trap'->'rap', 'ghost'->'ost'); substring for Korean."""
+    if tok.isascii():
+        return re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", low) is not None
+    return tok in low
+
+
+def classify_visual_profile_from_tag(genre: str | None) -> str | None:
+    """Maps an audio metadata genre string (ID3/Vorbis/MP4) to one of VISUAL_PROFILES, or None if unrecognized."""
+    if not isinstance(genre, str):
+        return None
+    low = genre.strip().lower()
+    if not low:
+        return None
+    # Guard "classic rock" before checking classical keywords
+    if _matches_genre_keyword(low, "classic rock"):
+        return "melodic_pop"
+    if any(_matches_genre_keyword(low, tok) for tok in _ELECTRONIC_KEYWORDS):
+        return "electronic_cyber"
+    if any(_matches_genre_keyword(low, tok) for tok in _CLASSICAL_KEYWORDS) or low == "classic":
+        return "classical"
+    if any(_matches_genre_keyword(low, tok) for tok in _JAZZ_KEYWORDS):
+        return "jazz_lounge"
+    if any(_matches_genre_keyword(low, tok) for tok in _MELODIC_KEYWORDS):
+        return "melodic_pop"
+    return None
+
+
+def classify_visual_profile(song: dict[str, Any], analysis: dict[str, Any] | None) -> str:
+    """Deterministically classifies a song into one of VISUAL_PROFILES (100% offline).
+
+    Priority:
+      1. Explicit `genre` metadata tag when recognized.
+      2. Acoustic DSP/ML profile from `analysis.json` (stem energy shares, onset harmonicity,
+         tempo constancy/BPM, and onset density).
+      3. BPM fallback when analysis is absent.
+    """
+    tag_match = classify_visual_profile_from_tag(song.get("genre"))
+    if tag_match is not None:
+        return tag_match
+
+    tempo = (analysis or {}).get("tempo") if isinstance(analysis, dict) else None
+    bpm_raw = (tempo.get("bpm") if isinstance(tempo, dict) else None) or song.get("bpm") or (analysis or {}).get("bpm") or 128.0
+    bpm = _clamp(bpm_raw, 40.0, 320.0, 128.0)
+    constant_tempo = bool(tempo.get("constant", True)) if isinstance(tempo, dict) else True
+
+    stems = (analysis or {}).get("stems") if isinstance(analysis, dict) else None
+    share_raw = stems.get("energyShare") if isinstance(stems, dict) else None
+    has_stems = isinstance(share_raw, list) and len(share_raw) >= 4
+    if has_stems:
+        drums = _clamp(share_raw[0], 0.0, 1.0, 0.25)
+        bass = _clamp(share_raw[1], 0.0, 1.0, 0.25)
+        vocals = _clamp(share_raw[2], 0.0, 1.0, 0.25)
+        other = _clamp(share_raw[3], 0.0, 1.0, 0.25)
+    else:
+        drums = bass = vocals = other = 0.25
+
+    onsets = (analysis or {}).get("onsets") if isinstance(analysis, dict) else None
+    duration_s = max(1.0, _clamp((analysis or {}).get("durationMs") or song.get("durationMs") or 120_000.0, 1000.0, 3_600_000.0, 120_000.0) / 1000.0)
+    mean_harmonic = 0.45
+    onset_rate = 0.0
+    has_onsets = isinstance(onsets, list) and len(onsets) > 0
+    if has_onsets:
+        onset_rate = len(onsets) / duration_s
+        harm_vals = [float(o["harmonic"]) for o in onsets if isinstance(o, dict) and o.get("harmonic") is not None]
+        if harm_vals:
+            mean_harmonic = sum(harm_vals) / len(harm_vals)
+
+    if has_stems:
+        # Serene classical / solo piano / chamber / orchestral: sparse drums, harmonic instruments dominant
+        if drums < 0.14 and (mean_harmonic >= 0.56 or other >= 0.52):
+            return "classical"
+        if not constant_tempo and drums < 0.18 and other >= 0.48:
+            return "classical"
+        # Jazz / lounge / chill / acoustic ballad: relaxed tempo, moderate percussion, warm acoustic/harmonic feel
+        if bpm <= 116.0 and drums < 0.34 and (mean_harmonic >= 0.46 or vocals < 0.32) and (not has_onsets or onset_rate < 5.8):
+            return "jazz_lounge"
+        # High-energy electronic / cyber / trance / hardcore / club
+        if bpm >= 138.0 and (drums >= 0.26 or bass >= 0.24 or vocals < 0.20):
+            return "electronic_cyber"
+        if bpm >= 122.0 and (drums + bass) >= 0.54 and vocals < 0.24:
+            return "electronic_cyber"
+        if has_onsets and onset_rate >= 6.8 and drums >= 0.26:
+            return "electronic_cyber"
+        # Vocal pop / rock / anime / melodic middle ground
+        return "melodic_pop"
+
+    # BPM-only fallback when full stem analysis isn't available yet
+    if bpm <= 92.0:
+        return "classical"
+    if bpm <= 112.0:
+        return "jazz_lounge"
+    if bpm >= 138.0:
+        return "electronic_cyber"
+    return "melodic_pop"
 
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -153,8 +360,13 @@ def build_fallback_stage_script(song: dict[str, Any], analysis: dict[str, Any] |
     song_id = str(song.get("id") or song.get("title") or "grg")
     seed = _seed_of(song_id)
     bpm = _clamp(song.get("bpm") or (analysis or {}).get("bpm") or 128.0, 40.0, 320.0, 128.0)
+    visual_profile = classify_visual_profile(song, analysis)
 
-    if bpm >= 170:
+    if visual_profile == "classical":
+        mood = "stellar-drift"
+    elif visual_profile == "jazz_lounge":
+        mood = "obsidian-pulse" if seed % 2 == 0 else "stellar-drift"
+    elif bpm >= 170:
         mood = "crimson-overdrive" if seed % 2 == 0 else "cyber-surge"
     elif bpm >= 140:
         mood = "cyber-surge" if seed % 2 == 0 else "neon-euphoria"
@@ -176,7 +388,15 @@ def build_fallback_stage_script(song: dict[str, Any], analysis: dict[str, Any] |
         end_b = _clamp(sec.get("endBeat", start_b + 8), start_b + 1.0, 100_000.0, start_b + 8.0)
         label = str(sec.get("label") or "verse")[:32]
         energy = _clamp(sec.get("energy", 0.6), 0.0, 1.0, 0.6)
-        sections.append({"startBeat": start_b, "endBeat": end_b, "label": label, **_section_preset(label, energy)})
+        sec_cfg = _section_preset(label, energy)
+        if visual_profile == "classical":
+            sec_cfg["warpIntensity"] = round(min(0.22, sec_cfg["warpIntensity"] * 0.35), 3)
+            sec_cfg["gateSpeed"] = round(min(0.85, sec_cfg["gateSpeed"] * 0.65), 3)
+            sec_cfg["spotlightMood"] = "ambient"
+        elif visual_profile == "jazz_lounge":
+            sec_cfg["warpIntensity"] = round(min(0.45, sec_cfg["warpIntensity"] * 0.6), 3)
+            sec_cfg["gateSpeed"] = round(min(1.1, sec_cfg["gateSpeed"] * 0.8), 3)
+        sections.append({"startBeat": start_b, "endBeat": end_b, "label": label, **sec_cfg})
 
     if not sections:
         sections.append(
@@ -184,25 +404,30 @@ def build_fallback_stage_script(song: dict[str, Any], analysis: dict[str, Any] |
                 "startBeat": 0.0,
                 "endBeat": 99999.0,
                 "label": "groove",
-                "laserIntensity": 0.6,
-                "gateSpeed": 1.0,
-                "warpIntensity": 0.3,
-                "spotlightMood": "sweep",
+                "laserIntensity": 0.35 if visual_profile == "classical" else 0.6,
+                "gateSpeed": 0.65 if visual_profile == "classical" else 1.0,
+                "warpIntensity": 0.12 if visual_profile == "classical" else 0.3,
+                "spotlightMood": "ambient" if visual_profile == "classical" else "sweep",
                 "hueShift": 0.0,
             }
         )
+
+    warp_bias = 0.25 if visual_profile == "classical" else 0.52 if visual_profile == "jazz_lounge" else (0.92 if bpm >= 150 else 0.75)
+    gate_density = 0.45 if visual_profile == "classical" else 0.62 if visual_profile == "jazz_lounge" else (0.92 if bpm >= 150 else 0.78)
+    eq_sens = 0.68 if visual_profile == "classical" else 0.85 if visual_profile == "jazz_lounge" else 1.0
 
     return {
         "version": STAGE_SCRIPT_VERSION,
         "source": "fallback",
         "model": "offline-deterministic",
+        "visualProfile": visual_profile,
         "mood": mood,
         "architecture": architecture,
         "palette": dict(preset["palette"]),
         "laserPattern": preset["laserPattern"],
-        "gateDensity": 0.92 if bpm >= 150 else 0.78,
-        "warpBias": 0.92 if bpm >= 150 else 0.75,
-        "eqSensitivity": 1.0,
+        "gateDensity": gate_density,
+        "warpBias": warp_bias,
+        "eqSensitivity": eq_sens,
         "sections": sections,
     }
 
@@ -215,6 +440,7 @@ def sanitize_stage_script(raw: Any, fallback: dict[str, Any], source: str = "gem
     mood = raw.get("mood") if raw.get("mood") in MOODS else fallback["mood"]
     architecture = raw.get("architecture") if raw.get("architecture") in ARCHITECTURES else fallback["architecture"]
     laser_pattern = raw.get("laserPattern") if raw.get("laserPattern") in LASER_PATTERNS else fallback["laserPattern"]
+    visual_profile = raw.get("visualProfile") if raw.get("visualProfile") in VISUAL_PROFILES else fallback["visualProfile"]
 
     pal_in = raw.get("palette") if isinstance(raw.get("palette"), dict) else {}
     palette = {
@@ -252,6 +478,7 @@ def sanitize_stage_script(raw: Any, fallback: dict[str, Any], source: str = "gem
         "version": STAGE_SCRIPT_VERSION,
         "source": "gemini" if source == "gemini" else "fallback",
         "model": str(model or fallback["model"])[:64],
+        "visualProfile": visual_profile,
         "mood": mood,
         "architecture": architecture,
         "palette": palette,
@@ -299,18 +526,20 @@ def _build_prompt(song: dict[str, Any], analysis: dict[str, Any] | None) -> str:
                     "energy": round(float(s.get("energy", 0.5)), 2),
                 }
             )
-    summary = {"bpm": bpm, "durationSec": dur_s, "sections": secs}
+    visual_profile = classify_visual_profile(song, analysis)
+    summary = {"bpm": bpm, "durationSec": dur_s, "visualProfile": visual_profile, "sections": secs}
     return (
         "You are an arcade rhythm game 3D concert stage lighting director (SOUND VOLTEX / EZ2ON style).\n"
-        "Return ONLY valid JSON (no markdown fences) designing the outer-track 3D cyber-arena lighting script "
-        "for this track. Keep the palette vivid and high-contrast, with calm intro/outro/bridge dynamics and "
-        "energetic build/drop/chorus climaxes.\n"
+        "Return ONLY valid JSON (no markdown fences) designing the outer-track 3D stage lighting script "
+        "for this track. Match the track's visualProfile (serene/subtle for classical & jazz_lounge, "
+        "vibrant for melodic_pop, intense cybernetic climaxes for electronic_cyber).\n"
+        f"Allowed visualProfile: {list(VISUAL_PROFILES)}\n"
         f"Allowed mood: {list(MOODS)}\n"
         f"Allowed architecture: {list(ARCHITECTURES)}\n"
         f"Allowed laserPattern: {list(LASER_PATTERNS)}\n"
         f"Allowed spotlightMood: {list(SPOTLIGHT_MOODS)}\n"
         "JSON schema:\n"
-        '{"mood": str, "architecture": str, "palette": {"primary": "#rrggbb", "secondary": "#rrggbb", "accent": "#rrggbb"}, '
+        '{"visualProfile": str, "mood": str, "architecture": str, "palette": {"primary": "#rrggbb", "secondary": "#rrggbb", "accent": "#rrggbb"}, '
         '"laserPattern": str, "gateDensity": 0.35..1.0, "warpBias": 0.0..1.0, "eqSensitivity": 0.4..1.4, '
         '"sections": [{"startBeat": num, "endBeat": num, "label": str, "laserIntensity": 0..1, '
         '"gateSpeed": 0.25..1.8, "warpIntensity": 0..1, "spotlightMood": str, "hueShift": -60..60}]}\n'
@@ -422,7 +651,18 @@ def get_or_create_stage_script(
     """Returns `(script, cached)` for `song_id`, caching `stage_script.json` inside the song folder."""
     song = library.get_song(song_id)
     analysis = library.load_analysis(song_id)
+    # Lazily backfill genre tag from original audio for pre-existing library songs
+    if not song.get("genre") and hasattr(library, "original_path"):
+        orig = library.original_path(song_id)
+        if orig is not None:
+            from . import audio_io
+
+            tags = audio_io.read_tags(orig)
+            if tags.genre:
+                song = library.update_song(song_id, genre=tags.genre)
     fallback = build_fallback_stage_script(song, analysis)
+    if not song.get("visualProfile") and hasattr(library, "update_song"):
+        library.update_song(song_id, visual_profile=fallback["visualProfile"])
 
     if not refresh:
         cached = library.load_stage_script(song_id)

@@ -3,7 +3,7 @@
 Every Gemini / Vertex AI request takes where it goes and its key from the environment (GOOGLE_CLOUD_PROJECT,
 GOOGLE_CLOUD_LOCATION, GRG_IMAGE_ENDPOINT, GOOGLE_API_KEY / GEMINI_API_KEY): an address with its project written
 in, or anything shaped like a Google API key, fails here. The image tools' `endpoint()` is checked to route by
-the environment as scripts/assets/make_backdrops.py does.
+the environment as scripts/assets/make_vfx_textures.py does.
 """
 
 from __future__ import annotations
@@ -50,7 +50,6 @@ def test_no_source_writes_in_a_cloud_project_or_a_google_key():
 
 
 IMAGE_TOOLS = (
-    "scripts/assets/make_backdrops.py",
     "scripts/assets/make_vfx_textures.py",
     "scripts/assets/make_emblems.py",
     "scripts/assets/make_end_fx.py",

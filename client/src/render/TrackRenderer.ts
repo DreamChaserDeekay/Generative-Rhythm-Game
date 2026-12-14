@@ -5,6 +5,7 @@ import type { SessionNote } from '../engine/session';
 import type { CameraPoseFx } from './cameraFx';
 import { PostPipeline, type FxQuality, type PostFrameParams } from './postFx';
 import { StageBackdropPass, type BackdropPassOptions } from './stageBackdropPass';
+import type { VisualProfile } from '../stage/visualProfile';
 import { HitVfxSystem, MISS_COLOR, type HitGrade } from './hitVfx';
 import { HoldVfxSystem, type HoldVfxStats } from './holdVfx';
 import { JudgeRippleFx } from './judgeRippleFx';
@@ -1482,6 +1483,11 @@ export class TrackRenderer {
     this.pageCanvas.dataset.stagePicture = this.backdropPass.pictureKind;
   }
 
+  /** Updates the integrated backdrop's genre visual profile dynamically (when stage-script resolves). */
+  setBackdropProfile(profile: VisualProfile): void {
+    this.backdropPass?.setVisualProfile(profile);
+  }
+
   private syncPostTelemetry(): void {
     this.pageCanvas.dataset.postFx = this.post.mode;
     this.pageCanvas.dataset.fxQuality = this.post.profile.quality;
@@ -2288,6 +2294,7 @@ export class TrackRenderer {
               this.post.profile.emissiveScale,
               fxVisual?.tapeStop ?? 0,
               stageSpeed,
+              frame.post?.directive?.visualProfile,
             );
             drewBackdrop = true;
           }

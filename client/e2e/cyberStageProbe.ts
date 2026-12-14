@@ -7,7 +7,7 @@ import { context2d, drawingCanvas } from '../src/render/paintCanvas';
 import { BASE_SKIN, laneColorsFor } from '../src/render/skins';
 import { TrackRenderer } from '../src/render/TrackRenderer';
 import type { VfxTextureSet } from '../src/render/vfxTextures';
-import { restStageDirective, type StageDirective } from '../src/stage/aiDirector';
+import { restStageDirective, type StageDirective, type VisualProfile } from '../src/stage/aiDirector';
 import { restState, settle, shakeNoise, spinTurn, type StageState } from '../src/stage/sample';
 
 export interface CyberStageProbeResult {
@@ -40,7 +40,7 @@ export interface CyberStageProbeResult {
   stillWarpIntensity: number;
   stillFlankChangedPx: number;
   bareFlankChangedPx: number;
-  // Stage Polish v2 metrics (Items #1, #2, #4, #5, #6)
+  // Stage Polish & EZ2ON Native-Res Album-Cover MV metrics
   railPressPulse: number;
   railPressLift: number;
   sparseParticleDensity: number;
@@ -49,23 +49,33 @@ export interface CyberStageProbeResult {
   denseOuterLum: number;
   speed1VelocityScale: number;
   speed2VelocityScale: number;
-  aiArtworkPictureKind: string;
-  aiArtworkSharpness: number;
-  blurredJacketSharpness: number;
-  aiArtworkOuterNoteContrast: number;
-  aiArtworkInnerNoteContrast: number;
-  aiSpinNormalChangedPx: number;
-  aiSpinEndChangedPx: number;
-  aiSpinPeakDriftPx: number;
-  aiLeanClampDiffPx: number;
+  ez2onPictureKind: string;
+  ez2onDriftSharpness: number;
+  ez2onPrismSharpness: number;
+  ez2onKaleidoSharpness: number;
+  ez2onTunnelV0Sharpness: number;
+  ez2onTunnelV1Sharpness: number;
+  ez2onTunnelV2Sharpness: number;
+  ez2onOuterNoteContrast: number;
+  ez2onInnerNoteContrast: number;
+  classicalWarpIntensity: number;
+  classicalSlipstreamIntensity: number;
+  electronicWarpIntensity: number;
+  electronicSlipstreamIntensity: number;
   groovePng: string;
   peakPng: string;
   buildWarpPng: string;
   reducedPng: string;
+  railIdlePng: string;
   railRipplePng: string;
   sparseDensityPng: string;
   denseDensityPng: string;
-  aiArtworkPng: string;
+  ez2onDriftClassicalPng: string;
+  ez2onPrismPng: string;
+  ez2onKaleidoPng: string;
+  ez2onTunnelV0Png: string;
+  ez2onTunnelV1Png: string;
+  ez2onTunnelV2Png: string;
 }
 
 const W = 1280;
@@ -150,48 +160,6 @@ function meanEdgeSharpness(buf: Uint8ClampedArray, x0: number, y0: number, x1: n
     }
   }
   return sum / Math.max(1, n);
-}
-
-/** Synthesizes a crisp 1920x1080 widescreen neon-architectural stage artwork (outer wings detailed, center calm). */
-function syntheticCrispArtworkUrl(): string {
-  const c = drawingCanvas();
-  c.width = 1920;
-  c.height = 1080;
-  const g = context2d(c);
-  const bg = g.createLinearGradient(0, 0, 0, 1080);
-  bg.addColorStop(0, '#070a1c');
-  bg.addColorStop(0.65, '#120d2c');
-  bg.addColorStop(1, '#090918');
-  g.fillStyle = bg;
-  g.fillRect(0, 0, 1920, 1080);
-  // Crisp neon skyscrapers & glowing crystalline geometric towers on left & right wings
-  for (const side of [-1, 1] as const) {
-    for (let i = 0; i < 9; i++) {
-      const w = 68 + ((i * 29) % 52);
-      const h = 340 + ((i * 113) % 520);
-      const x = side < 0 ? 24 + i * 74 : 1920 - 24 - i * 74 - w;
-      const y = 1080 - h;
-      g.fillStyle = i % 2 === 0 ? '#111936' : '#19143a';
-      g.fillRect(x, y, w, h);
-      g.strokeStyle = i % 2 === 0 ? '#37e2ff' : '#ff4fd8';
-      g.lineWidth = 3;
-      g.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
-      // Crisp micro-window neon lines (high spatial frequency detail)
-      g.fillStyle = i % 2 === 0 ? '#68f2ff' : '#ff7de6';
-      for (let wy = y + 26; wy < 1040; wy += 24) {
-        g.fillRect(x + 10, wy, w - 20, 4);
-      }
-    }
-  }
-  // Keep center corridor atmospheric & calm for >= 7:1 note readability
-  const centerMask = g.createLinearGradient(560, 0, 1360, 0);
-  centerMask.addColorStop(0, 'rgba(6,8,20,0)');
-  centerMask.addColorStop(0.28, 'rgba(6,8,20,0.82)');
-  centerMask.addColorStop(0.72, 'rgba(6,8,20,0.82)');
-  centerMask.addColorStop(1, 'rgba(6,8,20,0)');
-  g.fillStyle = centerMask;
-  g.fillRect(560, 0, 800, 1080);
-  return c.toDataURL('image/png');
 }
 
 function noteContrastInBand(
@@ -588,85 +556,278 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     (meanLumBox(denseSnap.pixels, 40, 60, 340, 560) + meanLumBox(denseSnap.pixels, 940, 60, 1240, 560)) * 0.5;
   v2.tr.dispose();
 
-  // Crisp 1920x1080 AI backdrop vs blurred procedural drift backdrop (sharpness + >= 7:1 note readability)
-  const artCtx = makeRenderer();
-  const sampleCover = highContrastJacketUrl('mixed');
-  const crispArtUrl = syntheticCrispArtworkUrl();
-  const blurLoaded = new Promise<string>((res) => {
-    artCtx.tr.setBackdrop({
-      coverUrl: sampleCover,
+/** Rich illustrated album-cover stand-in (smooth sky/nebula + crisp architectural motifs, realistic color spectrum). */
+function illustratedJacketUrl(): string {
+  const c = drawingCanvas();
+  c.width = 512;
+  c.height = 512;
+  const g = context2d(c);
+  const bg = g.createLinearGradient(0, 0, 512, 512);
+  bg.addColorStop(0, '#0f1c42');
+  bg.addColorStop(0.45, '#3b1e5e');
+  bg.addColorStop(0.75, '#194a6e');
+  bg.addColorStop(1, '#0c1328');
+  g.fillStyle = bg;
+  g.fillRect(0, 0, 512, 512);
+  // Soft atmospheric nebula pools
+  for (const [cx, cy, r, col] of [
+    [130, 140, 150, 'rgba(65, 224, 255, 0.45)'],
+    [390, 210, 170, 'rgba(255, 76, 176, 0.42)'],
+    [250, 380, 160, 'rgba(255, 206, 86, 0.35)'],
+  ] as const) {
+    const gr = g.createRadialGradient(cx, cy, 4, cx, cy, r);
+    gr.addColorStop(0, col);
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, 512, 512);
+  }
+  // Crisp illustrated cityscape silhouettes & bright accents (realistic mid-to-high detail)
+  for (let i = 0; i < 12; i++) {
+    const x = i * 44;
+    const h = 110 + ((i * 67) % 190);
+    g.fillStyle = i % 2 === 0 ? '#121833' : '#1e1638';
+    g.fillRect(x, 512 - h, 38, h);
+    g.fillStyle = i % 3 === 0 ? '#6ef2ff' : i % 3 === 1 ? '#ff8ee0' : '#ffe27a';
+    for (let wy = 512 - h + 14; wy < 498; wy += 18) g.fillRect(x + 6, wy, 26, 6);
+  }
+  g.strokeStyle = '#9cf5ff';
+  g.lineWidth = 4;
+  g.beginPath();
+  g.arc(256, 190, 86, 0, Math.PI * 2);
+  g.stroke();
+  return c.toDataURL('image/png');
+}
+
+/** Pure-backdrop outer-wing sharpness helper (zero 3D particles/rails so backdrop geometry alone is measured). */
+function hideCyberParticles(tr: TrackRenderer): void {
+  const cs = (tr as unknown as { cyberStage: { update: (...args: unknown[]) => void; sceneGroup: { visible: boolean }; bloomGroup: { visible: boolean } } }).cyberStage;
+  cs.update = () => {
+    cs.sceneGroup.visible = false;
+    cs.bloomGroup.visible = false;
+  };
+}
+
+  // EZ2ON native-resolution album-cover abstract MV scenes (drift/prism/kaleido/tunnel v0/v1/v2) + genre profile comparison
+  // 1) Pure backdrop-only renderer (ZERO 3D particles/rails) at default brightness 0.35 on illustrated album art
+  const bdOnlyCtx = makeRenderer();
+  hideCyberParticles(bdOnlyCtx.tr);
+  const photoCover = illustratedJacketUrl();
+  const bdLoaded = new Promise<string>((res) => {
+    bdOnlyCtx.tr.setBackdrop({
+      coverUrl: photoCover,
       seed: 77,
-      brightness: 0.72,
+      brightness: 0.35,
       reducedFlash: false,
+      visualProfile: 'electronic_cyber',
       onPicture: (name) => {
-        if (name !== 'colors') res(name);
+        if (name === 'jacket') res(name);
       },
     });
   });
-  await Promise.race([blurLoaded, new Promise<string>((r) => setTimeout(() => r('timeout'), 4000))]);
-  const artStage = { ...restState(), backdrop: 'drift' as const, backdropFrom: 'drift' as const, glow: 0.55, pulse: 0.25 };
-  const blurSnap = renderState(artCtx.tr, artCtx.canvas, artStage, makeAudio(0.45, 0), grooveDir, notes, false, true, 1.0, true, null, {
-    noteDensity: 0.5,
-    beatPulse: 0.2,
-    t0: 8000,
-    frames: 4,
-  });
-  const blurredJacketSharpness =
-    (meanEdgeSharpness(blurSnap.pixels, 40, 120, 340, 620) + meanEdgeSharpness(blurSnap.pixels, 940, 120, 1240, 620)) * 0.5;
+  const ez2onPictureKind = await Promise.race([bdLoaded, new Promise<string>((r) => setTimeout(() => r('timeout'), 4000))]);
 
-  const aiLoaded = new Promise<string>((res) => {
-    artCtx.tr.setBackdrop({
-      coverUrl: sampleCover,
-      artworkUrl: crispArtUrl,
+  const classicalDir: StageDirective = { ...restStageDirective(), visualProfile: 'classical', warpIntensity: 0.85 };
+  const electronicDir: StageDirective = { ...restStageDirective(), visualProfile: 'electronic_cyber', warpIntensity: 0.85 };
+  const wingSharpness = (buf: Uint8ClampedArray) =>
+    (meanEdgeSharpness(buf, 40, 100, 340, 620) + meanEdgeSharpness(buf, 940, 100, 1240, 620)) * 0.5;
+
+  const bdDrift = renderState(
+    bdOnlyCtx.tr,
+    bdOnlyCtx.canvas,
+    { ...restState(), backdrop: 'drift', backdropFrom: 'drift', glow: 0.62, pulse: 0.25 },
+    null,
+    classicalDir,
+    notes,
+    false,
+    true,
+    1.0,
+    true,
+    null,
+    { t0: 8000, frames: 4 },
+  );
+  const bdPrism = renderState(
+    bdOnlyCtx.tr,
+    bdOnlyCtx.canvas,
+    { ...restState(), backdrop: 'prism', backdropFrom: 'prism', glow: 0.72, pulse: 0.45 },
+    null,
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.0,
+    true,
+    null,
+    { t0: 8300, frames: 4 },
+  );
+  const bdKaleido = renderState(
+    bdOnlyCtx.tr,
+    bdOnlyCtx.canvas,
+    { ...restState(), backdrop: 'kaleido', backdropFrom: 'kaleido', glow: 0.72, pulse: 0.45 },
+    null,
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.0,
+    true,
+    null,
+    { t0: 8600, frames: 4 },
+  );
+  const bdTunV0 = renderState(
+    bdOnlyCtx.tr,
+    bdOnlyCtx.canvas,
+    { ...restState(), backdrop: 'tunnel', backdropFrom: 'tunnel', backdropVariant: 0, backdropFromVariant: 0, glow: 0.72, pulse: 0.45 },
+    null,
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.0,
+    true,
+    null,
+    { t0: 8900, frames: 4 },
+  );
+  const bdTunV1 = renderState(
+    bdOnlyCtx.tr,
+    bdOnlyCtx.canvas,
+    { ...restState(), backdrop: 'tunnel', backdropFrom: 'tunnel', backdropVariant: 1, backdropFromVariant: 1, glow: 0.72, pulse: 0.45 },
+    null,
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.0,
+    true,
+    null,
+    { t0: 9200, frames: 4 },
+  );
+  const bdTunV2 = renderState(
+    bdOnlyCtx.tr,
+    bdOnlyCtx.canvas,
+    { ...restState(), backdrop: 'tunnel', backdropFrom: 'tunnel', backdropVariant: 2, backdropFromVariant: 2, glow: 0.72, pulse: 0.45 },
+    null,
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.0,
+    true,
+    null,
+    { t0: 9500, frames: 4 },
+  );
+
+  const ez2onDriftSharpness = wingSharpness(bdDrift.pixels);
+  const ez2onPrismSharpness = wingSharpness(bdPrism.pixels);
+  const ez2onKaleidoSharpness = wingSharpness(bdKaleido.pixels);
+  const ez2onTunnelV0Sharpness = wingSharpness(bdTunV0.pixels);
+  const ez2onTunnelV1Sharpness = wingSharpness(bdTunV1.pixels);
+  const ez2onTunnelV2Sharpness = wingSharpness(bdTunV2.pixels);
+  bdOnlyCtx.tr.dispose();
+
+  // 2) Full-stage classical vs electronic visual profile + note contrast verification at default brightness 0.35
+  const mvCtx = makeRenderer();
+  const fullLoaded = new Promise<string>((res) => {
+    mvCtx.tr.setBackdrop({
+      coverUrl: photoCover,
       seed: 77,
-      brightness: 0.72,
+      brightness: 0.35,
       reducedFlash: false,
+      visualProfile: 'electronic_cyber',
       onPicture: (name) => {
-        if (name === 'ai-artwork') res(name);
+        if (name === 'jacket') res(name);
       },
     });
   });
-  const aiArtworkPictureKind = await Promise.race([aiLoaded, new Promise<string>((r) => setTimeout(() => r('timeout'), 4000))]);
-  const aiSnap = renderState(artCtx.tr, artCtx.canvas, artStage, makeAudio(0.45, 0), grooveDir, notes, false, true, 1.25, true, null, {
-    noteDensity: 0.65,
-    beatPulse: 0.3,
-    t0: 9000,
-    frames: 10,
-  });
-  const aiArtworkSharpness =
-    (meanEdgeSharpness(aiSnap.pixels, 40, 120, 340, 620) + meanEdgeSharpness(aiSnap.pixels, 940, 120, 1240, 620)) * 0.5;
-  const aiOuterC = noteContrastInBand(aiSnap.pixels, noteBare.pixels, emptyBare.pixels, 400, 535);
-  const aiInnerC = noteContrastInBand(aiSnap.pixels, noteBare.pixels, emptyBare.pixels, 535, 640);
+  await Promise.race([fullLoaded, new Promise<string>((r) => setTimeout(() => r('timeout'), 4000))]);
 
-  // P1 spin regression: drive full 0° -> 360° -> 0° spin on AI artwork (stageArena=false isolates pure backdrop)
-  // Verify spin-end transition produces zero 126°->0° snap jump and extreme lean clamps strictly at ±3°.
-  const renderSpinPose = (rollDeg: number, spinDeg: number, tMs: number, moving = true) =>
-    renderState(
-      artCtx.tr,
-      artCtx.canvas,
-      { ...artStage, roll: rollDeg, spin: spinDeg, pulse: 0, zoom: 0 },
-      null,
-      null,
-      [],
-      false,
-      false,
-      1.0,
-      true,
-      null,
-      { t0: tMs, frames: 1, moving },
-    );
-  const spinAt0 = renderSpinPose(0, 0, 10_000);
-  const spinAt180 = renderSpinPose(180, 180, 10_016);
-  const spinAt350 = renderSpinPose(350, 350, 10_032);
-  const spinAt355 = renderSpinPose(355, 355, 10_048);
-  const spinEndAt0 = renderSpinPose(0, 0, 10_064);
-  const leanAt18 = renderSpinPose(18, 0, 10_080, false);
-  const leanAt45 = renderSpinPose(45, 0, 10_096, false);
-  const aiSpinNormalChangedPx = countOuterChanged(spinAt350.pixels, spinAt355.pixels);
-  const aiSpinEndChangedPx = countOuterChanged(spinAt355.pixels, spinEndAt0.pixels);
-  const aiSpinPeakDriftPx = countOuterChanged(spinAt0.pixels, spinAt180.pixels);
-  const aiLeanClampDiffPx = countOuterChanged(leanAt18.pixels, leanAt45.pixels);
-  artCtx.tr.dispose();
+  const driftClassicalSnap = renderState(
+    mvCtx.tr,
+    mvCtx.canvas,
+    { ...restState(), backdrop: 'drift', backdropFrom: 'drift', glow: 0.62, pulse: 0.25, lines: 0.4 },
+    makeAudio(0.45, 0),
+    classicalDir,
+    notes,
+    false,
+    true,
+    1.25,
+    true,
+    null,
+    { noteDensity: 0.55, beatPulse: 0.25, t0: 8000, frames: 6 },
+  );
+  const prismSnap = renderState(
+    mvCtx.tr,
+    mvCtx.canvas,
+    { ...restState(), backdrop: 'prism', backdropFrom: 'prism', glow: 0.72, pulse: 0.45, lines: 0.65 },
+    makeAudio(0.65, 0.4),
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.4,
+    true,
+    null,
+    { noteDensity: 0.75, beatPulse: 0.4, t0: 8500, frames: 6 },
+  );
+  const kaleidoSnap = renderState(
+    mvCtx.tr,
+    mvCtx.canvas,
+    { ...restState(), backdrop: 'kaleido', backdropFrom: 'kaleido', glow: 0.72, pulse: 0.45, lines: 0.65 },
+    makeAudio(0.65, 0.4),
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.4,
+    true,
+    null,
+    { noteDensity: 0.75, beatPulse: 0.4, t0: 9000, frames: 6 },
+  );
+  const tunnelV0Snap = renderState(
+    mvCtx.tr,
+    mvCtx.canvas,
+    { ...restState(), backdrop: 'tunnel', backdropFrom: 'tunnel', backdropVariant: 0, backdropFromVariant: 0, glow: 0.78, pulse: 0.5, lines: 0.85 },
+    makeAudio(0.75, 0.5),
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.4,
+    true,
+    null,
+    { noteDensity: 0.85, beatPulse: 0.5, t0: 9500, frames: 6 },
+  );
+  const tunnelV1Snap = renderState(
+    mvCtx.tr,
+    mvCtx.canvas,
+    { ...restState(), backdrop: 'tunnel', backdropFrom: 'tunnel', backdropVariant: 1, backdropFromVariant: 1, glow: 0.78, pulse: 0.5, lines: 0.85 },
+    makeAudio(0.75, 0.5),
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.4,
+    true,
+    null,
+    { noteDensity: 0.85, beatPulse: 0.5, t0: 9900, frames: 6 },
+  );
+  const tunnelV2Snap = renderState(
+    mvCtx.tr,
+    mvCtx.canvas,
+    { ...restState(), backdrop: 'tunnel', backdropFrom: 'tunnel', backdropVariant: 2, backdropFromVariant: 2, glow: 0.78, pulse: 0.5, lines: 0.85 },
+    makeAudio(0.75, 0.5),
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.4,
+    true,
+    null,
+    { noteDensity: 0.85, beatPulse: 0.5, t0: 10300, frames: 6 },
+  );
+
+  const ez2onOuterC = noteContrastInBand(prismSnap.pixels, noteBare.pixels, emptyBare.pixels, 400, 535);
+  const ez2onInnerC = noteContrastInBand(prismSnap.pixels, noteBare.pixels, emptyBare.pixels, 535, 640);
+  mvCtx.tr.dispose();
 
   return {
     idleActive,
@@ -706,31 +867,42 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     denseOuterLum,
     speed1VelocityScale,
     speed2VelocityScale,
-    aiArtworkPictureKind,
-    aiArtworkSharpness,
-    blurredJacketSharpness,
-    aiArtworkOuterNoteContrast: aiOuterC.stageRatio,
-    aiArtworkInnerNoteContrast: aiInnerC.stageRatio,
-    aiSpinNormalChangedPx,
-    aiSpinEndChangedPx,
-    aiSpinPeakDriftPx,
-    aiLeanClampDiffPx,
+    ez2onPictureKind,
+    ez2onDriftSharpness,
+    ez2onPrismSharpness,
+    ez2onKaleidoSharpness,
+    ez2onTunnelV0Sharpness,
+    ez2onTunnelV1Sharpness,
+    ez2onTunnelV2Sharpness,
+    ez2onOuterNoteContrast: ez2onOuterC.stageRatio,
+    ez2onInnerNoteContrast: ez2onInnerC.stageRatio,
+    classicalWarpIntensity: driftClassicalSnap.stats.warpIntensity,
+    classicalSlipstreamIntensity: driftClassicalSnap.stats.slipstreamIntensity,
+    electronicWarpIntensity: tunnelV1Snap.stats.warpIntensity,
+    electronicSlipstreamIntensity: tunnelV1Snap.stats.slipstreamIntensity,
     groovePng: quiet.png,
     peakPng: loud.png,
     buildWarpPng: build.png,
     reducedPng: rfSnap.png,
+    railIdlePng: railBefore.png,
     railRipplePng: railAfter.png,
     sparseDensityPng: sparseSnap.png,
     denseDensityPng: denseSnap.png,
-    aiArtworkPng: aiSnap.png,
+    ez2onDriftClassicalPng: driftClassicalSnap.png,
+    ez2onPrismPng: prismSnap.png,
+    ez2onKaleidoPng: kaleidoSnap.png,
+    ez2onTunnelV0Png: tunnelV0Snap.png,
+    ez2onTunnelV1Png: tunnelV1Snap.png,
+    ez2onTunnelV2Png: tunnelV2Snap.png,
   };
 }
 
 export interface StageVelocityWcagCase {
   name: string;
   scene: 'drift' | 'kaleido' | 'tunnel' | 'prism';
-  cover: 'house' | 'jacket' | 'ai-artwork';
+  cover: 'colors' | 'jacket';
   jacket?: 'mixed' | 'checker';
+  visualProfile?: VisualProfile;
   brightness: number;
   stageSpeed: number;
   fever: number;
@@ -790,8 +962,9 @@ function highContrastJacketUrl(style: 'mixed' | 'checker'): string {
 export interface StageVelocityWcagConfig {
   name: string;
   scene: 'drift' | 'kaleido' | 'tunnel' | 'prism';
-  cover: 'house' | 'jacket' | 'ai-artwork';
+  cover: 'colors' | 'jacket';
   jacket?: 'mixed' | 'checker';
+  visualProfile?: VisualProfile;
   brightness: number;
   stageSpeed: number;
   bpm?: number;
@@ -805,55 +978,6 @@ export interface StageVelocityWcagConfig {
   drop?: boolean;
   /** Full 360° lane spin at t=1.3s over 0.85 bar. */
   spin?: boolean;
-}
-
-/** Bright, high-detail 1920x1080 architectural + op-art test artwork for realistic WCAG stress measurement. */
-function brightDetailedArtworkUrl(): string {
-  const c = drawingCanvas();
-  c.width = 1920;
-  c.height = 1080;
-  const g = context2d(c);
-  const bg = g.createLinearGradient(0, 0, 0, 1080);
-  bg.addColorStop(0, '#102246');
-  bg.addColorStop(0.55, '#2b1e58');
-  bg.addColorStop(1, '#121832');
-  g.fillStyle = bg;
-  g.fillRect(0, 0, 1920, 1080);
-  // Bright luminous high-detail skyline + fine glowing window grids on both outer wings
-  for (const side of [-1, 1] as const) {
-    for (let i = 0; i < 10; i++) {
-      const w = 64 + ((i * 23) % 44);
-      const h = 420 + ((i * 107) % 520);
-      const x = side < 0 ? 12 + i * 68 : 1920 - 12 - i * 68 - w;
-      const y = 1080 - h;
-      g.fillStyle = i % 2 === 0 ? '#233b6e' : '#3a2468';
-      g.fillRect(x, y, w, h);
-      g.strokeStyle = i % 2 === 0 ? '#7ef4ff' : '#ff8be8';
-      g.lineWidth = 4;
-      g.strokeRect(x + 2, y + 2, w - 4, h - 4);
-      for (let wy = y + 18; wy < 1050; wy += 18) {
-        g.fillStyle = (wy / 18 + i) % 2 === 0 ? '#ffffff' : '#6af0ff';
-        g.fillRect(x + 8, wy, w - 16, 7);
-      }
-    }
-  }
-  // Luminous crystal facets in upper wings
-  for (const [cx, cy, col] of [
-    [260, 220, '#8ff7ff'],
-    [1660, 220, '#ff8ce6'],
-    [460, 320, '#ffe875'],
-    [1460, 320, '#8ff7ff'],
-  ] as const) {
-    g.fillStyle = col;
-    g.beginPath();
-    g.moveTo(cx, cy - 110);
-    g.lineTo(cx + 85, cy);
-    g.lineTo(cx, cy + 110);
-    g.lineTo(cx - 85, cy);
-    g.closePath();
-    g.fill();
-  }
-  return c.toDataURL('image/png');
 }
 
 const outCubic = (x: number) => 1 - (1 - Math.min(1, Math.max(0, x))) ** 3;
@@ -874,9 +998,10 @@ export const DEFAULT_BRIGHTNESS_WCAG_CONFIGS: readonly StageVelocityWcagConfig[]
     peakCamera: true,
   },
   {
-    name: 'ai-artwork-b1-peak-180bpm',
-    scene: 'tunnel',
-    cover: 'ai-artwork',
+    name: 'prism-checker-b1-peak-180bpm',
+    scene: 'prism',
+    cover: 'jacket',
+    jacket: 'checker',
     brightness: 1.0,
     stageSpeed: 2.5,
     bpm: 180,
@@ -885,14 +1010,23 @@ export const DEFAULT_BRIGHTNESS_WCAG_CONFIGS: readonly StageVelocityWcagConfig[]
     peakCamera: true,
   },
   {
-    name: 'ai-artwork-b1-drop-spin',
-    scene: 'tunnel',
-    cover: 'ai-artwork',
+    name: 'rf-prism-checker-b072-peak',
+    scene: 'prism',
+    cover: 'jacket',
+    jacket: 'checker',
+    brightness: 0.72,
+    stageSpeed: 2.5,
+    reducedFlash: true,
+    peakCamera: true,
+  },
+  {
+    name: 'drift-classical-checker-b1-s25',
+    scene: 'drift',
+    cover: 'jacket',
+    jacket: 'checker',
+    visualProfile: 'classical',
     brightness: 1.0,
     stageSpeed: 2.5,
-    peakCamera: true,
-    drop: true,
-    spin: true,
   },
   { name: 'rf-tun-checker-b035-s25', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5, reducedFlash: true },
   { name: 'tun-checker-b035-s25-x5', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5, fever: 5 },
@@ -916,9 +1050,9 @@ export async function runDefaultBrightnessWcagCase(cfg: StageVelocityWcagConfig)
 }
 
 /**
- * Full 14-config WCAG 2.3.1 60fps 4s temporal flash gate across default brightness (0.35),
+ * Full 17-config WCAG 2.3.1 60fps 4s temporal flash gate across default brightness (0.35),
  * elevated (0.72), and max (1.0), all 4 backdrop scenes (tunnel/drift/prism/kaleido),
- * HI_SPEED 4 (1.0) & HI_SPEED 10 (2.5), FEVER x5, reducedFlash, and still under 150 BPM kick audio.
+ * HI_SPEED 4 (1.0) & HI_SPEED 10 (2.5), FEVER x5, reducedFlash (tunnel & prism), classical, and still.
  */
 export async function runDefaultBrightnessWcagGate(
   configs: readonly StageVelocityWcagConfig[] = DEFAULT_BRIGHTNESS_WCAG_CONFIGS,
@@ -952,7 +1086,6 @@ export async function runDefaultBrightnessWcagGate(
   const barTimes = tempo.barLines(60_000);
   const mixedUrl = highContrastJacketUrl('mixed');
   const checkerUrl = highContrastJacketUrl('checker');
-  const crispArtUrl = brightDetailedArtworkUrl();
 
   const out = drawingCanvas();
   out.width = W;
@@ -997,23 +1130,21 @@ export async function runDefaultBrightnessWcagGate(
       laneColors: laneColorsFor(BASE_SKIN, mode),
     });
 
+    const visualProfile: VisualProfile = cfg.visualProfile ?? 'electronic_cyber';
     const loaded = new Promise<string>((res) => {
       tr.setBackdrop({
-        coverUrl: cfg.cover === 'jacket' ? (cfg.jacket === 'checker' ? checkerUrl : mixedUrl) : cfg.cover === 'ai-artwork' ? mixedUrl : null,
-        artworkUrl: cfg.cover === 'ai-artwork' ? crispArtUrl : null,
+        coverUrl: cfg.cover === 'jacket' ? (cfg.jacket === 'checker' ? checkerUrl : mixedUrl) : null,
         seed: 42,
         brightness: cfg.brightness,
         reducedFlash,
         still,
+        visualProfile,
         onPicture: (name) => {
-          if (cfg.cover === 'ai-artwork') {
-            if (name === 'ai-artwork') res(name);
-          } else if (name !== 'colors') {
-            res(name);
-          }
+          if (cfg.cover === 'colors' || name !== 'colors') res(name);
         },
       });
     });
+    const cfgDir: StageDirective = { ...restStageDirective(), visualProfile };
     tr.resize(W, H);
     attachVfx(tr);
     await Promise.race([loaded, new Promise<string>((r) => setTimeout(() => r('timeout'), 5000))]);
@@ -1113,6 +1244,7 @@ export async function runDefaultBrightnessWcagGate(
             washColor: [0.22, 0.89, 1] as const,
             moving: true,
             audio,
+            directive: cfgDir,
             stageArena: true,
             stageFxEnabled: true,
             stageSpeed: cfg.stageSpeed,
@@ -1128,19 +1260,23 @@ export async function runDefaultBrightnessWcagGate(
       g.fillRect(0, 0, W, H);
       g.drawImage(canvas, 0, 0, W, H);
       const px = g.getImageData(0, 0, W, H).data;
+      const rowBytes = W * 4;
       for (let y = 0; y < DH; y++) {
+        const row0 = 2 * y * rowBytes;
+        const row1 = row0 + rowBytes;
+        const outRow = y * DW;
         for (let x = 0; x < DW; x++) {
-          let l = 0;
-          for (const [ox, oy] of [
-            [0, 0],
-            [1, 0],
-            [0, 1],
-            [1, 1],
-          ] as const) {
-            const idx = ((2 * y + oy) * W + 2 * x + ox) * 4;
-            l += 0.2126 * LIN_LUT[px[idx]] + 0.7152 * LIN_LUT[px[idx + 1]] + 0.0722 * LIN_LUT[px[idx + 2]];
-          }
-          lum[y * DW + x] = l / 4;
+          const x0 = x * 8;
+          const i0 = row0 + x0;
+          const i1 = i0 + 4;
+          const i2 = row1 + x0;
+          const i3 = i2 + 4;
+          const l =
+            0.2126 * LIN_LUT[px[i0]] + 0.7152 * LIN_LUT[px[i0 + 1]] + 0.0722 * LIN_LUT[px[i0 + 2]] +
+            0.2126 * LIN_LUT[px[i1]] + 0.7152 * LIN_LUT[px[i1 + 1]] + 0.0722 * LIN_LUT[px[i1 + 2]] +
+            0.2126 * LIN_LUT[px[i2]] + 0.7152 * LIN_LUT[px[i2 + 1]] + 0.0722 * LIN_LUT[px[i2 + 2]] +
+            0.2126 * LIN_LUT[px[i3]] + 0.7152 * LIN_LUT[px[i3 + 1]] + 0.0722 * LIN_LUT[px[i3 + 2]];
+          lum[outRow + x] = l / 4;
         }
       }
 
@@ -1219,6 +1355,7 @@ export async function runDefaultBrightnessWcagGate(
       scene: cfg.scene,
       cover: cfg.cover,
       jacket: cfg.jacket,
+      visualProfile,
       brightness: cfg.brightness,
       stageSpeed: cfg.stageSpeed,
       fever,

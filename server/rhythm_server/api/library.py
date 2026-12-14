@@ -91,6 +91,8 @@ MIGRATIONS = {
     "bga_youtube": "TEXT",
     "sections": "TEXT",  # the user's section edits (JSON list), null = the analysed sections
     "cover_at": "REAL",  # when the cover was last set or removed (the client's cache key)
+    "genre": "TEXT NOT NULL DEFAULT ''",  # container/stream audio genre tag (ID3/Vorbis/MP4)
+    "visual_profile": "TEXT NOT NULL DEFAULT ''",  # genre/mood visual direction profile (classical | jazz_lounge | melodic_pop | electronic_cyber)
 }
 # charts: where a chart came from (generated / edited / imported), its display name, and the
 # difficulty system of a chart made before the DJMAX and EZ2ON systems were taken out (2026-10-27;
@@ -166,14 +168,13 @@ class Library:
     def stage_script_path(self, song_id: str) -> Path:
         return self.song_dir(song_id) / "stage_script.json"
 
-    def stage_backdrop_path(self, song_id: str) -> Path:
-        return self.song_dir(song_id) / "stage_backdrop.webp"
-
-    def stage_backdrop_meta_path(self, song_id: str) -> Path:
-        return self.song_dir(song_id) / "stage_backdrop.json"
-
     def cover_path(self, song_id: str) -> Path | None:
         for p in self.song_dir(song_id).glob("cover.*"):
+            return p
+        return None
+
+    def original_path(self, song_id: str) -> Path | None:
+        for p in self.song_dir(song_id).glob("original.*"):
             return p
         return None
 
@@ -182,8 +183,6 @@ class Library:
         song_dir = self.song_dir(song_id)
         for p in song_dir.glob("cover.*"):
             p.unlink(missing_ok=True)
-        (song_dir / "stage_backdrop.webp").unlink(missing_ok=True)
-        (song_dir / "stage_backdrop.json").unlink(missing_ok=True)
         (song_dir / f"cover{ext}").write_bytes(data)
         self.update_song(song_id, has_cover=1, cover_at=time.time())
 
@@ -191,8 +190,6 @@ class Library:
         song_dir = self.song_dir(song_id)
         for p in song_dir.glob("cover.*"):
             p.unlink(missing_ok=True)
-        (song_dir / "stage_backdrop.webp").unlink(missing_ok=True)
-        (song_dir / "stage_backdrop.json").unlink(missing_ok=True)
         self.update_song(song_id, has_cover=0, cover_at=time.time())
 
     def stems_dir(self, song_id: str) -> Path:
@@ -284,7 +281,17 @@ class Library:
         title = tags.title or Path(original_name).stem or "Untitled"
         if early is not None:
             written = self._writing[song_id] = threading.Event()
-        self._insert_song(song_id, title, tags.artist or "", tags.album or "", original_name, f"sha256:{digest}", len(pcm) / SAMPLE_RATE * 1000.0, cover is not None)
+        self._insert_song(
+            song_id,
+            title,
+            tags.artist or "",
+            tags.album or "",
+            original_name,
+            f"sha256:{digest}",
+            len(pcm) / SAMPLE_RATE * 1000.0,
+            cover is not None,
+            tags.genre or "",
+        )
         if early is not None:
             assert start is not None
             try:
@@ -334,12 +341,23 @@ class Library:
         self._insert_song(song_id, title, artist, "", "", audio_hash, len(pcm) / SAMPLE_RATE * 1000.0, False)
         return self.get_song(song_id), True
 
-    def _insert_song(self, song_id: str, title: str, artist: str, album: str, original_name: str, audio_hash: str, duration_ms: float, has_cover: bool) -> None:
+    def _insert_song(
+        self,
+        song_id: str,
+        title: str,
+        artist: str,
+        album: str,
+        original_name: str,
+        audio_hash: str,
+        duration_ms: float,
+        has_cover: bool,
+        genre: str = "",
+    ) -> None:
         with self._lock:
             self._db.execute(
-                "INSERT INTO songs (id, title, artist, album, original_name, audio_hash, duration_ms, has_cover, status, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)",
-                (song_id, title, artist, album, original_name, audio_hash, duration_ms, int(has_cover), time.time()),
+                "INSERT INTO songs (id, title, artist, album, original_name, audio_hash, duration_ms, has_cover, status, created_at, genre) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
+                (song_id, title, artist, album, original_name, audio_hash, duration_ms, int(has_cover), time.time(), genre),
             )
             self._db.commit()
 
@@ -366,7 +384,7 @@ class Library:
         allowed = {
             "title", "artist", "status", "progress", "progress_label", "error", "bpm", "bpm_min", "bpm_max",
             "preview_ms", "analyzed_at", "overrides", "analyzer", "bga_ext", "bga_offset_ms", "bga_youtube",
-            "sections", "has_cover", "cover_at",
+            "sections", "has_cover", "cover_at", "genre", "visual_profile",
         }  # fmt: skip
         sets = {k: v for k, v in fields.items() if k in allowed}
         for key in ("overrides", "analyzer", "sections"):
@@ -425,6 +443,8 @@ class Library:
             "sections": json.loads(row["sections"]) if row["sections"] else None,
             "bgaOffsetMs": row["bga_offset_ms"] or 0.0,
             "originalName": row["original_name"],
+            "genre": row["genre"] or "",
+            "visualProfile": row["visual_profile"] or "",
         }
 
     # ---------- analysis ----------

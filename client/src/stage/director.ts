@@ -3,6 +3,7 @@ import type { CameraPoseFx } from '../render/cameraFx';
 import { restState, sampleShow, type StageState } from './sample';
 import { planShow, seedOf, type Show, type StageLevel } from './show';
 import { lastAtOrBefore, structureOf, type SceneKind, type Structure } from './structure';
+import type { VisualProfile } from './visualProfile';
 
 /**
  * The stage's director for one play: the chart's show (show.ts) read on the song's clock each frame, with what
@@ -26,6 +27,8 @@ export interface StageSettings {
   reducedFlash: boolean;
   /** 동작 줄이기 (prefers-reduced-motion). */
   still: boolean;
+  /** Genre/mood visual direction profile (defaults to 'electronic_cyber'). */
+  visualProfile?: VisualProfile;
 }
 
 /** 카메라 연출 as it comes: the show's camera moves are made for this, and scaled by the setting over it. */
@@ -65,13 +68,16 @@ export type LaneKinds = readonly { kind: 'key' | 'side' }[];
 
 export class StageDirector {
   readonly structure: Structure;
-  readonly show: Show;
+  show: Show;
+  visualProfile: VisualProfile;
   /** The stage as of the last frame() (one object, filled in again each frame). */
   readonly state: StageState = restState();
   /** How warm the play has the stage (0..1), and how much of FEVER is on (0..1). */
   heat = 0;
   fever = 0;
   private readonly cameraScale: number;
+  private readonly settings: StageSettings;
+  private readonly showSeed: number;
   private combo = 0;
   private feverOn = false;
   private missAt = -Infinity;
@@ -82,11 +88,33 @@ export class StageDirector {
   private readonly sceneStarts: number[];
 
   constructor(chart: Pick<Chart, 'notes' | 'timing' | 'sections' | 'meta'>, lanes: LaneKinds, durationMs: number, settings: StageSettings) {
+    this.settings = settings;
+    this.showSeed = seedOf(chart.meta.chartId);
+    this.visualProfile = settings.visualProfile ?? 'electronic_cyber';
     this.structure = structureOf({ notes: chart.notes, lanes, timing: chart.timing, sections: chart.sections, durationMs });
     this.cameraScale = settings.still ? 0 : clamp(settings.camera / CAMERA_DEFAULT, 0, CAMERA_SCALE_MAX) * (settings.reducedFlash ? 0.5 : 1);
     // (a spin is a whole turn or none: a camera turned well down gets the moves the lower levels have in its place)
-    this.show = planShow(this.structure, { level: settings.level, seed: seedOf(chart.meta.chartId), reducedFlash: settings.reducedFlash, spins: this.cameraScale >= SPIN_FROM });
+    this.show = planShow(this.structure, {
+      level: settings.level,
+      seed: this.showSeed,
+      reducedFlash: settings.reducedFlash,
+      spins: this.cameraScale >= SPIN_FROM,
+      visualProfile: this.visualProfile,
+    });
     this.sceneStarts = this.structure.scenes.map((x) => x.t0);
+  }
+
+  /** Re-plans the show deterministically when server analysis refines the song's genre visual profile. */
+  setVisualProfile(profile: VisualProfile): void {
+    if (profile === this.visualProfile) return;
+    this.visualProfile = profile;
+    this.show = planShow(this.structure, {
+      level: this.settings.level,
+      seed: this.showSeed,
+      reducedFlash: this.settings.reducedFlash,
+      spins: this.cameraScale >= SPIN_FROM,
+      visualProfile: profile,
+    });
   }
 
   /** The kind of scene the song is in at `songMs` (its first before it starts; '' with none). */

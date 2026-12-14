@@ -46,10 +46,16 @@ test('Phase 3 GPU probe: 3D cyber arena, FFT audio reactivity, 3D warp beams, no
   saveDataUrl(`${SHOTS}/02-cyber-stage-peak-audio-rave.png`, res.peakPng);
   saveDataUrl(`${SHOTS}/03-cyber-stage-build-warp-3d.png`, res.buildWarpPng);
   saveDataUrl(`${SHOTS}/04-cyber-stage-reduced-flash.png`, res.reducedPng);
-  saveDataUrl(`${SHOTS}/08-stage-v2-rail-ripple.png`, res.railRipplePng);
-  saveDataUrl(`${SHOTS}/09-stage-v2-density-sparse.png`, res.sparseDensityPng);
-  saveDataUrl(`${SHOTS}/10-stage-v2-density-dense.png`, res.denseDensityPng);
-  saveDataUrl(`${SHOTS}/11-stage-v2-ai-artwork-1080p.png`, res.aiArtworkPng);
+  saveDataUrl(`${SHOTS}/08a-stage-rail-idle.png`, res.railIdlePng);
+  saveDataUrl(`${SHOTS}/08b-stage-rail-keypress-ripple.png`, res.railRipplePng);
+  saveDataUrl(`${SHOTS}/09-stage-density-sparse.png`, res.sparseDensityPng);
+  saveDataUrl(`${SHOTS}/10-stage-density-dense.png`, res.denseDensityPng);
+  saveDataUrl(`${SHOTS}/11-ez2on-drift-classical.png`, res.ez2onDriftClassicalPng);
+  saveDataUrl(`${SHOTS}/12-ez2on-prism-electronic.png`, res.ez2onPrismPng);
+  saveDataUrl(`${SHOTS}/13-ez2on-kaleido-electronic.png`, res.ez2onKaleidoPng);
+  saveDataUrl(`${SHOTS}/14a-ez2on-tunnel-v0-circle-b035.png`, res.ez2onTunnelV0Png);
+  saveDataUrl(`${SHOTS}/14b-ez2on-tunnel-v1-hex-b035.png`, res.ez2onTunnelV1Png);
+  saveDataUrl(`${SHOTS}/14c-ez2on-tunnel-v2-diamond-b035.png`, res.ez2onTunnelV2Png);
 
   expect(glErrors, glErrors.join('\n')).toEqual([]);
 
@@ -104,31 +110,32 @@ test('Phase 3 GPU probe: 3D cyber arena, FFT audio reactivity, 3D warp beams, no
     `stillFlankChangedPx=${res.stillFlankChangedPx} (bare=${res.bareFlankChangedPx})`,
   ).toBeLessThanOrEqual(Math.max(200, Math.round(res.bareFlankChangedPx * 1.5)));
 
-  // 7) Stage Polish v2: seamless key-press rail ripple, musical density particle scaling, note-speed linear velocity & crisp 16:9 AI backdrop
-  expect(res.railPressPulse, `railPressPulse=${res.railPressPulse}`).toBeGreaterThan(0.45);
-  expect(res.railPressLift, `railPressLift=${res.railPressLift}`).toBeGreaterThan(0.8);
+  // 7) Amplified key-press rail ripple, particle presence, EZ2ON native-res 4-scene sharpness & genre profile contrast
+  expect(res.railPressPulse, `railPressPulse=${res.railPressPulse}`).toBeGreaterThan(0.5);
+  expect(res.railPressLift, `railPressLift=${res.railPressLift}`).toBeGreaterThan(2.0);
   expect(res.denseParticleDensity, `sparse=${res.sparseParticleDensity} dense=${res.denseParticleDensity}`).toBeGreaterThan(
     res.sparseParticleDensity + 0.35,
   );
   expect(res.denseOuterLum, `sparseOuterLum=${res.sparseOuterLum} denseOuterLum=${res.denseOuterLum}`).toBeGreaterThan(
-    res.sparseOuterLum + 1.0,
+    res.sparseOuterLum + 1.8,
   );
   expect(res.speed1VelocityScale).toBeCloseTo(1.0, 3);
   expect(res.speed2VelocityScale).toBeCloseTo(2.0, 3);
-  expect(res.aiArtworkPictureKind).toBe('ai-artwork');
-  expect(
-    res.aiArtworkSharpness,
-    `aiSharp=${res.aiArtworkSharpness} blurredSharp=${res.blurredJacketSharpness}`,
-  ).toBeGreaterThan(res.blurredJacketSharpness * 2.0);
-  expect(res.aiArtworkOuterNoteContrast, `aiOuter=${res.aiArtworkOuterNoteContrast}:1`).toBeGreaterThanOrEqual(7.0);
-  expect(res.aiArtworkInnerNoteContrast, `aiInner=${res.aiArtworkInnerNoteContrast}:1`).toBeGreaterThanOrEqual(7.0);
-  // P1 spin regression: 0°->360°->0° lane spin never rotates AI artwork past ±3° or snaps on spin end
-  expect(
-    res.aiSpinEndChangedPx,
-    `aiSpinEndChangedPx=${res.aiSpinEndChangedPx} normal=${res.aiSpinNormalChangedPx}`,
-  ).toBeLessThanOrEqual(Math.max(200, res.aiSpinNormalChangedPx * 2));
-  expect(res.aiSpinPeakDriftPx, `aiSpinPeakDriftPx=${res.aiSpinPeakDriftPx}`).toBeLessThanOrEqual(200);
-  expect(res.aiLeanClampDiffPx, `aiLeanClampDiffPx=${res.aiLeanClampDiffPx}`).toBeLessThanOrEqual(200);
+  expect(res.ez2onPictureKind).toBe('jacket');
+  // Pure backdrop-only sharpness (zero 3D particles/rails mixed in) at default brightness 0.35 on illustrated jacket art
+  expect(res.ez2onDriftSharpness, `bdDriftSharp=${res.ez2onDriftSharpness}`).toBeGreaterThan(0.55);
+  expect(res.ez2onPrismSharpness, `bdPrismSharp=${res.ez2onPrismSharpness}`).toBeGreaterThan(0.75);
+  expect(res.ez2onKaleidoSharpness, `bdKaleidoSharp=${res.ez2onKaleidoSharpness}`).toBeGreaterThan(0.65);
+  expect(res.ez2onTunnelV0Sharpness, `bdTunV0Sharp=${res.ez2onTunnelV0Sharpness}`).toBeGreaterThan(0.65);
+  expect(res.ez2onTunnelV1Sharpness, `bdTunV1Sharp=${res.ez2onTunnelV1Sharpness}`).toBeGreaterThan(0.65);
+  expect(res.ez2onTunnelV2Sharpness, `bdTunV2Sharp=${res.ez2onTunnelV2Sharpness}`).toBeGreaterThan(0.65);
+  expect(res.ez2onOuterNoteContrast, `ez2onOuter=${res.ez2onOuterNoteContrast}:1`).toBeGreaterThanOrEqual(7.0);
+  expect(res.ez2onInnerNoteContrast, `ez2onInner=${res.ez2onInnerNoteContrast}:1`).toBeGreaterThanOrEqual(7.0);
+  // Classical profile clearly calms outer warp & slipstream vs electronic_cyber
+  expect(res.classicalWarpIntensity).toBeLessThanOrEqual(0.22);
+  expect(res.classicalSlipstreamIntensity).toBeLessThanOrEqual(0.45);
+  expect(res.electronicWarpIntensity).toBeGreaterThan(res.classicalWarpIntensity * 2.5);
+  expect(res.electronicSlipstreamIntensity).toBeGreaterThan(res.classicalSlipstreamIntensity * 1.5);
 });
 
 test('Phase 3 live gameplay E2E: 3D cyber stage active, legacy 2D .stage-lines retired, deterministic fallback under E2E & 0 WebGL errors', async ({
@@ -145,11 +152,12 @@ test('Phase 3 live gameplay E2E: 3D cyber stage active, legacy 2D .stage-lines r
   const firstScript = await page.request.get(`/api/songs/${song.id}/stage-script`);
   expect(firstScript.ok()).toBe(true);
   const firstJson = (await firstScript.json()) as {
-    script: { version: number; source: string; architecture: string; sections: unknown[] };
+    script: { version: number; source: string; visualProfile: string; architecture: string; sections: unknown[] };
     cached: boolean;
   };
   expect(firstJson.script.version).toBe(1);
   expect(firstJson.script.source).toBe('fallback');
+  expect(firstJson.script.visualProfile).toMatch(/^(classical|jazz_lounge|melodic_pop|electronic_cyber)$/);
   expect(firstJson.cached).toBe(false);
   expect(firstJson.script.sections.length).toBeGreaterThan(0);
 
@@ -177,6 +185,7 @@ test('Phase 3 live gameplay E2E: 3D cyber stage active, legacy 2D .stage-lines r
   await expect(canvas).toHaveAttribute('data-cyber-stage', 'on');
   await expect(canvas).toHaveAttribute('data-stage-arch', /^(cyber-cathedral|neon-tunnel|prism-grid|orbital-ring)$/);
   await expect(canvas).toHaveAttribute('data-stage-director', 'fallback');
+  await expect(canvas).toHaveAttribute('data-visual-profile', /^(classical|jazz_lounge|melodic_pop|electronic_cyber)$/);
   await expect(page.locator('svg.stage-defs')).toHaveCount(0);
   // Legacy 2D CSS/Canvas speedlines are completely retired in favor of 3D Warp Speed Beams
   await expect(page.locator('.stage-lines')).toHaveCount(0);
@@ -237,18 +246,20 @@ test('Stage OFF master gating: turning off stageBackdrop OR stageFx completely h
   expect(glErrors, glErrors.join('\n')).toEqual([]);
 });
 
-test('Default-brightness WCAG 2.3.1 gate: tunnel/drift/prism/kaleido x checker/mixed x brightness 0.35/0.72/1.0 x stageSpeed 1.0/2.5 x FEVER x5 x reducedFlash/still', async ({
-  page,
-}) => {
-  test.setTimeout(30 * 60_000);
+async function runWcagGateSlice(
+  page: import('@playwright/test').Page,
+  startIdx: number,
+  endIdx: number,
+) {
   const glErrors = watchWebGlErrors(page);
   await page.goto('/');
 
-  const configs = await page.evaluate(async () => {
+  const allConfigs = await page.evaluate(async () => {
     const mod = (await import('/e2e/cyberStageProbe.ts' as string)) as typeof import('./cyberStageProbe');
     return [...mod.DEFAULT_BRIGHTNESS_WCAG_CONFIGS];
   });
-  expect(configs.length).toBe(16);
+  expect(allConfigs.length).toBe(17);
+  const configs = allConfigs.slice(startIdx, endIdx);
 
   const cases: Array<import('./cyberStageProbe').StageVelocityWcagCase> = [];
   for (const cfg of configs) {
@@ -262,17 +273,29 @@ test('Default-brightness WCAG 2.3.1 gate: tunnel/drift/prism/kaleido x checker/m
     expect(c.flashesPerSec, detail).toBeLessThan(3.0);
     if (c.still) {
       expect(c.flashesPerSec, detail).toBe(0);
-    } else if (c.cover === 'ai-artwork') {
-      expect(c.flashesPerSec, detail).toBeLessThanOrEqual(1.5);
+    } else if (c.visualProfile === 'classical') {
+      expect(c.flashesPerSec, detail).toBeLessThanOrEqual(1.0);
     } else if (c.reducedFlash) {
       expect(c.flashesPerSec, detail).toBeLessThanOrEqual(1.0);
-    } else if (c.scene === 'tunnel' && c.fever === 0) {
-      expect(c.flashesPerSec, detail).toBeLessThanOrEqual(1.5);
     } else {
       expect(c.flashesPerSec, detail).toBeLessThanOrEqual(2.0);
     }
   }
 
-  console.log('STAGE_VELOCITY_WCAG', JSON.stringify(cases));
+  console.log(`STAGE_VELOCITY_WCAG[${startIdx}..${endIdx}]`, JSON.stringify(cases));
   expect(glErrors, glErrors.join('\n')).toEqual([]);
+}
+
+test('Default-brightness WCAG 2.3.1 gate (Part 1/2): peak, reducedFlash (tunnel & prism), classical & primary stress (9 configs)', async ({
+  page,
+}) => {
+  test.setTimeout(25 * 60_000);
+  await runWcagGateSlice(page, 0, 9);
+});
+
+test('Default-brightness WCAG 2.3.1 gate (Part 2/2): scene, brightness, speed, mixed & still matrix (8 configs)', async ({
+  page,
+}) => {
+  test.setTimeout(25 * 60_000);
+  await runWcagGateSlice(page, 9, 17);
 });

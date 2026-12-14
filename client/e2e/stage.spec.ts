@@ -118,7 +118,9 @@ async function drawnBackdrop(page: Page, coverUrl: string | null, seed: number):
       const { StageBackdrop } = (await import('/src/stage/backdrop.ts' as string)) as typeof import('../src/stage/backdrop');
       const { restState } = (await import('/src/stage/sample.ts' as string)) as typeof import('../src/stage/sample');
       const backdrop = new StageBackdrop({ coverUrl, seed, brightness: 1, always: true });
-      for (let i = 0; i < 100 && backdrop.canvas.dataset.picture === 'colors'; i++) await new Promise((r) => setTimeout(r, 50));
+      if (coverUrl) {
+        for (let i = 0; i < 40 && backdrop.canvas.dataset.picture === 'colors'; i++) await new Promise((r) => setTimeout(r, 50));
+      }
       backdrop.resize(640, 360);
       backdrop.setCenter(0.5, 0.06);
       const state = { ...restState(), backdrop: 'tunnel' as const, backdropFrom: 'tunnel' as const, glow: 0.9, speed: 1.8, sat: 1.25 };
@@ -146,7 +148,7 @@ async function drawnBackdrop(page: Page, coverUrl: string | null, seed: number):
   );
 }
 
-test('the backdrop draws its picture: the jacket’s, and a house picture’s for a song with none', async ({ page }) => {
+test('the backdrop draws its picture from the jacket, and stays on seeded colors when no jacket is provided', async ({ page }) => {
   const song = await stageSong(page);
   await page.goto('/');
   const jacket = await drawnBackdrop(page, `/api/songs/${song.id}/cover`, 7);
@@ -154,16 +156,11 @@ test('the backdrop draws its picture: the jacket’s, and a house picture’s fo
   // not one flat colour, and not dark: a picture
   expect(jacket.spread).toBeGreaterThan(8);
   expect(jacket.mean).toBeGreaterThan(12);
-  // a song with no jacket: each number has its house picture, drawn as a picture too
-  const names = new Set<string>();
-  for (const seed of [0, 1, 2, 3]) {
-    const house = await drawnBackdrop(page, null, seed);
-    expect(house.picture).toMatch(/^(aurora|bokeh|crystal|ink|lasers|liquid|nebula|neon)$/);
-    expect(house.spread, house.picture).toBeGreaterThan(8);
-    expect(house.mean, house.picture).toBeGreaterThan(12);
-    names.add(house.picture);
-  }
-  expect(names.size).toBe(4);
+  // a song with no jacket keeps the deterministic seeded-palette gradient ('colors'); legacy house backdrops are deleted
+  const fallback = await drawnBackdrop(page, null, 3);
+  expect(fallback.picture).toBe('colors');
+  expect(fallback.spread).toBeGreaterThan(4);
+  expect(fallback.mean).toBeGreaterThan(8);
 });
 
 test('the backdrop turns the way the lane does: clockwise on the screen for a lean of more than nothing', async ({ page }) => {
@@ -226,59 +223,15 @@ test('the backdrop turns the way the lane does: clockwise on the screen for a le
   expect(errors.clockwise, JSON.stringify(errors)).toBeLessThan(0.5 * errors.none);
 });
 
-test('a jacket that does not load leaves the song its house picture, and a house picture’s colours are turned as it is drawn', async ({ page }) => {
+test('a jacket that does not load falls back cleanly to seeded colors without throwing or requesting deleted house assets', async ({ page }) => {
   await stageSong(page);
   await page.goto('/');
-  // no such jacket, and an address that is no picture: the house picture of the song's number (3: the fourth), not the bare colours
+  // no such jacket, and an address that is no picture: stays cleanly on deterministic seeded palette ('colors')
   for (const url of ['/api/songs/no-such-song/cover', '/api/health']) {
     const drawn = await drawnBackdrop(page, url, 3);
-    expect(drawn.picture, url).toBe('ink');
-    expect(drawn.spread, url).toBeGreaterThan(8);
+    expect(drawn.picture, url).toBe('colors');
+    expect(drawn.spread, url).toBeGreaterThan(4);
   }
-  // two songs with the same house picture, one as it is (512) and one turned 60 degrees back (0): the picture's
-  // colours are turned by the graphics card as it is drawn, as far as palette.ts turns the song's own colours
-  const hues = await page.evaluate(async () => {
-    const { StageBackdrop } = (await import('/src/stage/backdrop.ts' as string)) as typeof import('../src/stage/backdrop');
-    const { restState } = (await import('/src/stage/sample.ts' as string)) as typeof import('../src/stage/sample');
-    const { housePicture } = (await import('/src/stage/housePictures.ts' as string)) as typeof import('../src/stage/housePictures');
-    const out: { name: string; turn: number; hue: number; vivid: number }[] = [];
-    for (const seed of [512, 0]) {
-      const backdrop = new StageBackdrop({ coverUrl: null, seed, brightness: 1, always: true });
-      for (let i = 0; i < 100 && backdrop.canvas.dataset.picture === 'colors'; i++) await new Promise((r) => setTimeout(r, 50));
-      backdrop.resize(320, 180);
-      backdrop.setCenter(0.5, 0.5);
-      // the picture as a soft field: its own colours, with nothing of a scene's over them
-      const state = { ...restState(), backdrop: 'drift' as const, backdropFrom: 'drift' as const, glow: 0.9, sat: 1 };
-      for (let i = 0; i < 6; i++) backdrop.draw(state, i * 16, false);
-      const copy = document.createElement('canvas');
-      copy.width = 64;
-      copy.height = 36;
-      const g = copy.getContext('2d')!;
-      g.drawImage(backdrop.canvas, 0, 0, 64, 36);
-      const px = g.getImageData(0, 0, 64, 36).data;
-      let [r, gr, b] = [0, 0, 0];
-      for (let i = 0; i < px.length; i += 4) {
-        r += px[i];
-        gr += px[i + 1];
-        b += px[i + 2];
-      }
-      // the hue of the picture's mean colour (degrees), and how far that colour is from grey
-      const [max, min] = [Math.max(r, gr, b), Math.min(r, gr, b)];
-      const d = max - min || 1;
-      const hue = (60 * (max === r ? ((gr - b) / d + 6) % 6 : max === gr ? (b - r) / d + 2 : (r - gr) / d + 4)) % 360;
-      const { name, turn } = housePicture(seed);
-      out.push({ name, turn, hue, vivid: d / max });
-      backdrop.dispose();
-    }
-    return out;
-  });
-  const [plain, turned] = hues;
-  expect([plain.name, plain.turn, turned.name, turned.turn]).toEqual(['aurora', 0, 'aurora', -60]);
-  expect(plain.vivid, JSON.stringify(hues)).toBeGreaterThan(0.15);
-  // (the turned one's hue is 60 degrees back from the plain one's, give or take what two songs' fields differ by)
-  const back = (((plain.hue - turned.hue) % 360) + 360) % 360;
-  expect(back, JSON.stringify(hues)).toBeGreaterThan(35);
-  expect(back, JSON.stringify(hues)).toBeLessThan(85);
 });
 
 test('번쩍임 줄이기: the drop’s flash is faint, and the picture is never in negative nor its colours pulled apart', async ({ page }) => {
@@ -323,7 +276,7 @@ test('스테이지 연출 끔: no show, the play as it was', async ({ page }) =>
   await expect(page.locator('.play-stage')).toHaveCSS('filter', 'none');
 });
 
-test('a song with no jacket has one of the stage’s house pictures for its backdrop', async ({ page }) => {
+test('a song with no jacket keeps seeded colors without fetching deleted house backdrop files', async ({ page }) => {
   const song = await stageSong(page);
   // (the jacket is put back by the next test's stageSong: it uploads one where the song has none)
   expect((await page.request.delete(`/api/songs/${song.id}/cover`)).ok()).toBe(true);
@@ -335,15 +288,11 @@ test('a song with no jacket has one of the stage’s house pictures for its back
   await expect(page.getByTestId('play-screen')).toBeVisible();
   await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
   if (!(await graphicsCard(page))) {
-    // (no graphics card: a play has no backdrop; the house pictures are drawn by themselves in the test above)
     await expect(page.locator('.play-canvas')).toHaveAttribute('data-stage-backdrop', 'off');
     return;
   }
   await expect(page.locator('.play-canvas')).toHaveAttribute('data-stage-backdrop', 'on');
-  await expect(page.locator('.play-canvas')).toHaveAttribute('data-stage-picture', /^(aurora|bokeh|crystal|ink|lasers|liquid|nebula|neon)$/, { timeout: 30_000 });
-  // the picture is in the game's own files
-  const name = await page.locator('.play-canvas').getAttribute('data-stage-picture');
-  expect((await page.request.get(`/backdrops/${name}.webp`)).ok()).toBe(true);
+  await expect(page.locator('.play-canvas')).toHaveAttribute('data-stage-picture', 'colors', { timeout: 10_000 });
 });
 
 test('스테이지 배경 끔: the show without its backdrop', async ({ page }) => {

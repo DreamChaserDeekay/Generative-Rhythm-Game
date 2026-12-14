@@ -38,7 +38,6 @@ from ..chart.keysounds import keysound_meta
 from ..chart.sections import edited_analysis
 from ..difficulty.tiers import resolve_tier
 from .sketch import sketch_of
-from ..stage_backdrop_gen import get_or_create_stage_backdrop
 from ..stage_director import get_or_create_stage_script
 from ..synth import make_song
 from .imports import import_package
@@ -641,16 +640,6 @@ def create_app(
         song_or_404(song_id)
         script, cached = await run_in_threadpool(get_or_create_stage_script, library, song_id, refresh=refresh)
         return {"script": script, "cached": cached}
-
-    @app.get("/api/songs/{song_id}/stage-backdrop")
-    async def song_stage_backdrop(song_id: str, refresh: bool = Query(False)) -> Response:
-        """Per-song high-resolution 1920x1080 AI stage artwork derived from the song's cover (cached on disk)."""
-        song_or_404(song_id)
-        result = await run_in_threadpool(get_or_create_stage_backdrop, library, song_id, refresh=refresh)
-        if result is None:
-            return Response(status_code=204)
-        path, source = result
-        return FileResponse(path, media_type="image/webp", headers={"X-Backdrop-Source": source, "Cache-Control": "no-cache"})
 
     def chart_analysis(song: dict[str, Any]) -> dict[str, Any] | None:
         """The analysis charts of the song are made from (with the user's sections)."""

@@ -14,6 +14,7 @@ from .. import audio_io
 from ..analysis.analyzer import analyze
 from ..config import SAMPLE_RATE
 from .library import Library, SongNotFound
+from ..stage_director import classify_visual_profile
 
 log = logging.getLogger("rhythm_server.jobs")
 PROGRESS_INTERVAL_S = 0.25
@@ -109,6 +110,7 @@ class AnalysisQueue:
                 lib.save_stems(song_id, stems, result["analyzer"]["backends"]["stems"])
             # its charts start before the song shows as ready: the song select asks for them then
             self._ready(song_id)
+            visual_profile = classify_visual_profile(song, result)
             lib.update_song(
                 song_id,
                 status="ready",
@@ -117,6 +119,7 @@ class AnalysisQueue:
                 preview_ms=result["previewMs"],
                 analyzed_at=time.time(),
                 analyzer={"version": result["analyzer"]["version"], "backends": result["analyzer"]["backends"], "errors": result["analyzer"].get("errors", {})},
+                visual_profile=visual_profile,
                 error=None,
             )
         except Exception as e:  # report the failure on the song instead of crashing the worker
