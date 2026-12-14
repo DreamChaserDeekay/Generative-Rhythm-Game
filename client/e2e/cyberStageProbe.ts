@@ -519,8 +519,10 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     frames: 3,
   });
   // Trigger fresh key-down edges on outer lanes 0 & 3 -> continuous left/right rail ribbons shimmer & surge
-  v2.tr.hitEffect(0, 0x37e2ff, 3300, 'max100');
-  v2.tr.hitEffect(3, 0xff3ca6, 3300, 'max100');
+  v2.tr.keyPress(0, 3300);
+  v2.tr.hitEffect(0, 0x37e2ff, 3300, 'max100', true);
+  v2.tr.keyPress(3, 3300);
+  v2.tr.hitEffect(3, 0xff3ca6, 3300, 'max100', true);
   const railAfter = renderState(v2.tr, v2.canvas, railBaseStage, makeAudio(0.35, 0), grooveDir, notes, false, true, 1.0, true, null, {
     keyDown: (lane) => lane === 0 || lane === 3,
     noteDensity: 0.4,

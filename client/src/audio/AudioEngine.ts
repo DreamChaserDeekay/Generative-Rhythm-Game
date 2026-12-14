@@ -354,6 +354,10 @@ export class AudioEngine implements SongClock {
     this.sfx.playHit(pack);
   }
 
+  playStemAttack(pack: HitSoundPack): void {
+    this.sfx.playStemAttack(pack);
+  }
+
   /** Play a gameplay, cinematic, or result screen SFX on `sfxBus` (bypasses FxRack). */
   playGameSfx(id: GameSfxId, opts?: { pitch?: number; gain?: number }): void {
     this.sfx.playGameSfx(id, opts);

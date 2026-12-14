@@ -33,16 +33,30 @@ function trackErrors(page: Page): string[] {
 
 /**
  * Where a skin's gear has its readouts (1280x720): the score and SPEED beside the gear (its lower part is a picture
- * with no display for them), in the screen's lower half and on the screen; the rate small under the judgement, on the
- * track's middle, over the judge line.
+ * with no display for them), in the screen's lower half. RATE joins the horizontal readouts off the note highway.
  */
 async function readoutsInPlace(page: Page): Promise<void> {
   const [speed, score, rate, judge] = await Promise.all(['.hud-speed', '.hud-score', '.hud-rate', '.hud-judge'].map((sel) => page.locator(sel).boundingBox()));
   expect(speed && score && rate && judge).toBeTruthy();
   for (const box of [speed!, score!]) expect(box.x >= 0 && box.x + box.width <= 1280 && box.y > 360 && box.y + box.height <= 720).toBe(true);
-  expect(rate!.y).toBeGreaterThan(judge!.y);
-  expect(rate!.y + rate!.height).toBeLessThan(720 * 0.72);
-  expect(Math.abs(rate!.x + rate!.width / 2 - 640)).toBeLessThan(120);
+  const hasReadouts = (await page.locator('.hud-readouts').count()) > 0;
+  if (hasReadouts) {
+    // Normal gameplay anchors RATE horizontally off the note highway inside .hud-readouts (left column).
+    expect(rate!.x).toBeGreaterThanOrEqual(0);
+    expect(rate!.x + rate!.width).toBeLessThan(1280 * 0.3);
+    expect(rate!.y).toBeGreaterThan(360);
+    expect(rate!.y + rate!.height).toBeLessThanOrEqual(720);
+    const onDeck = await page.locator('.hud-score.on-deck').count();
+    if (!onDeck) {
+      expect(rate!.y).toBeGreaterThanOrEqual(score!.y + score!.height - 1);
+      expect(rate!.y + rate!.height).toBeLessThanOrEqual(speed!.y + 1);
+    }
+  } else {
+    // Calibration (sync-auto) keeps the measured plane layout with RATE centered under the judgement.
+    expect(rate!.y).toBeGreaterThan(judge!.y);
+    expect(rate!.y + rate!.height).toBeLessThan(720 * 0.72);
+    expect(Math.abs(rate!.x + rate!.width / 2 - 640)).toBeLessThan(120);
+  }
   expect(await page.locator('.hud-rate').evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeLessThan(parseFloat(await page.locator('.hud-score').evaluate((el) => getComputedStyle(el).fontSize)));
 }
 

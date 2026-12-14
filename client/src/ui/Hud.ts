@@ -391,6 +391,7 @@ function jacketOf(jacket: HudJacket): HTMLCanvasElement {
  * camera's projection: they tilt and zoom with it).
  */
 export class Hud {
+  private readonly readouts: HTMLElement | null;
   private readonly root: HTMLElement;
   private readonly type: HudType;
   private readonly plane: HTMLElement;
@@ -731,6 +732,23 @@ export class Hud {
     this.endKeys = q('.hud-end-keys');
     q('.hud-skip kbd').textContent = info.skipKey;
     this.toast = q('.hud-toast');
+    // Calibration keeps its measured plane layout, including the offset controls.
+    this.readouts = info.syncKeys ? null : document.createElement('div');
+    if (this.readouts) {
+      this.readouts.className = 'hud-readouts';
+      this.rateRow.classList.remove('under-judge');
+      this.readouts.append(this.panel, this.rateRow, this.speed);
+      const meter = document.createElement('div');
+      meter.className = 'hud-meter';
+      meter.style.setProperty('--threshold', String(this.gaugeClearShare));
+      meter.style.setProperty('--cells', String(GAUGE_CELLS));
+      meter.append(this.fever, this.gauge, this.gaugeValue);
+      if (gaugeName) meter.append(this.gaugeName);
+      if (!info.survivalGauge) meter.append(this.gaugeClear, this.gaugeClearLabel);
+      this.panelPlate.remove();
+      root.insertBefore(this.readouts, this.feverCutin);
+      root.insertBefore(meter, this.feverCutin);
+    }
     this.setCombo(0);
   }
 
@@ -858,8 +876,10 @@ export class Hud {
       eb.mean.style.transform = errorShift(eb, eb.meanMs);
       under = below + (ERROR_BAR_GAP + ERROR_BAR_HEIGHT) * e.k * e.stretch;
     }
-    this.place(this.rateRow, 0, under + RATE_GAP * e.k * e.stretch, `translateX(-50%) scaleY(${e.stretch.toFixed(3)})`);
-    this.sizeText(this.rateRow, e.k, RATE_LABEL, RATE_NUM);
+    if (!this.readouts) {
+      this.place(this.rateRow, 0, under + RATE_GAP * e.k * e.stretch, `translateX(-50%) scaleY(${e.stretch.toFixed(3)})`);
+      this.sizeText(this.rateRow, e.k, RATE_LABEL, RATE_NUM);
+    }
     const c = at(0, -comboAt, TEXT_ASPECT);
     this.place(this.comboBox, 0, -comboAt, `translate(-50%, -50%) scaleY(${c.stretch.toFixed(3)})`);
     this.comboNum.style.fontSize = px(t.combo * c.k);
@@ -867,7 +887,20 @@ export class Hud {
     this.comboBox.style.setProperty('--label-size', px(16 * c.k));
     this.comboBox.style.setProperty('--label-stroke', px(Math.max(3, t.stroke - 2) * c.k));
 
-    // beside the gear, on the same plane: FEVER level with the combo, the gauge and SPEED standing on the judge line
+    this.layDeck(p);
+    if (!this.readouts) this.layoutCalibration(p, comboAt, at, px);
+    this.movePlane(p);
+    const [lineX, lineY] = planePoint(p.h, 0, 0);
+    this.toast.style.left = px(lineX);
+    this.toast.style.top = px(lineY + Math.max(0, this.screenHeight - lineY) * 0.3);
+  }
+
+  private layoutCalibration(
+    p: HudPlane, comboAt: number,
+    at: (x: number, y: number, target: number) => { k: number; stretch: number },
+    px: (v: number) => string,
+  ): void {
+    const hud = this.hudScale;
     const side = p.halfWidth + p.sideOut + SIDE_GAP;
     // the gauge from as high to as high on the screen as the default camera has it (a camera that lays the track
     // flatter would show the same length of track far shorter)
@@ -908,7 +941,6 @@ export class Hud {
     // left of the gear a column standing on the judge line (under the line is the gear's own): SPEED
     // and the score panel over it (fitPanel), each upright; the score, the rate and SPEED lie in the
     // gear's deck where it has windows for them (layDeck), and the column keeps what is left
-    this.layDeck(p);
     const left = side + PROGRESS_GAP * at(-side, foot, SIDE_ASPECT).k;
     const speedTop = this.onDeck ? foot : foot - this.stand(this.speed, p.h, -left, foot, hud, 15, 30);
     const panelFoot = planeYAt(p.h, -left, planePoint(p.h, -left, speedTop)[1] - COLUMN_GAP * hud);
@@ -917,12 +949,6 @@ export class Hud {
     const top = Math.max(this.infoBottom, horizon) + SIDE_MARGIN * hud;
     this.column = { h: p.h, x: -left, bottom: panelFoot, margin: SIDE_MARGIN * hud, top };
     this.fitPanel();
-    this.movePlane(p);
-
-    // messages under the judge line, over the gear: they hide neither the combo nor a note coming
-    const [lineX, lineY] = planePoint(p.h, 0, 0);
-    this.toast.style.left = px(lineX);
-    this.toast.style.top = px(lineY + Math.max(0, this.screenHeight - lineY) * 0.3);
   }
 
   /**
@@ -1040,6 +1066,7 @@ export class Hud {
     this.root.toggleAttribute('data-panel', Boolean(d?.panel));
     if (on !== this.onDeck) {
       this.onDeck = on;
+      if (this.readouts) (on ? this.plane : this.readouts).append(this.speed);
       const moved = [this.scoreRow];
       const kept = this.allRows.filter((row) => !on || (!moved.includes(row) && row !== this.maxComboRow));
       this.panel.replaceChildren(...kept);
@@ -1133,7 +1160,14 @@ export class Hud {
 
   /** SPEED beside the gear (on start and when it changes). */
   setSpeed(hiSpeed: number): void {
+    if (this.readouts && this.speedNum.textContent && !this.still && !this.reducedFlash) {
+      this.speedNum.animate([{ color: 'var(--g-max)' }, { color: 'inherit' }], { duration: 650 });
+    }
     this.speedNum.textContent = speedText(hiSpeed);
+  }
+
+  compactSong(compact: boolean): void {
+    if (this.readouts) this.root.classList.toggle('playing-compact', compact);
   }
 
   /** The sync test's offsets (ms) under the song's line, written when they change. */
@@ -1534,6 +1568,7 @@ export class Hud {
   }
 
   dispose(): void {
+    this.root.classList.remove('playing-compact');
     this.root.innerHTML = '';
   }
 }

@@ -252,6 +252,11 @@ export function App() {
               })
             }
             onBack={() => leavePlay(screen.request)}
+            onPractice={(practice) => play({
+              ...screen.request, practice, autoPlay: false, replay: undefined,
+              placementSeed: screen.outcome.placement.seed,
+              best: bestAfterPlay(screen.request, screen.outcome),
+            })}
             onWatchReplay={(replay) => play({ ...screen.request, replay, autoPlay: false, practice: undefined })}
           />
         </Suspense>

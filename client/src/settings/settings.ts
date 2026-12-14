@@ -84,6 +84,7 @@ export interface Settings {
   /** All sound off (the song select's 음소거, by Esc 메뉴), the volumes kept for when it is on again. */
   muted: boolean;
   hitSound: boolean;
+  stemAttack: boolean;
   /** 타격음 팩: 5 commercial zero-latency hit sound packs (audio/sfxBank.ts). */
   hitSoundPack: HitSoundPack;
   /** 아나운서 보이스: READY / FEVER / FULL COMBO / ALL PERFECT / CLEAR / TRACK CRASH callouts (default off while procedural fallback assets are shipped). */
@@ -164,6 +165,7 @@ export interface Settings {
    * camera's moves, the light over the whole screen and the backdrop. Off, or how much of it.
    */
   stageFx: StageFx;
+  presentation: Partial<Record<KeyModeId, Presentation>>;
   /** 스테이지 배경: the show's moving backdrop made of the song's jacket (a song with a background video shows the video). */
   stageBackdrop: boolean;
   /** 이펙트 품질: HDR Selective Bloom, GPU post-processing and integrated backdrop quality preset. */
@@ -195,6 +197,7 @@ export interface Settings {
 /** 스테이지 연출: off, or one of the show's levels (stage/show.ts StageLevel). */
 export const STAGE_FX = ['off', 'low', 'standard', 'high'] as const;
 export type StageFx = (typeof STAGE_FX)[number];
+export type Presentation = 'concert' | 'focus' | 'cinema';
 
 export const BASE_VISIBLE_MS = 5000;
 export const HI_SPEED_MIN = 0.5;
@@ -235,6 +238,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sfxVolume: 0.6,
   muted: false,
   hitSound: false,
+  stemAttack: false,
   hitSoundPack: 'arcade',
   announcerVoice: false,
   showErrorMs: true,
@@ -275,6 +279,7 @@ export const DEFAULT_SETTINGS: Settings = {
   uiSound: true,
   cameraFx: 0.6,
   stageFx: 'standard',
+  presentation: {},
   stageBackdrop: true,
   fxQuality: 'high',
   hitEffectSize: 'normal',
@@ -404,11 +409,18 @@ export function sanitizeSettings(raw: Partial<Settings>): Settings {
   s.barLines = s.barLines !== false;
   s.cameraFx = num(s.cameraFx, 0, 1, d.cameraFx);
   s.stageFx = pick(s.stageFx, STAGE_FX, d.stageFx);
+  const presentation = s.presentation;
+  s.presentation = {};
+  for (const mode of Object.keys(keyModes) as KeyModeId[]) {
+    const style = presentation?.[mode];
+    if (style === 'focus' || style === 'cinema') s.presentation[mode] = style;
+  }
   s.stageBackdrop = typeof s.stageBackdrop === 'boolean' ? s.stageBackdrop : d.stageBackdrop;
   s.fxQuality = pick(s.fxQuality, FX_QUALITIES, d.fxQuality);
   s.fxSound = typeof s.fxSound === 'boolean' ? s.fxSound : d.fxSound;
   s.uiSound = typeof s.uiSound === 'boolean' ? s.uiSound : d.uiSound;
   s.hitSoundPack = pick(s.hitSoundPack, HIT_SOUND_PACKS, d.hitSoundPack);
+  s.stemAttack = s.stemAttack === true;
   s.announcerVoice = typeof s.announcerVoice === 'boolean' ? s.announcerVoice : d.announcerVoice;
   s.hitEffectSize = pick(s.hitEffectSize, HIT_EFFECT_SIZES, d.hitEffectSize);
   // side notes are always laid over half the keys (DJMAX's side tracks); lanes of their own are no longer offered

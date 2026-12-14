@@ -495,6 +495,7 @@ interface RailRibbonEntry extends DualEntry {
 }
 
 interface RailWaveSlot {
+  lane?: number;
   startMs: number;
   strength: number;
 }
@@ -758,7 +759,7 @@ export class CyberStage3D {
    * Injects an organic luminous shimmer & traveling rail wave whenever the player presses a key or hits a note.
    * `sideBias`: -1 (leftmost lane) .. +1 (rightmost lane); drives primary surge on that rail + sympathetic opposite ripple.
    */
-  triggerRailKeyPulse(sideBias: number, strength: number, perfNow: number): void {
+  triggerRailKeyPulse(sideBias: number, strength: number, perfNow: number, lane?: number, refine = false): void {
     if (this.still) return;
     const scale = this.reducedFlash ? 0.35 : 1.0;
     const amp = Math.max(0.25, Math.min(1.0, strength)) * scale;
@@ -770,7 +771,15 @@ export class CyberStage3D {
     for (let idx = 0; idx < 2; idx++) {
       const a = amps[idx];
       this.railPulse[idx] = Math.min(1.0, Math.max(this.railPulse[idx], a));
-      const slot = this.railWaves[idx][this.railWaveNext[idx]];
+      const next = this.railWaveNext[idx];
+      if (refine) {
+        // The session emits key-down and then its judgement synchronously.
+        const current = this.railWaves[idx][(next + RAIL_WAVE_SLOTS - 1) % RAIL_WAVE_SLOTS];
+        if (current.lane === lane) current.strength = a;
+        continue;
+      }
+      const slot = this.railWaves[idx][next];
+      slot.lane = lane;
       this.railWaveNext[idx] = (this.railWaveNext[idx] + 1) % RAIL_WAVE_SLOTS;
       slot.startMs = perfNow;
       slot.strength = a;

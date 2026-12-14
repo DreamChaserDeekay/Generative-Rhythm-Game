@@ -99,7 +99,7 @@ test('Phase 2 GPU pixel probe: 3D hit VFX grades, 3K chord amplification, 1024+ 
 
   // 2) 3-Lane Simultaneous Chord Amplification + Note Readability Preservation
   expect(res.chord.lastChordCount).toBe(3);
-  expect(res.chord.activeFlares).toBeGreaterThanOrEqual(4); // 3 lane flares + panoramic cross-lane chord bridge flare
+  expect(res.chord.activeFlares).toBe(4); // 3 lane flares + exactly one bridge
   expect(res.chord.gapLaneLift, JSON.stringify(res.chord)).toBeGreaterThan(res.chord.singleLaneGapLift + 5);
   expect(res.chord.noteContrastAboveJudge, 'falling note 85ms above judge line must remain crisp during 3K chord').toBeGreaterThan(60);
 
@@ -126,6 +126,21 @@ test('Phase 2 GPU pixel probe: 3D hit VFX grades, 3K chord amplification, 1024+ 
   expect(res.safety.reducedActivePillars).toBe(0);
   expect(res.safety.reducedActiveFlares).toBe(0);
 });
+
+for (const keyMode of ['4K', '6K+FX'] as const) {
+  test(`Held key contrast: ${keyMode}, single and stacked hits`, async ({ page }) => {
+    const errors = watchWebGlErrors(page);
+    await page.goto('/');
+    const rows = await page.evaluate(async (mode) => {
+      const mod = (await import('/e2e/hitVfxProbe.ts' as string)) as typeof import('./hitVfxProbe');
+      await mod.loadVfxImages();
+      return mod.runSameLaneContrastProbe(mode, true);
+    }, keyMode);
+    expect(errors).toEqual([]);
+    expect(rows).toHaveLength(9);
+    for (const row of rows) expect(row.ratio, JSON.stringify(row)).toBeGreaterThanOrEqual(row.ahead <= 40 ? 4.5 : 7);
+  });
+}
 
 test('Phase 2 same-lane oncoming note WCAG contrast (>= 4.5:1 @40ms, >= 7.0:1 @60ms/90ms) & reducedFlash WCAG 2.3.1 10-degree flash window', async ({
   page,

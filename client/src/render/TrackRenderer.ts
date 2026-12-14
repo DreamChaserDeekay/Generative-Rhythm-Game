@@ -1026,11 +1026,13 @@ export class TrackRenderer {
   private readonly beams: THREE.Mesh[] = [];
   private beamLength: number;
   private readonly beamLevels: number[] = [];
-  private readonly lastKeyDown: boolean[] = [];
+  private readonly approaching: number[] = [];
+  private readPressure = 0;
   /** Hit effects lying on the track, reused once they finish. */
   private readonly hits: EffectQuad[] = [];
   /** Per lane, the flash on its judge line at a hit (lineFlash): none under 번쩍임 줄이기, nor on a side lane laid over the keys (sideFlash is its). */
   private readonly lineFlashes: (EffectQuad | null)[] = [];
+  private readonly keyMarks: { mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>; at: number; miss: boolean }[] = [];
   /** Per lane, what shows while a long note is held there (with sparks, a late frame of the burst under them). */
   private readonly holds: EffectQuad[] = [];
   private readonly holdCores: EffectQuad[] = [];
@@ -1569,6 +1571,7 @@ export class TrackRenderer {
     }
 
     // 2) Active hit bursts (subtle support halo — Phase 2 HitVfxSystem supplies the primary 3D HDR bloom)
+    const hitBloomKeep = 1 - 0.86 * this.readPressure;
     for (const h of this.hits) {
       if (!h.mesh.visible || h.material.opacity <= 0.01) continue;
       this.emitRadialBloom(
@@ -1578,7 +1581,7 @@ export class TrackRenderer {
         h.mesh.scale.x * 0.52,
         h.mesh.scale.z * 0.52,
         h.material.color,
-        0.38 * h.material.opacity * scale,
+        0.38 * h.material.opacity * scale * hitBloomKeep,
       );
     }
 
@@ -1592,7 +1595,7 @@ export class TrackRenderer {
         f.mesh.scale.x * 1.15,
         Math.min(f.mesh.scale.z * 0.38, 0.72 * this.stretch),
         f.material.color,
-        0.42 * f.material.opacity * scale,
+        0.42 * f.material.opacity * scale * hitBloomKeep,
       );
     }
 
@@ -1665,7 +1668,7 @@ export class TrackRenderer {
     });
     this.beams.forEach((beam, lane) => {
       if (!beam.visible) return;
-      const level = this.beamLevels[lane] ?? 0;
+      const level = (this.beamLevels[lane] ?? 0) * (1 - 0.8 * (this.approaching[lane] ?? 0));
       if (level <= 0.01) return;
       this.emitStripBloom(
         beam.position.x,
@@ -1674,7 +1677,7 @@ export class TrackRenderer {
         beam.scale.x * 1.05,
         beam.scale.z,
         this.laneColors[lane],
-        0.26 * level * scale,
+        0.048 * level * scale,
       );
     });
 
@@ -1929,10 +1932,10 @@ export class TrackRenderer {
   reset(): void {
     this.firstLive = 0;
     this.beamLevels.fill(0);
-    this.lastKeyDown.fill(false);
     for (const h of this.hits) h.mesh.visible = false;
     for (const f of this.flashes) f.mesh.visible = false;
     for (const f of this.lineFlashes) if (f) f.mesh.visible = false;
+    this.keyMarks.forEach(({ mesh }) => { mesh.visible = false; });
     this.hitVfx.reset();
     this.holdVfx.reset();
     this.judgeRipple.reset();
@@ -1997,7 +2000,15 @@ export class TrackRenderer {
   }
 
   /** A hit on the judge line of a lane, in `color`, differentiated by judgement `grade` and chords. */
-  hitEffect(lane: number, color: number, perfNow: number, grade: HitGrade = 'max100'): void {
+  keyPress(lane: number, perfNow: number): void {
+    const g = this.geometry.lanes[lane];
+    if (!g || !this.geometry.width) return;
+    // Session events also catch a complete tap between two rendered frames.
+    this.beamLevels[lane] = (this.reducedFlash ? 0.3 : 0.56) * (g.over ? SIDE_BEAM : 1);
+    this.cyberStage.triggerRailKeyPulse(g.x / (this.geometry.width * 0.5), 0.68, perfNow, lane);
+  }
+
+  hitEffect(lane: number, color: number, perfNow: number, grade: HitGrade = 'max100', pressed = false): void {
     if (this.hit === 'none') return;
     const laneGeo = this.geometry.lanes[lane];
     if (!laneGeo) return this.strayNote(lane);
@@ -2007,10 +2018,10 @@ export class TrackRenderer {
     const vfx = this.hitVfx.trigger(lane, laneGeo.x, laneGeo.width, this.geometry.width, this.judgeZ, color, grade, perfNow, lowQ);
     const originU = laneGeo.x / this.geometry.width + 0.5;
     this.judgeRipple.trigger(originU, vfx.tint, vfx.rippleStrength, grade === 'miss', perfNow);
-    if (grade !== 'miss') {
+    if (pressed && grade !== 'miss') {
       const sideBias = this.geometry.width > 0 ? laneGeo.x / (this.geometry.width * 0.5) : 0;
       const railStrength = grade === 'max100' ? 1.0 : grade === 'max90' ? 0.82 : 0.58;
-      this.cyberStage.triggerRailKeyPulse(sideBias, railStrength, perfNow);
+      this.cyberStage.triggerRailKeyPulse(sideBias, railStrength, perfNow, lane, true);
     }
 
     if (grade === 'miss') return;
@@ -2031,6 +2042,29 @@ export class TrackRenderer {
   /** Distinct crimson error shatter & localized glitch ripple when a note is missed/broken. */
   missEffect(lane: number, perfNow: number): void {
     this.hitEffect(lane, MISS_COLOR, perfNow, 'miss');
+    this.keyMark(lane, perfNow, true);
+  }
+
+  releaseEffect(lane: number, perfNow: number): void {
+    this.keyMark(lane, perfNow, false);
+  }
+
+  /** A lane-local error survives a simultaneous MAX on another key. Releases close toward the key centre. */
+  private keyMark(lane: number, at: number, miss: boolean): void {
+    if (this.hit === 'none' || !this.geometry.lanes[lane]) return;
+    let mark = this.keyMarks[lane];
+    if (!mark) {
+      const material = new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false, fog: false });
+      const mesh = new THREE.Mesh(this.flatGeometry, material);
+      mesh.renderOrder = 18;
+      this.scene.add(mesh);
+      mark = this.keyMarks[lane] = { mesh, at, miss };
+    }
+    if (!miss && mark.miss && mark.mesh.visible && at - mark.at < 160) return;
+    mark.at = at;
+    mark.miss = miss;
+    mark.mesh.visible = true;
+    mark.mesh.material.color.setHex(miss ? 0xff4366 : this.laneColors[lane]);
   }
 
   /**
@@ -2136,7 +2170,7 @@ export class TrackRenderer {
       'hits',
       (_frame, perfNow) => {
         this.drawHits(perfNow);
-        this.hitVfx.update(perfNow, this.aspect, this.stretch, this.camera, this.post.active, this.post.profile.emissiveScale);
+        this.hitVfx.update(perfNow, this.aspect, this.stretch, this.camera, this.post.active, this.post.profile.emissiveScale, this.readPressure);
         const rippleDepth = (judgeOf(this.style.deck).height + 36) * PX * this.judgeFit;
         this.judgeRipple.update(
           perfNow,
@@ -2940,6 +2974,8 @@ export class TrackRenderer {
     while (this.firstLive < notes.length && isGone(notes[this.firstLive], timeMs)) this.firstLive++;
 
     this.notePool.begin();
+    this.approaching.fill(0);
+    this.readPressure = 0;
     this.bodyPool.begin();
     this.endPool.begin();
     this.sidePool.begin();
@@ -2959,6 +2995,13 @@ export class TrackRenderer {
       const color = this.laneColors[n.lane];
       const height = lane.kind === 'side' ? SIDE_NOTE_HEIGHT : NOTE_HEIGHT;
       const kind = noteKindOf(lane);
+      // Make room for heads and hold releases before they enter the impact area (also prevents rapid-stream judge-line flash buildup).
+      const next = !n.headDone ? n.t : !n.tailDone && !n.broken ? n.endT : Infinity;
+      if (next < timeMs + 190) {
+        const w = Math.min(1, (timeMs + 190 - next) / 90);
+        this.approaching[n.lane] = Math.max(this.approaching[n.lane] ?? 0, w);
+        this.readPressure = Math.max(this.readPressure, w);
+      }
       if (n.type === 'tap') {
         if (!n.headDone) {
           if (lane.over) this.placeSideTap(lane, z(n.t), color);
@@ -3175,20 +3218,13 @@ export class TrackRenderer {
     const nowSec = this.stillMotion ? 0 : perfNow / 1000;
     this.beams.forEach((beam, lane) => {
       const down = frame.keyDown(lane);
-      if (down && !this.lastKeyDown[lane]) {
-        const laneGeo = this.geometry.lanes[lane];
-        if (laneGeo && this.geometry.width > 0) {
-          this.cyberStage.triggerRailKeyPulse(laneGeo.x / (this.geometry.width * 0.5), 0.88, perfNow);
-        }
-      }
-      this.lastKeyDown[lane] = down;
       const level = down ? (this.geometry.lanes[lane].over ? peak * SIDE_BEAM : peak) : this.beamLevels[lane] * decay;
       this.beamLevels[lane] = level;
       const visible = level > 0.01 && this.beamLength > 0;
       beam.visible = visible;
       if (visible) {
         const u = this.beamMats[lane].uniforms;
-        u.uLevel.value = level;
+        u.uLevel.value = level * (1 - 0.80 * (this.approaching[lane] ?? 0));
         u.uTime.value = nowSec;
         u.uClipFarZ.value = this.clipFarWorldZ;
         u.uClipNearZ.value = this.clipNearWorldZ;
@@ -3379,6 +3415,19 @@ export class TrackRenderer {
   }
 
   private drawHits(perfNow: number): void {
+    this.keyMarks.forEach(({ mesh, at, miss }, lane) => {
+      if (!mesh.visible) return;
+      const p = Math.max(0, (perfNow - at) / (miss ? 340 : 190));
+      if (p >= 1) {
+        mesh.visible = false;
+        return;
+      }
+      const g = this.geometry.lanes[lane];
+      const shrink = miss || this.stillMotion ? 1 : 1 - p * p;
+      mesh.scale.set(Math.min(g.width, 2.4) * (miss ? 0.54 : 0.84) * shrink, 1, 0.095 * this.stretch);
+      mesh.position.set(g.x, 0.07, this.judgeZ + (g.over ? 0.63 : 0.38) * this.stretch);
+      mesh.material.opacity = (this.reducedFlash ? 0.6 : 0.94) * Math.min(1, (1 - p) * 2);
+    });
     for (const h of this.hits) if (h.mesh.visible) this.drawHit(h, perfNow);
     for (const f of this.flashes) if (f.mesh.visible) this.drawSideFlash(f, perfNow);
     for (const f of this.lineFlashes) if (f?.mesh.visible) this.drawLineFlash(f, perfNow);
@@ -3415,7 +3464,7 @@ export class TrackRenderer {
     f.mesh.scale.set(g.width, 1, depth);
     f.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (0.5 - FLASH_LINE));
     // (the light is added in linear light: a third of it still looks more than half as bright, so it falls fast)
-    f.material.opacity = FLASH_GAIN * (1 - p) ** 3;
+    f.material.opacity = FLASH_GAIN * (1 - p) ** 3 * (1 - 0.58 * this.readPressure);
   }
 
   /** A lane's flash on the judge line (lineFlash): one picture for all, no frames. */
@@ -3508,27 +3557,28 @@ export class TrackRenderer {
     const p = frame / frames;
     const dim = this.reducedFlash ? this.artEffects.reducedFlashOpacity : 1;
     const punch = h.punch ? 1 + PUNCH * (1 - Math.min(1, elapsed / PUNCH_MS)) ** 2 : 1;
+    const rp = this.readPressure;
     if (book) {
       this.showFrame(h, book, frame);
       // a frame has room round the effect (its span): the effect itself is BURST_SIZE lanes
-      const size = w * BURST_SIZE * FX_SCALE * (this.reducedFlash ? this.artEffects.reducedFlashScale : 1) * this.fxFit.burst * (burst?.spec.span ?? 1) * h.size * punch;
+      const size = w * BURST_SIZE * FX_SCALE * (this.reducedFlash ? this.artEffects.reducedFlashScale : 1) * this.fxFit.burst * (burst?.spec.span ?? 1) * h.size * punch * (1 - 0.32 * rp);
       const depth = size * this.stretch;
       h.mesh.scale.set(size, 1, depth);
       // the judge line crosses the sheet at its anchor (the middle unless it says)
       h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * ((burst?.spec.anchorY ?? 0.5) - 0.5));
       // the sheet fades by itself; its last frames fade out too, so the effect does not cut off
-      h.material.opacity = dim * h.gain * Math.min(1, (1 - p) / 0.3);
+      h.material.opacity = dim * h.gain * Math.min(1, (1 - p) / 0.3) * (1 - 0.68 * rp);
       return;
     }
     const sheet = this.hitSheet as EffectSheet;
     const [u, v] = sheetOffsetInto(sheet, frame, this.uv);
     h.texture.offset.set(u, v);
-    const scale = (this.reducedFlash ? 0.8 : 1) * this.fxFit.hit * h.size * punch;
+    const scale = (this.reducedFlash ? 0.8 : 1) * this.fxFit.hit * h.size * punch * (1 - 0.28 * rp);
     const across = sheet.size[0] * w * HIT_SIZE * scale;
     const depth = sheet.size[1] * w * HIT_SIZE * scale * this.stretch;
     h.mesh.scale.set(across, 1, depth);
     h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (0.5 - sheet.centre));
-    h.material.opacity = dim * h.gain;
+    h.material.opacity = dim * h.gain * (1 - 0.68 * rp);
   }
 
   /** A hit drawn from layers (layerFx.ts): as large as a sheet's, in a quad LAYER_ROOM larger for its layers to grow into. */
@@ -3542,11 +3592,12 @@ export class TrackRenderer {
     const w = Math.min(g.width, 1.6);
     const dim = this.reducedFlash ? this.artEffects.reducedFlashOpacity : 1;
     const punch = h.punch ? 1 + PUNCH * (1 - Math.min(1, elapsed / PUNCH_MS)) ** 2 : 1;
-    const size = w * BURST_SIZE * FX_SCALE * (this.reducedFlash ? this.artEffects.reducedFlashScale : 1) * this.fxFit.burst * (spec.span ?? 1) * h.size * punch;
+    const rp = this.readPressure;
+    const size = w * BURST_SIZE * FX_SCALE * (this.reducedFlash ? this.artEffects.reducedFlashScale : 1) * this.fxFit.burst * (spec.span ?? 1) * h.size * punch * (1 - 0.32 * rp);
     const depth = size * this.stretch;
     h.mesh.scale.set(size * LAYER_ROOM, 1, depth * LAYER_ROOM);
     h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * ((spec.anchorY ?? 0.5) - 0.5));
-    h.material.opacity = dim * h.gain;
+    h.material.opacity = dim * h.gain * (1 - 0.68 * rp);
   }
 
   /**

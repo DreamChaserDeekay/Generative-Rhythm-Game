@@ -2086,6 +2086,70 @@ p.hint {
 .hud-panel .hud-fast { color: var(--g-fast); }
 .hud-panel .hud-slow { color: var(--g-slow); }
 
+/* Screen-space readouts stay outside camera roll and the luminous rails. */
+.hud-readouts, .hud-meter {
+  --label: clamp(12px, 1.7vh, 18px);
+  --num: clamp(18px, 2.8vh, 32px);
+  --label-gap: 3px;
+  --hud-num-colour: #f4faff;
+  --hud-label-colour: #c1d2e0;
+  position: absolute;
+  bottom: 19%;
+  padding: 0.8em;
+  font-size: var(--label);
+  background: linear-gradient(115deg, #091320eb, #091421bc);
+  border-block-start: 2px solid var(--g-max);
+  border-radius: 2px 2px 7px 7px;
+  white-space: nowrap;
+}
+.hud-readouts {
+  left: 2.3%;
+  display: grid;
+  gap: 0.36em;
+  min-width: min(17em, 20vw);
+}
+.hud-readouts .hud-panel { display: contents; }
+.hud-readouts .hud-row, .hud-readouts .hud-speed {
+  position: static;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.65em;
+}
+.hud-readouts .hud-speed { padding-top: 0.45em; border-top: 1px solid #b3e2ff38; flex-wrap: wrap; }
+.hud-readouts .hud-bpm { flex-basis: 100%; }
+.hud-readouts .hud-score { color: #fff; }
+.hud-meter {
+  --meter-height: 26vh;
+  right: 2.3%;
+  width: 10em;
+  padding-top: 5em;
+}
+.hud-meter .hud-gauge {
+  position: relative;
+  height: var(--meter-height);
+  width: 1.05em;
+  --cell: calc(var(--meter-height) / var(--cells));
+  --gap: 1px;
+}
+.hud-meter .hud-fever { position: absolute; top: 0.8em; left: 9%; width: 82%; font-size: 1.32em; }
+.hud-meter .hud-gauge-clear, .hud-meter .hud-gauge-clear-label {
+  position: absolute;
+  bottom: calc(0.8em + var(--meter-height) * var(--threshold));
+  transform: translateY(50%);
+}
+.hud-meter .hud-gauge-clear { left: 0.5em; width: 1.65em; height: 2px; }
+.hud-meter .hud-gauge-clear-label { left: 2.6em; }
+.hud-meter .hud-gauge-value { position: absolute; bottom: 0.8em; left: 2.6em; }
+.hud-meter .hud-gauge-name { position: absolute; top: 5em; left: 2.6em; }
+.hud.playing-compact .hud-artist, .hud.playing-compact .hud-jacket { display: none; }
+.hud.playing-compact .hud-info { background: #07101aca; }
+@media (max-aspect-ratio: 3/2) {
+  .hud-readouts, .hud-meter { bottom: 32%; }
+  .hud-readouts { left: 1%; min-width: 0; }
+  .hud-meter { right: 1%; }
+}
+
 .hud-pace.ahead { color: var(--g-high); }
 .hud-pace.behind { color: var(--g-break); }
 
@@ -3722,6 +3786,8 @@ p.hint {
 /* a play that failed halfway: the track, what is behind it and the HUD but its lamp lose their colour
    (PlayController.failedLook) */
 .stage-failed,
+.hud.failed .hud-readouts,
+.hud.failed .hud-meter,
 .hud.failed .hud-plane,
 .hud.failed .hud-info {
   filter: grayscale(1) contrast(1.05) brightness(0.82);
@@ -4248,6 +4314,33 @@ p.hint {
 }
 
 /* the run: the gauge and where a BREAK came, nothing more; the sections under it */
+.result-signature {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  background: linear-gradient(transparent, #080d1cf0 32%);
+  padding-top: 4%;
+  color: white;
+  pointer-events: none;
+}
+
+.run-panel .result-drill {
+  padding: 0 0.65em;
+  min-height: 1.45em;
+  font-size: inherit;
+  color: #8aeaff;
+  font-variant-numeric: tabular-nums;
+  background: #103142;
+  border: 1px solid #36728a;
+}
+
+.run-panel .result-drill:hover,
+.run-panel .result-drill:focus-visible {
+  color: #081322;
+  background: #8aeaff;
+}
+
 .run-panel {
   display: flex;
   flex-direction: column;
