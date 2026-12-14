@@ -810,6 +810,7 @@ export class HitVfxSystem {
     camera: THREE.Camera,
     hdrActive: boolean,
     emissiveScale: number,
+    readPressure = 0,
   ): void {
     const nowSec = perfNow / 1000;
     // In reducedFlash mode, suppress Phase 2 additive HDR bloom to keep WCAG 2.3.1 10-degree flash area low
@@ -864,14 +865,14 @@ export class HitVfxSystem {
       pSlot.sceneMesh.visible = true;
       pSlot.sceneMat.uniforms.uProgress.value = p;
       pSlot.sceneMat.uniforms.uTime.value = nowSec;
-      pSlot.sceneMat.uniforms.uGain.value = pSlot.baseGain * 0.69;
+      pSlot.sceneMat.uniforms.uGain.value = pSlot.baseGain * (1 - 0.48 * readPressure);
 
       pSlot.bloomMesh.position.copy(pSlot.sceneMesh.position);
       pSlot.bloomMesh.scale.copy(pSlot.sceneMesh.scale);
       pSlot.bloomMesh.visible = bloomMult > 0.005;
       pSlot.bloomMat.uniforms.uProgress.value = p;
       pSlot.bloomMat.uniforms.uTime.value = nowSec;
-      pSlot.bloomMat.uniforms.uGain.value = pSlot.baseGain * 0.31 * bloomMult;
+      pSlot.bloomMat.uniforms.uGain.value = pSlot.baseGain * (0.55 - 0.37 * readPressure) * bloomMult;
     }
 
     let fCount = 0;
@@ -892,14 +893,14 @@ export class HitVfxSystem {
       f.sceneMesh.scale.set(f.maxWidth * expandX, f.height * squeezeY, 1);
       f.sceneMesh.visible = true;
       f.sceneMat.uniforms.uProgress.value = p;
-      f.sceneMat.uniforms.uGain.value = f.baseGain * 0.92;
+      f.sceneMat.uniforms.uGain.value = f.baseGain * (0.92 - 0.36 * readPressure);
 
       f.bloomMesh.position.copy(f.sceneMesh.position);
       f.bloomMesh.quaternion.copy(f.sceneMesh.quaternion);
       f.bloomMesh.scale.copy(f.sceneMesh.scale);
       f.bloomMesh.visible = bloomMult > 0.005;
       f.bloomMat.uniforms.uProgress.value = p;
-      f.bloomMat.uniforms.uGain.value = f.baseGain * 1.1 * bloomMult;
+      f.bloomMat.uniforms.uGain.value = f.baseGain * (1.1 - 0.55 * readPressure) * bloomMult;
     }
 
     this.activeShockwaves = shCount;

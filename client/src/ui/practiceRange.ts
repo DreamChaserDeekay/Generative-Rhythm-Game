@@ -1,4 +1,41 @@
-/** How a practice segment is picked on the minimap by key: by bars, or a whole section. */
+import { TempoMap } from '../engine/tempo';
+import type { Chart } from '../engine/types';
+import type { PracticeOptions } from './App';
+
+/** The densest four-bar cluster, with one lead-in bar. Segment playback includes both endpoints. */
+export function breakPractice(chart: Pick<Chart, 'timing' | 'notes'>, times: readonly number[], end: number) {
+  if (!times.length || !chart.notes.length || !Number.isFinite(end) || end <= 0) return null;
+  const tempo = new TempoMap(chart.timing);
+  const points = rangePoints(tempo.barLines(end), end);
+  if (points[0] > 0) points.unshift(0);
+  const breaks = times.map((ms) => Math.min(end, Math.max(0, ms))).sort((a, b) => a - b);
+  const width = Math.min(4, points.length - 1);
+  let winner = 0, count = 0, left = 0, right = 0;
+  for (let i = 0; i + width < points.length; i++) {
+    while (left < breaks.length && breaks[left] < points[i]) left++;
+    const boundary = points[i + width];
+    while (right < breaks.length && (breaks[right] < boundary || boundary === end)) right++;
+    if (right - left > count) {
+      winner = i;
+      count = right - left;
+    }
+  }
+  let startMs = points[Math.max(0, winner - 1)];
+  let endMs = points[winner + width];
+  if (endMs < end) endMs -= 0.001;
+  // Two sweeps include overlapping chains of holds even in an unsorted imported chart.
+  const holds = chart.notes.filter((n) => n.endT != null).sort((a, b) => a.t - b.t);
+  for (let i = holds.length - 1; i >= 0; i--) {
+    const h = holds[i];
+    if (h.t < startMs && h.endT! >= startMs) startMs = h.t;
+  }
+  for (const h of holds) {
+    if (h.t <= endMs && h.endT! > endMs) endMs = h.endT!;
+  }
+  if (!chart.notes.some((n) => n.t >= startMs && n.t <= endMs)) return null;
+  const practice: PracticeOptions = { startMs, endMs, loop: true, rate: 0.85 };
+  return { practice, count, focusMs: points[winner], bars: width };
+}
 
 /** The bar lines of a chart up to its end, and its end (a segment can stop there). */
 export function rangePoints(bars: readonly number[], durationMs: number): number[] {

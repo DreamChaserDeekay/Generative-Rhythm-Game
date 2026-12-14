@@ -1,5 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { rangePoints, sectionRange, stepRange } from './practiceRange';
+import { breakPractice, rangePoints, sectionRange, stepRange } from './practiceRange';
+
+describe('practice from the result', () => {
+  const timing = { offsetMs: 0, meter: [], tempoMap: [{ beat: 0, bpm: 120 }] };
+  const note = (t: number, endT: number) => ({ t, endT, beat: t / 500, lane: 0, type: 'hold' as const });
+  it('selects the densest four bars with one lead bar and preserves chained holds on both sides', () => {
+    const notes = [note(17000, 19200), note(5100, 6800), note(18700, 20000), note(3800, 5500)];
+    const drill = breakPractice({ timing, notes }, [1000, 10000, 13000, 17999], 24000);
+    expect(drill).toMatchObject({
+      count: 3, focusMs: 10000, bars: 4,
+      practice: { startMs: 8000, endMs: 20000, rate: 0.85, loop: true },
+    });
+    expect(breakPractice({ timing, notes }, [8000, 15999], 24000)?.practice.startMs).toBe(3800);
+  });
+  it('keeps a miss at the song end, skips a perfect run, and avoids the next downbeat', () => {
+    const chart = { timing, notes: [note(0, 500), note(8000, 12000)] };
+    expect(breakPractice(chart, [12005], 12000)?.practice.endMs).toBe(12000);
+    expect(breakPractice(chart, [], 12000)).toBeNull();
+    expect(breakPractice(chart, [0], 12000)?.practice.endMs).toBeLessThan(8000);
+  });
+});
 
 describe('a practice segment by key', () => {
   // bars every 2 s, the chart ends at 9 s

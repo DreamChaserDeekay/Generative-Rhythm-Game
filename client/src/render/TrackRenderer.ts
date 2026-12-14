@@ -1026,6 +1026,8 @@ export class TrackRenderer {
   private readonly beams: THREE.Mesh[] = [];
   private beamLength: number;
   private readonly beamLevels: number[] = [];
+  private readonly approaching: number[] = [];
+  private readPressure = 0;
   /** Hit effects lying on the track, reused once they finish. */
   private readonly hits: EffectQuad[] = [];
   /** Per lane, the flash on its judge line at a hit (lineFlash): none under 번쩍임 줄이기, nor on a side lane laid over the keys (sideFlash is its). */
@@ -1664,7 +1666,7 @@ export class TrackRenderer {
     });
     this.beams.forEach((beam, lane) => {
       if (!beam.visible) return;
-      const level = this.beamLevels[lane] ?? 0;
+      const level = (this.beamLevels[lane] ?? 0) * (1 - 0.8 * (this.approaching[lane] ?? 0));
       if (level <= 0.01) return;
       this.emitStripBloom(
         beam.position.x,
@@ -2031,7 +2033,7 @@ export class TrackRenderer {
     // Preserve custom skin flipbooks at full native strength; keep default procedural sheet lean so 3D VFX rings stay crisp
     const size = this.flipbook ? (isMax100 ? 1 : 0.88) : isMax100 ? 0.82 : 0.72;
     const gain = this.flipbook ? (isMax100 ? 1 : 0.84) : isMax100 ? 0.62 : 0.5;
-    this.burst(lane, color, perfNow, size, this.flipbook ? gain : gain * 0.78, true);
+    this.burst(lane, color, perfNow, size, gain, true);
   }
 
   /** Distinct crimson error shatter & localized glitch ripple when a note is missed/broken. */
@@ -2142,7 +2144,7 @@ export class TrackRenderer {
       'hits',
       (_frame, perfNow) => {
         this.drawHits(perfNow);
-        this.hitVfx.update(perfNow, this.aspect, this.stretch, this.camera, this.post.active, this.post.profile.emissiveScale);
+        this.hitVfx.update(perfNow, this.aspect, this.stretch, this.camera, this.post.active, this.post.profile.emissiveScale, this.readPressure);
         const rippleDepth = (judgeOf(this.style.deck).height + 36) * PX * this.judgeFit;
         this.judgeRipple.update(
           perfNow,
@@ -2946,6 +2948,8 @@ export class TrackRenderer {
     while (this.firstLive < notes.length && isGone(notes[this.firstLive], timeMs)) this.firstLive++;
 
     this.notePool.begin();
+    this.approaching.fill(0);
+    this.readPressure = 0;
     this.bodyPool.begin();
     this.endPool.begin();
     this.sidePool.begin();
@@ -2965,6 +2969,13 @@ export class TrackRenderer {
       const color = this.laneColors[n.lane];
       const height = lane.kind === 'side' ? SIDE_NOTE_HEIGHT : NOTE_HEIGHT;
       const kind = noteKindOf(lane);
+      // Make room for heads and hold releases before they enter the impact area.
+      const next = !n.headDone ? n.t : !n.tailDone && !n.broken ? n.endT : Infinity;
+      if (next < timeMs + 190) {
+        const w = Math.min(1, (timeMs + 190 - next) / 90);
+        this.approaching[n.lane] = Math.max(this.approaching[n.lane] ?? 0, w);
+        this.readPressure = Math.max(this.readPressure, w);
+      }
       if (n.type === 'tap') {
         if (!n.headDone) {
           if (lane.over) this.placeSideTap(lane, z(n.t), color);
@@ -3187,7 +3198,7 @@ export class TrackRenderer {
       beam.visible = visible;
       if (visible) {
         const u = this.beamMats[lane].uniforms;
-        u.uLevel.value = level;
+        u.uLevel.value = level * (1 - 0.80 * (this.approaching[lane] ?? 0));
         u.uTime.value = nowSec;
         u.uClipFarZ.value = this.clipFarWorldZ;
         u.uClipNearZ.value = this.clipNearWorldZ;
@@ -3527,7 +3538,7 @@ export class TrackRenderer {
     const depth = sheet.size[1] * w * HIT_SIZE * scale * this.stretch;
     h.mesh.scale.set(across, 1, depth);
     h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (0.5 - sheet.centre));
-    h.material.opacity = dim * h.gain;
+    h.material.opacity = dim * h.gain * (1 - 0.55 * this.readPressure);
   }
 
   /** A hit drawn from layers (layerFx.ts): as large as a sheet's, in a quad LAYER_ROOM larger for its layers to grow into. */
