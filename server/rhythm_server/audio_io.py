@@ -26,6 +26,7 @@ class Tags:
     title: str | None = None
     artist: str | None = None
     album: str | None = None
+    genre: str | None = None
 
 
 def file_sha256(path: Path) -> str:
@@ -122,7 +123,7 @@ def _metadata_value(meta: dict[str, str], key: str) -> str | None:
 
 
 def read_tags(path: Path) -> Tags:
-    """Title/artist/album from container or stream metadata (ID3, Vorbis comments, MP4 atoms)."""
+    """Title/artist/album/genre from container or stream metadata (ID3, Vorbis comments, MP4 atoms)."""
     try:
         with av.open(str(path)) as container:
             meta = dict(container.metadata)
@@ -130,7 +131,12 @@ def read_tags(path: Path) -> Tags:
                 meta = {**dict(stream.metadata), **meta}
     except Exception:
         return Tags()
-    return Tags(title=_metadata_value(meta, "title"), artist=_metadata_value(meta, "artist"), album=_metadata_value(meta, "album"))
+    return Tags(
+        title=_metadata_value(meta, "title"),
+        artist=_metadata_value(meta, "artist"),
+        album=_metadata_value(meta, "album"),
+        genre=_metadata_value(meta, "genre"),
+    )
 
 
 def read_cover(path: Path) -> tuple[bytes, str] | None:

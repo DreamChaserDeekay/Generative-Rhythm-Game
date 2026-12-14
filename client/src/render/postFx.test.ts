@@ -15,7 +15,7 @@ import {
   restFxScreenState,
   shockwaveParams,
 } from './postFx';
-import { INTEGRATED_BACKDROP_FRAGMENT, MAX_ARTWORK_ROLL_RAD, artworkRoll } from './stageBackdropPass';
+import { INTEGRATED_BACKDROP_FRAGMENT } from './stageBackdropPass';
 import { BACKDROP_FRAGMENT } from '../stage/backdrop';
 
 describe('Phase 1 Split-Pass HDR Post-Processing profiles & capability gating', () => {
@@ -172,24 +172,16 @@ describe('GLSL 300 es split-pass shader invariants', () => {
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uHdrScale');
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uFlash');
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uSpeed');
-    // Crisp native-LOD 16:9 AI scenic artwork uniforms, zero-blur sampling, spin exclusion & corner-safe overscan
-    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uArtworkTex');
-    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uArtworkMix');
-    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uArtworkAspect');
-    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uArtRoll');
-    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('minOverscan');
-    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('textureLod(uArtworkTex, artUv, 0.0)');
-    expect(INTEGRATED_BACKDROP_FRAGMENT).not.toContain('uRoll * 0.35');
-    expect(INTEGRATED_BACKDROP_FRAGMENT).not.toContain('0.010 * uPulse');
-
-    // artworkRoll strips out full 360-degree spins completely and clamps lean strictly within ±3°
-    for (const spin of [0, 90, 180, 355, 360]) {
-      expect(artworkRoll(spin, spin)).toBeCloseTo(0, 9);
-    }
-    expect(artworkRoll(10 + 180, 180)).toBeCloseTo(artworkRoll(10, 0), 9);
-    expect(artworkRoll(45, 0)).toBeCloseTo(MAX_ARTWORK_ROLL_RAD, 9);
-    expect(artworkRoll(-45, 0)).toBeCloseTo(-MAX_ARTWORK_ROLL_RAD, 9);
-    expect(Math.abs(artworkRoll(12, 0))).toBeLessThanOrEqual(MAX_ARTWORK_ROLL_RAD);
+    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uProfile');
+    // Static single-image AI artwork mode is retired; native 1080p/1440p EZ2ON SDF/fwidth geometry renders directly from album cover
+    expect(INTEGRATED_BACKDROP_FRAGMENT).not.toContain('uArtworkTex');
+    expect(INTEGRATED_BACKDROP_FRAGMENT).not.toContain('uArtworkMix');
+    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('fwidth(');
+    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('sdHex');
+    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('sdPolygon');
+    expect(BACKDROP_FRAGMENT).toContain('fwidth(');
+    expect(BACKDROP_FRAGMENT).toContain('sdHex');
+    expect(BACKDROP_FRAGMENT).toContain('sdPolygon');
     // Tunnel picture scroll stays decoupled from uSpeed (uses constant 0.22 / 0.12 develop cadence; speed applies to rings only)
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('t * mix(0.22, 0.12, hiBright)');
     expect(BACKDROP_FRAGMENT).toContain('t * mix(0.22, 0.12, hiBright)');

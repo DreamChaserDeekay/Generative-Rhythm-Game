@@ -529,10 +529,20 @@ export class PlayController {
     // The stage's show: it directs the camera itself from the whole of the song, so the chart's own camera
     // cues are left out with it (the play's own part of the camera stays: a pulse every hundred combo, level
     // after a miss); without it the chart's cues move the camera as before.
+    const { song } = request;
+    const initialScript = this.settings.stageFx !== 'off' && !request.syncTest
+      ? fallbackStageScript(this.songId ?? this.chart.meta.chartId, this.chart, { visualProfile: song?.visualProfile, genre: song?.genre })
+      : null;
     this.director =
       settings.stageFx !== 'off' && !request.syncTest
         ? // (of the whole chart, a practice's too: its segment has the show the song has there, not one of its own)
-          new StageDirector(placed.chart, mode.lanes, this.durationMs, { level: settings.stageFx, camera: settings.cameraFx, reducedFlash: settings.reducedFlash, still: this.still })
+          new StageDirector(placed.chart, mode.lanes, this.durationMs, {
+            level: settings.stageFx,
+            camera: settings.cameraFx,
+            reducedFlash: settings.reducedFlash,
+            still: this.still,
+            visualProfile: initialScript?.visualProfile,
+          })
         : null;
     this.cameraFx = new CameraFx(this.director ? [] : (this.chart.effects ?? []), this.chart.timing, settings.cameraFx * (settings.reducedFlash ? 0.5 : 1));
     this.layers =
@@ -540,10 +550,10 @@ export class PlayController {
         ? new StageLayers(setup.stageRoots, { main: '#37e2ff', accent: '#37e2ff' }, false, settings.reducedFlash)
         : null;
     this.audioReactor = new AudioReactor(setup.buffer ? this.engine.analyser : null);
-    if (this.director) {
-      const initialScript = fallbackStageScript(this.songId ?? this.chart.meta.chartId, this.chart);
+    if (this.director && initialScript) {
       this.stageScript = initialScript;
       setup.canvas.dataset.stageDirector = initialScript.source;
+      setup.canvas.dataset.visualProfile = initialScript.visualProfile;
       if (this.songId) {
         void api
           .stageScript(this.songId)
@@ -551,6 +561,9 @@ export class PlayController {
             if (this.disposed || !this.stageScript) return;
             this.stageScript = sanitizeStageScript(script, this.stageScript);
             this.setup.canvas.dataset.stageDirector = this.stageScript.source;
+            this.setup.canvas.dataset.visualProfile = this.stageScript.visualProfile;
+            this.director?.setVisualProfile(this.stageScript.visualProfile);
+            this.renderer.setBackdropProfile(this.stageScript.visualProfile);
           })
           .catch(() => {
             // Offline or server without stage-script support: deterministic fallback remains active
@@ -571,7 +584,6 @@ export class PlayController {
     const gauge = this.gaugeRule();
     const rules = rulesetConfigs[settings.ruleset];
     // the song's jacket on its plate: its picture, else its disc as the song select draws it
-    const { song } = request;
     const coverUrl = request.background?.coverUrl ?? (song?.hasCover ? api.coverUrl(song) : null);
     this.hud = new Hud(
       setup.hudRoot,
@@ -624,8 +636,14 @@ export class PlayController {
       };
       const video = settings.bga && Boolean(request.background?.bgaUrl || request.background?.bgaYoutube);
       if (settings.stageBackdrop && !video && this.renderer.hdrActive) {
-        const artworkUrl = song?.hasCover ? api.stageBackdropUrl(song) : null;
-        this.renderer.setBackdrop({ coverUrl, artworkUrl, seed, brightness: settings.bgBrightness, reducedFlash: settings.reducedFlash, onPalette: colors });
+        this.renderer.setBackdrop({
+          coverUrl,
+          seed,
+          brightness: settings.bgBrightness,
+          reducedFlash: settings.reducedFlash,
+          visualProfile: this.director.visualProfile,
+          onPalette: colors,
+        });
         setup.bgRoot.dataset.stage = 'on';
         integratedBackdrop = true;
       } else {

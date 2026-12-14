@@ -1,4 +1,5 @@
 import { notesBetween, PHRASE_BARS, quiet, type Bar, type Scene, type SceneKind, type Structure } from './structure';
+import { VISUAL_PROFILE_SPECS, type VisualProfile } from './visualProfile';
 
 /**
  * A song's show: what the stage does over it, worked out once from what the chart tells of the song
@@ -149,6 +150,8 @@ export interface ShowOptions {
   reducedFlash?: boolean;
   /** false: no spin even at a level that has them (the camera is turned too far down for a whole turn: director.ts). */
   spins?: boolean;
+  /** Genre/mood visual direction profile (defaults to 'electronic_cyber' for full arcade dynamics). */
+  visualProfile?: VisualProfile;
 }
 
 /** No flash begins within this of another (ms): two a second at the very most (the limit is three). */
@@ -219,16 +222,19 @@ function shuffled<T>(items: readonly T[], random: () => number): T[] {
   return out;
 }
 
-/** A song's theme from its seed. */
-export function themeOf(seed: number): Theme {
+/** A song's theme from its seed and optional genre visual profile. */
+export function themeOf(seed: number, visualProfile: VisualProfile = 'electronic_cyber'): Theme {
   const random = seeded(seed);
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)];
-  // a verse has the jacket folded or in panes, a peak something else again (the tunnel, most often); the quiet stretches its soft field
-  const groove = pick(['kaleido', 'prism'] as const);
-  const peak = pick((['tunnel', 'tunnel', 'prism', 'kaleido'] as const).filter((s) => s !== groove));
+  const spec = VISUAL_PROFILE_SPECS[visualProfile];
+  // a verse has the jacket folded or in panes, a peak something else again (the tunnel, most often);
+  // calmer genre profiles (classical / jazz_lounge) constrain scenes to serene drift & soft prism.
+  const groove = pick(spec.grooveScenes);
+  const peakPool = spec.peakScenes.filter((s) => s !== groove);
+  const peak = pick(peakPool.length > 0 ? peakPool : spec.peakScenes);
   return {
     seed,
-    backdrops: { intro: 'drift', calm: 'drift', groove, build: 'tunnel', peak, break: 'drift', outro: 'drift' },
+    backdrops: { intro: 'drift', calm: 'drift', groove, build: spec.buildScene, peak, break: 'drift', outro: 'drift' },
     dir: random() < 0.5 ? 1 : -1,
     drops: shuffled([0, 1, 2, 3], random),
     moves: shuffled([0, 1, 2], random),
@@ -326,8 +332,17 @@ function leanDir(s: Structure, t0: number, t1: number, fallback: number): number
  * (LEVELS) are applied as the plan is put together.
  */
 export function planShow(s: Structure, options: ShowOptions): Show {
-  const level = options.spins === false ? { ...LEVELS[options.level], spins: false } : LEVELS[options.level];
-  const theme = themeOf(options.seed);
+  const profile = options.visualProfile ?? 'electronic_cyber';
+  const profSpec = VISUAL_PROFILE_SPECS[profile];
+  const baseLevel = LEVELS[options.level];
+  const level = {
+    camera: baseLevel.camera * profSpec.cameraMul,
+    light: baseLevel.light * profSpec.lightMul,
+    spins: options.spins === false ? false : baseLevel.spins && profSpec.allowSpins,
+    negative: baseLevel.negative && profSpec.allowInvert,
+    chroma: baseLevel.chroma * profSpec.chromaMul,
+  };
+  const theme = themeOf(options.seed, profile);
   const plan = new Plan();
   const cam = level.camera;
   const light = level.light * (options.reducedFlash ? 0.35 : 1);
@@ -366,7 +381,9 @@ export function planShow(s: Structure, options: ShowOptions): Show {
     // ── the backdrop: cut to on a rise, faded to on a fall; a peak's differs from the one before
     const scenery = theme.backdrops[scene.kind];
     if (scene.kind === 'peak') backdropVariant++;
-    plan.backdrops.push({ t: scene.t0, scene: scenery, fadeMs: index === 0 ? 0 : up ? Math.min(200, beat / 2) : barMs, variant: backdropVariant });
+    const rawFadeMs = index === 0 ? 0 : up ? Math.min(200, beat / 2) : barMs;
+    const fadeMs = index === 0 ? 0 : Math.max(rawFadeMs, profSpec.minFadeMs);
+    plan.backdrops.push({ t: scene.t0, scene: scenery, fadeMs, variant: backdropVariant });
 
     if (scene.kind === 'intro' || scene.kind === 'calm' || scene.kind === 'break' || scene.kind === 'outro') {
       // one slow move through a quiet stretch, and the backdrop's breath on each bar line
@@ -431,7 +448,7 @@ export function planShow(s: Structure, options: ShowOptions): Show {
     const lean = (LEAN[scene.kind] ?? 0) * cam;
     // (later peaks have more: the first is at four fifths, the last at a fifth over)
     const rise = peak ? (scene.lastPeak && (scene.peak ?? 0) > 0 ? 1.2 : scene.peak === 0 ? 0.85 : 1) : 1;
-    if (drop) dropHit(plan, s, scene, theme, { cam, light, rise, level, reducedFlash: options.reducedFlash ?? false, beat });
+    if (drop) dropHit(plan, s, scene, theme, { cam, light, rise, level, reducedFlash: options.reducedFlash ?? false, allowShake: profSpec.allowShake, beat });
     else if (peak) {
       // one peak straight into the next: a phrase head's hit, a little more
       plan.hit('flash', scene.t0, 0.3 * light, 380, { tone: 1 });
@@ -461,7 +478,7 @@ export function planShow(s: Structure, options: ShowOptions): Show {
           const strong = p % 2 === 0;
           plan.hit('flash', head.t0, (strong ? 0.3 : 0.2) * light, 340, { tone: 1 });
           plan.hit('burst', head.t0, strong ? 0.8 : 0.5, 560);
-          if (strong) plan.hit('shake', head.t0, 0.35 * cam, 320);
+          if (strong && profSpec.allowShake) plan.hit('shake', head.t0, 0.35 * cam, 320);
         }
       }
       if (move === 2) {
@@ -510,7 +527,7 @@ export function planShow(s: Structure, options: ShowOptions): Show {
     }
   });
 
-  noteHits(plan, s, { cam, light, level: options.level });
+  noteHits(plan, s, { cam, light, level: options.level, allowShake: profSpec.allowShake });
   ending(plan, s, { cam, light });
 
   // ── the light kept within its bounds: no flash within FLASH_GAP_MS of a stronger one
@@ -565,6 +582,7 @@ interface DropContext {
   rise: number;
   level: (typeof LEVELS)[StageLevel];
   reducedFlash: boolean;
+  allowShake: boolean;
   beat: number;
 }
 
@@ -587,13 +605,13 @@ function dropHit(plan: Plan, s: Structure, scene: Scene, theme: Theme, c: DropCo
     plan.hit('flash', t, 0.55 * c.light, 420, { tone: 0 });
     plan.hit('punch', t, 0.16 * cam, 720);
     plan.hit('kick', t, 6 * cam, 460, { dir });
-    plan.hit('shake', t, 0.7 * cam, 460);
+    if (c.allowShake) plan.hit('shake', t, 0.7 * cam, 460);
     plan.hit('chroma', t, 7 * chroma, 220);
   } else if (kind === 1) {
     plan.hit('flash', t, 0.42 * c.light, 360, { tone: 1 });
     plan.hit('bump', t, 0.2 * cam, 400);
     plan.hit('kick', t, 5 * cam, 420, { dir: -dir });
-    plan.hit('shake', t, 0.8 * cam, 420);
+    if (c.allowShake) plan.hit('shake', t, 0.8 * cam, 420);
     plan.hit('chroma', t, 10 * chroma, 260);
     if (c.level.negative && !c.reducedFlash) plan.hit('invert', t, 1, 70);
   } else if (kind === 2) {
@@ -603,7 +621,7 @@ function dropHit(plan: Plan, s: Structure, scene: Scene, theme: Theme, c: DropCo
     if (clear) plan.hit('spin', t, 1, (bar.t1 - bar.t0) * 0.85, { dir });
     else plan.hit('kick', t, 12 * cam, 620, { dir });
     plan.hit('punch', t, 0.12 * cam, 680);
-    plan.hit('shake', t, 0.5 * cam, 380);
+    if (c.allowShake) plan.hit('shake', t, 0.5 * cam, 380);
     plan.hit('chroma', t, 6 * chroma, 200);
   } else {
     plan.hit('flash', t, 0.7 * c.light, 900, { tone: 0 });
@@ -617,7 +635,7 @@ function dropHit(plan: Plan, s: Structure, scene: Scene, theme: Theme, c: DropCo
  * peak, whose every beat bumps already, a bump), a long note draws the view in while it is held, a side long
  * note leans the lane its way as it is held (Sound Voltex's lasers), a side tap kicks it.
  */
-function noteHits(plan: Plan, s: Structure, c: { cam: number; light: number; level: StageLevel }): void {
+function noteHits(plan: Plan, s: Structure, c: { cam: number; light: number; level: StageLevel; allowShake: boolean }): void {
   const sceneAt = (t: number) => s.scenes.find((x) => t >= x.t0 && t < x.t1);
   // a chord worth a hit: three keys at once where the chart has chords of four and more, else two
   const largest = s.instants.reduce((m, i) => Math.max(m, i.keys), 0);
@@ -630,7 +648,7 @@ function noteHits(plan: Plan, s: Structure, c: { cam: number; light: number; lev
     if (i.left + i.right > 0 && i.left !== i.right) plan.hit('kick', i.t, 2.2 * c.cam, 300, { dir: i.right > i.left ? 1 : -1 });
     if (i.keys >= chord && i.t - lastAccent >= 0.75 * beat) {
       lastAccent = i.t;
-      plan.hit('shake', i.t, Math.min(0.5, 0.13 * i.keys) * c.cam, 260);
+      if (c.allowShake) plan.hit('shake', i.t, Math.min(0.5, 0.13 * i.keys) * c.cam, 260);
       if (scene.kind !== 'peak') plan.hit('bump', i.t, Math.min(0.05, 0.013 * i.keys) * c.cam, 220);
     }
   }

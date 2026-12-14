@@ -19,9 +19,12 @@ from rhythm_server.stage_director import (
     LASER_PATTERNS,
     MOODS,
     STAGE_SCRIPT_VERSION,
+    VISUAL_PROFILES,
     _extract_json_text,
     _resolve_gemini_endpoint,
     build_fallback_stage_script,
+    classify_visual_profile,
+    classify_visual_profile_from_tag,
     generate_stage_script_with_gemini,
     get_or_create_stage_script,
     reset_gemini_backoff,
@@ -53,6 +56,8 @@ def test_fallback_stage_script_is_deterministic_and_structurally_valid() -> None
     assert a["version"] == STAGE_SCRIPT_VERSION
     assert a["source"] == "fallback"
     assert a["mood"] in MOODS
+    assert a["visualProfile"] in VISUAL_PROFILES
+    assert a["visualProfile"] == "electronic_cyber"
     assert a["architecture"] in ARCHITECTURES
     assert a["laserPattern"] in LASER_PATTERNS
     assert len(a["sections"]) == 3
@@ -296,4 +301,56 @@ def test_stage_script_disk_cache_and_fastapi_route(tmp_path: Path, monkeypatch: 
         assert body["cached"] is True
         assert body["script"]["source"] == "gemini"
         assert body["script"]["version"] == STAGE_SCRIPT_VERSION
+        assert body["script"]["visualProfile"] in VISUAL_PROFILES
         assert client.get("/api/songs/ffffffffffffffff/stage-script").status_code == 404
+
+
+def test_offline_genre_and_acoustic_visual_profile_classification() -> None:
+    # 1) Explicit metadata genre tags (including Korean tags and classic-rock disambiguation)
+    assert classify_visual_profile_from_tag("Classical") == "classical"
+    assert classify_visual_profile_from_tag("Solo Piano") == "classical"
+    assert classify_visual_profile_from_tag("클래식") == "classical"
+    assert classify_visual_profile_from_tag("Classic Rock") == "melodic_pop"
+    assert classify_visual_profile_from_tag("Jazz Lounge") == "jazz_lounge"
+    assert classify_visual_profile_from_tag("Lo-Fi Chill") == "jazz_lounge"
+    assert classify_visual_profile_from_tag("J-Pop") == "melodic_pop"
+    assert classify_visual_profile_from_tag("UK Hardcore / Trance") == "electronic_cyber"
+
+    # 2) Pure acoustic DSP/ML stem + harmonicity + tempo classification (no genre tag!)
+    piano_analysis = {
+        "durationMs": 180_000,
+        "tempo": {"bpm": 88.0, "constant": False},
+        "stems": {"energyShare": [0.04, 0.08, 0.05, 0.83]},  # drums, bass, vocals, other
+        "onsets": [{"harmonic": 0.82}] * 200,
+    }
+    assert classify_visual_profile({"id": "a", "bpm": 88.0, "genre": ""}, piano_analysis) == "classical"
+
+    jazz_analysis = {
+        "durationMs": 180_000,
+        "tempo": {"bpm": 106.0, "constant": True},
+        "stems": {"energyShare": [0.22, 0.24, 0.14, 0.40]},
+        "onsets": [{"harmonic": 0.58}] * 500,
+    }
+    assert classify_visual_profile({"id": "b", "bpm": 106.0, "genre": ""}, jazz_analysis) == "jazz_lounge"
+
+    pop_analysis = {
+        "durationMs": 180_000,
+        "tempo": {"bpm": 128.0, "constant": True},
+        "stems": {"energyShare": [0.26, 0.18, 0.34, 0.22]},
+        "onsets": [{"harmonic": 0.42}] * 700,
+    }
+    assert classify_visual_profile({"id": "c", "bpm": 128.0, "genre": ""}, pop_analysis) == "melodic_pop"
+
+    edm_analysis = {
+        "durationMs": 180_000,
+        "tempo": {"bpm": 152.0, "constant": True},
+        "stems": {"energyShare": [0.38, 0.32, 0.08, 0.22]},
+        "onsets": [{"harmonic": 0.24}] * 1100,
+    }
+    assert classify_visual_profile({"id": "d", "bpm": 152.0, "genre": ""}, edm_analysis) == "electronic_cyber"
+
+    # 3) Classical fallback script calms warpBias, gateDensity, and section warp/spotlight
+    classical_script = build_fallback_stage_script({"id": "p", "bpm": 88.0, "genre": "Classical"}, piano_analysis)
+    assert classical_script["visualProfile"] == "classical"
+    assert classical_script["warpBias"] <= 0.30
+    assert classical_script["sections"][0]["spotlightMood"] == "ambient"

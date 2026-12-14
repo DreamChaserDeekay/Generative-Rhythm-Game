@@ -1,64 +1,50 @@
 import * as THREE from 'three';
 import { backdropBrightness, backdropRoll } from '../stage/backdrop';
-import { housePicture } from '../stage/housePictures';
 import { filterSat } from '../stage/layers';
 import { cssColor, paletteOf, seededPalette, turnHue, type Palette } from '../stage/palette';
 import type { StageState } from '../stage/sample';
 import { BACKDROPS } from '../stage/show';
+import { VISUAL_PROFILE_SPECS, type VisualProfile } from '../stage/visualProfile';
 import { context2d, paintCanvas, type PaintCanvas } from './paintCanvas';
 import { shockwaveParams } from './postFx';
 
 /**
- * Integrated HDR Stage Backdrop Pass (Phase 1).
+ * Integrated HDR Stage Backdrop Pass — Native 1080p/1440p EZ2ON Abstract MV Engine.
  *
- * Renders the song's moving stage backdrop (drift / kaleido / tunnel / prism) AND behind-lane drop flash
- * directly inside TrackRenderer's single WebGL2 HDR render target — eliminating the second WebGL2 canvas
- * and context while allowing backdrop light rays, tunnel rings, FEVER side curtains, and drop flashes to
- * emit true linear HDR (>1.0) values into the unified Selective Dual-Kawase Bloom pass.
- *
- * Reuses the exact rotation convention (clockwise mat2(cr, sr, -sr, cr)), GPU HSV hue turn (uPicTurn),
- * house picture fallback on jacket failure, and vanishing-point tracking (uCenter) established in Phase 0.
+ * Renders the song's album-cover-driven moving stage backdrop (drift / kaleido / tunnel / prism)
+ * AND behind-lane drop flash directly inside TrackRenderer's single WebGL2 HDR render target:
+ *   - Separates smooth album-cover color atmosphere from `fwidth`-antialiased native 1080p/1440p
+ *     procedural EZ2ON motion graphics (silk caustics + hexagonal bokeh in `drift`, crystal glass
+ *     shards with sharp refracted cover reflections in `prism`, concentric geometric polygons &
+ *     orbital arcs in `kaleido`, Flow.D cybernetic wireframe tunnel ribs & circuit rings in `tunnel`).
+ *   - Adapts dynamically to the song's offline-classified `VisualProfile` (`classical`, `jazz_lounge`,
+ *     `melodic_pop`, `electronic_cyber`) so serene classical/jazz tracks stay tranquil and immersive.
+ *   - Enforces strict WCAG 2.3.1 photosensitivity bounds (< 3 flashes/s across all brightness & speed
+ *     settings), zero Rising-Sun radial rays, 0px judge-line shift, and >= 7:1 center note readability.
  */
 
 export interface BackdropPassOptions {
-  /** Song jacket URL (null: picks a deterministic house picture by `seed`). */
+  /** Song jacket URL (null or failed load stays on deterministic dark seeded-palette gradient). */
   coverUrl: string | null;
-  /** Optional high-resolution 16:9 AI-generated panoramic stage artwork URL (falls back seamlessly on 204/error). */
-  artworkUrl?: string | null;
-  /** Deterministic song seed (fallback colors, house picture choice, starting phase). */
+  /** Deterministic song seed (fallback palette colors, starting phase, procedural geometry layout). */
   seed: number;
   /** User background brightness setting (0..1). */
   brightness: number;
   /** Whether 번쩍임 줄이기 is active (scales HDR burst/flash emissive boosts down and disables shockwave). */
   reducedFlash: boolean;
-  /** Whether 동작 줄이기 (prefers-reduced-motion) is active (disables backdrop shockwave refraction). */
+  /** Whether 동작 줄이기 (prefers-reduced-motion) is active (freezes backdrop motion & disables shockwave). */
   still?: boolean;
-  /** Notified immediately with seeded palette and again once jacket/house picture loads. */
+  /** Genre/mood visual direction profile (defaults to 'electronic_cyber'). */
+  visualProfile?: VisualProfile;
+  /** Notified immediately with seeded palette and again once jacket loads. */
   onPalette?: (palette: Palette) => void;
-  /** Notified whenever the displayed source name changes ('colors' -> 'jacket' | house name | 'ai-artwork'). */
+  /** Notified whenever the displayed source name changes ('colors' -> 'jacket'). */
   onPicture?: (name: string) => void;
 }
 
 const PICTURE_PX = 1024;
-const ARTWORK_MAX_W = 1920;
-const ARTWORK_MAX_H = 1080;
 const SWATCH_PX = 24;
 const CENTER_REACH = 1.5;
-
-/** Maximum AI panoramic artwork tilt (±3° in radians); keeps horizon composed and corner-safe. */
-export const MAX_ARTWORK_ROLL_RAD = (3 * Math.PI) / 180;
-const ARTWORK_LEAN_SHARE = 0.22;
-
-/**
- * Artwork-only camera lean in radians: strips out full 360° lane spins (`s.spin`) so non-tiling
- * panoramic 16:9 AI artwork never rotates partway and snaps back to 0° when a spin finishes,
- * while clamping lean strictly within ±3°.
- */
-export function artworkRoll(rollDeg: number, spinDeg: number): number {
-  const leanDeg = (rollDeg - spinDeg) * ARTWORK_LEAN_SHARE;
-  const rad = (leanDeg * Math.PI) / 180;
-  return Math.max(-MAX_ARTWORK_ROLL_RAD, Math.min(MAX_ARTWORK_ROLL_RAD, rad));
-}
 
 const BACKDROP_VERTEX = `in vec3 position;
 out vec2 vUv;
@@ -69,18 +55,15 @@ void main() {
 
 /**
  * Linear-HDR integrated backdrop fragment shader (GLSL 300 es via RawShaderMaterial glslVersion: THREE.GLSL3).
- * Base art stays softly balanced (0.04..0.72 linear) so falling notes keep razor-sharp contrast;
- * active light accents (tunnel rings, vanishing portal, FEVER curtains, drop god-rays, behind-lane flash)
- * emit linear HDR >1.0 so they bloom organically with the 3D track.
+ * Combines album-cover atmospheric color & sharp calm-motion cover reflections with `fwidth`-antialiased
+ * native 1080p/1440p EZ2ON abstract MV geometry (`drift` / `kaleido` / `tunnel` / `prism`) and genre
+ * profile adaptation (`uProfile`: 0=classical, 1=jazz_lounge, 2=melodic_pop, 3=electronic_cyber).
  */
 export const INTEGRATED_BACKDROP_FRAGMENT = `precision highp float;
 in vec2 vUv;
 out vec4 outColor;
 
 uniform sampler2D uTex;
-uniform sampler2D uArtworkTex;
-uniform float uArtworkMix;
-uniform float uArtworkAspect;
 uniform vec3 uColA;
 uniform vec3 uColB;
 uniform vec3 uColC;
@@ -99,9 +82,7 @@ uniform float uVariant;
 uniform float uVariantA;
 uniform vec2 uCenter;
 uniform float uRoll;
-uniform float uArtRoll;
 uniform float uZoom;
-uniform float uArtZoom;
 uniform float uSeed;
 uniform float uFever;
 uniform float uBurst;
@@ -114,10 +95,40 @@ uniform float uShockRadius;
 uniform float uShockAmp;
 uniform float uSpeed;
 uniform float uReducedFlash;
+uniform float uProfile;
 
 const float PI = 3.14159265;
 
-float hash(float n) { return fract(sin(n * 127.1 + uSeed) * 43758.5453); }
+float hash(float n) { return fract(sin(n * 127.1 + uSeed * 31.7) * 43758.5453); }
+
+vec2 hash22(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx + uSeed * 13.7) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+// Analytical 1px-sharp native-resolution line mask via screen-space derivatives
+float aaLine(float d, float halfWidth) {
+  float w = max(fwidth(d), 0.0012);
+  return 1.0 - smoothstep(halfWidth - w, halfWidth + w, abs(d));
+}
+
+// Analytical regular hexagon SDF (crisp 1080p/1440p optical bokeh & crystal motifs)
+float sdHex(vec2 p, float r) {
+  const vec3 k = vec3(-0.866025404, 0.5, 0.577350269);
+  p = abs(p);
+  p -= 2.0 * min(dot(k.xy, p), 0.0) * k.xy;
+  p -= vec2(clamp(p.x, -k.z * r, k.z * r), r);
+  return length(p) * sign(p.y);
+}
+
+// Analytical regular N-gon perimeter SDF (concentric geometric frames, zero radial center spokes)
+float sdPolygon(vec2 p, float sides, float radius, float rot) {
+  float a = atan(p.y, p.x) + rot;
+  float seg = 2.0 * PI / sides;
+  float d = cos(floor(0.5 + a / seg) * seg - a) * length(p);
+  return d - radius;
+}
 
 vec3 srgbToLinear(vec3 c) {
   c = max(c, vec3(0.0));
@@ -126,7 +137,7 @@ vec3 srgbToLinear(vec3 c) {
   return mix(lo, hi, step(vec3(0.04045), c));
 }
 
-// Hue rotation in HSV (matches palette.ts turnHue & Phase 0 backdrop.ts turned())
+// Hue rotation in HSV (matches palette.ts turnHue & backdrop.ts turned())
 vec3 turned(vec3 c) {
   if (uPicTurn == 0.0) return c;
   vec4 k = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
@@ -143,85 +154,241 @@ vec3 pic(vec2 uv, float lod) {
   return turned(textureLod(uTex, uv, lod).rgb);
 }
 
-vec3 drift(vec2 p, float t) {
-  vec2 q = p * 0.28;
-  q += 0.16 * vec2(sin(q.y * 2.3 + t * 0.21), cos(q.x * 2.1 - t * 0.17));
-  q += 0.07 * vec2(sin(q.y * 5.1 - t * 0.13 + 1.7), cos(q.x * 4.7 + t * 0.19 + 0.4));
-  // +1.0 mip compensation for 1024px PICTURE_PX (parity with 512px/4.4 spatial softness)
-  vec3 c = pic(q + 0.5 + vec2(t * 0.008, 0.0), 5.4);
-  vec2 a = vec2(0.9 * sin(t * 0.11 + 1.0), 0.45 * cos(t * 0.13));
-  vec2 b = vec2(0.9 * sin(t * 0.09 + 3.0), 0.45 * cos(t * 0.07 + 2.0));
-  c += uColA * 0.26 * exp(-2.2 * dot(p - a, p - a));
-  c += uColB * 0.22 * exp(-2.6 * dot(p - b, p - b));
+// ── Scene 0: DRIFT — EZ2ON Lyrical / Atmospheric MV (silk caustics + crisp hexagonal lens bokeh + cover glass echoes)
+vec3 drift(vec2 p, float t, out vec3 emissive) {
+  float hiBright = smoothstep(0.72, 1.0, uBright);
+  float calmScale = mix(0.65, 1.0, smoothstep(0.0, 2.0, uProfile));
+  float ts = t * calmScale;
+
+  // Deep velvety album-cover atmospheric field
+  vec2 q = p * 0.26;
+  q += 0.12 * vec2(sin(q.y * 2.1 + ts * 0.16), cos(q.x * 1.9 - ts * 0.13));
+  vec3 c = pic(q + 0.5 + vec2(ts * 0.005, 0.0), 4.6 + 0.8 * hiBright) * 0.84;
+
+  // Dual soft album-palette aurora wells
+  vec2 a = vec2(0.85 * sin(ts * 0.09 + 1.0), 0.42 * cos(ts * 0.11));
+  vec2 b = vec2(0.85 * sin(ts * 0.07 + 3.0), 0.42 * cos(ts * 0.06 + 2.0));
+  c += uColA * 0.20 * exp(-2.2 * dot(p - a, p - a));
+  c += uColB * 0.18 * exp(-2.5 * dot(p - b, p - b));
+
+  // Crisp 1080p/1440p analytical silk caustic filaments drifting across the stage
+  float silkVeil = 0.0;
+  float silkEdge = 0.0;
+  float wingMask = smoothstep(0.10, 0.58, abs(p.x));
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    float ph = fi * 2.15 + uSeed * 6.283;
+    float yRibbon = (fi - 1.0) * 0.24
+      + 0.15 * sin(p.x * (1.75 + 0.42 * fi) + ts * (0.14 + 0.035 * fi) + ph)
+      + 0.055 * cos(p.x * 3.5 - ts * 0.10 + fi * 1.6);
+    float d = p.y - yRibbon;
+    silkVeil += exp(-abs(d) * (8.5 + 2.5 * fi)) * (0.16 + 0.09 * sin(p.x * 2.2 - ts * 0.16 + ph));
+    silkEdge += aaLine(d, 0.0020) * (0.34 + 0.50 * wingMask);
+  }
+  vec3 silkCol = mix(uColA, uColC, 0.52);
+  c += silkCol * silkVeil * (0.72 + 0.28 * uPulse * (1.0 - uReducedFlash));
+
+  // Crisp native-resolution hexagonal optical bokeh (2 depth layers) tinted by album cover cells
+  vec3 bokehCol = vec3(0.0);
+  vec3 bokehRimEm = vec3(0.0);
+  for (int layer = 0; layer < 2; layer++) {
+    float fl = float(layer);
+    float scale = layer == 0 ? 2.15 : 3.55;
+    vec2 driftOff = vec2(ts * (0.018 + 0.012 * fl) * (layer == 0 ? 1.0 : -0.8), -ts * (0.034 + 0.018 * fl));
+    vec2 bp = p * scale + driftOff;
+    vec2 id = floor(bp);
+    vec2 local = fract(bp) - 0.5;
+    vec2 rnd = hash22(id + fl * 19.3);
+    if (rnd.x > 0.46) {
+      vec2 center = (rnd - 0.5) * 0.42;
+      float rad = mix(0.11, 0.22, rnd.y) * (layer == 0 ? 1.0 : 0.85);
+      float hd = sdHex(local - center, rad);
+      float fill = (1.0 - smoothstep(-0.012, 0.014, hd)) * (0.16 + 0.12 * smoothstep(-rad, 0.0, hd));
+      float rim = aaLine(hd, 0.0065) * (0.52 + 0.35 * rnd.y);
+      vec2 coverSampleUv = clamp((id + 0.5) * 0.13 + vec2(0.5), vec2(0.05), vec2(0.95));
+      vec3 tint = mix(pic(coverSampleUv, 1.8 + 1.6 * hiBright), mix(uColC, vec3(1.0), 0.25), 0.42);
+      float vis = (0.45 + 0.55 * wingMask) * (layer == 0 ? 0.92 : 0.68);
+      bokehCol += tint * fill * vis;
+      bokehRimEm += mix(tint, vec3(1.0), 0.38) * rim * vis * (0.55 + 0.35 * uPulse * (1.0 - uReducedFlash));
+    }
+  }
+  c += bokehCol;
+
+  // Outer-wing translucent refracted album-cover glass echoes (sharp calm LOD 1.3 so jacket texture shines cleanly)
+  float cardX = abs(p.x) - 0.68;
+  float cardY = p.y - 0.04 * sin(ts * 0.14 + sign(p.x));
+  float cardSd = sdHex(vec2(cardX, cardY), 0.24);
+  if (cardSd < 0.02) {
+    float inside = 1.0 - smoothstep(-0.008, 0.008, cardSd);
+    vec2 cardUv = clamp(vec2(cardX, cardY) * 1.45 + vec2(0.5 + 0.04 * sign(p.x), 0.5), vec2(0.04), vec2(0.96));
+    vec3 sharpEcho = pic(cardUv, 1.3 + 1.8 * hiBright);
+    c = mix(c, sharpEcho * 0.78 + uColC * 0.08, inside * 0.34 * (1.0 - 0.45 * hiBright));
+    bokehRimEm += mix(uColC, vec3(1.0), 0.35) * aaLine(cardSd, 0.0024) * 0.55;
+  }
+
+  float emCalm = mix(0.68, 1.0, smoothstep(0.0, 2.0, uProfile)) * (1.0 - 0.55 * hiBright) * (1.0 - 0.55 * uReducedFlash);
+  emissive = (mix(silkCol, vec3(1.0), 0.35) * silkEdge * 0.75 + bokehRimEm * 0.85) * emCalm;
   return c;
 }
 
+// ── Scene 1: KALEIDO — EZ2ON Geometric Trance / Abstract Crystal (folded cover + crisp nested polygons + orbital arcs)
 vec3 kaleido(vec2 p, float t, float v, out vec3 emissive) {
-  float n = 5.0 + 2.0 * mod(v, 3.0);
+  float n = 6.0 + 2.0 * mod(v, 2.0);
   float r = length(p);
-  float a = atan(p.y, p.x) + t * 0.045 * (mod(v, 2.0) < 0.5 ? 1.0 : -1.0);
+  float spinDir = mod(v, 2.0) < 0.5 ? 1.0 : -1.0;
+  float aRaw = atan(p.y, p.x);
+  float a = aRaw + t * 0.036 * spinDir;
   float seg = PI / n;
   a = abs(mod(a, 2.0 * seg) - seg);
   vec2 q = r * vec2(cos(a), sin(a));
-  q = q * (0.42 + 0.03 * sin(t * 0.23)) + vec2(0.37 + t * 0.012, 0.21 + t * 0.008);
-  // +1.0 mip compensation for 1024px PICTURE_PX + high-brightness WCAG 2.3.1 guard
+  q = q * (0.42 + 0.025 * sin(t * 0.20)) + vec2(0.37 + t * 0.010, 0.21 + t * 0.006);
+  // WCAG-safe mipmap base + crisp calm mid-ring crystal detail
   float hiBright = smoothstep(0.72, 1.0, uBright);
-  vec3 c = pic(q, 2.2 + 2.2 * smoothstep(0.25, 1.45, r) + 2.4 * hiBright);
-  c *= 0.55 + 0.45 * smoothstep(0.0, 0.25, r);
-  // Zero radial fold spokes; subtle concentric velocity rings handled uniformly below
-  emissive = vec3(0.0);
+  float baseLod = 2.0 + 2.0 * smoothstep(0.25, 1.45, r) + 2.4 * hiBright;
+  vec3 c = pic(q, baseLod);
+  // Subtle crisp inner crystal inlay so album-cover detail stays visibly sharp at 1080p
+  float innerRing = smoothstep(0.18, 0.34, r) * smoothstep(0.78, 0.52, r) * (1.0 - hiBright);
+  vec3 crispDetail = pic(q, 1.25 + 1.8 * hiBright);
+  c = mix(c, crispDetail, innerRing * 0.38);
+  c *= 0.55 + 0.45 * smoothstep(0.0, 0.24, r);
+
+  // Crisp native-resolution concentric geometric polygons (perimeter outlines only; ZERO radial center spokes)
+  float beatBreath = 0.010 * uPulse * (1.0 - uReducedFlash) * (1.0 - hiBright);
+  float dPoly1 = sdPolygon(p, n, 0.34 + beatBreath, t * 0.06 * spinDir);
+  float dPoly2 = sdPolygon(p, n, 0.62 - beatBreath * 0.7, -t * 0.045 * spinDir + PI / n);
+  float dPoly3 = sdPolygon(p, n * 0.5, 0.90 + beatBreath * 0.5, t * 0.03 * spinDir);
+
+  float polyLine =
+    aaLine(dPoly1, 0.0026) * 0.95 +
+    aaLine(dPoly1 + 0.020, 0.0012) * 0.45 +
+    aaLine(dPoly2, 0.0024) * 0.85 +
+    aaLine(dPoly2 - 0.022, 0.0012) * 0.38 +
+    aaLine(dPoly3, 0.0022) * 0.65;
+
+  // Crisp segmented orbital technical arcs in the outer field
+  float arcMask1 = smoothstep(0.15, 0.48, sin(aRaw * n + t * 0.35 * spinDir));
+  float arcMask2 = smoothstep(0.25, 0.58, sin(aRaw * (n * 0.5) - t * 0.28 * spinDir + 1.2));
+  float orbArc = aaLine(r - 0.48, 0.0018) * arcMask1 * 0.72 + aaLine(r - 0.76, 0.0018) * arcMask2 * 0.58;
+
+  // Vertex diamond highlights strictly on polygon corners
+  float segAngle = 2.0 * PI / n;
+  float cornerDist = abs(mod(aRaw + t * 0.06 * spinDir + segAngle * 0.5, segAngle) - segAngle * 0.5);
+  float cornerNode = exp(-pow(cornerDist * 18.0, 2.0)) * aaLine(r - (0.34 / cos(segAngle * 0.5) + beatBreath), 0.012);
+
+  float geoGain = (1.0 - 0.62 * hiBright) * (1.0 - 0.55 * uReducedFlash);
+  vec3 geoCol = mix(uColC, vec3(1.0), 0.36);
+  emissive = (geoCol * (polyLine + orbArc * 0.78) + mix(uColA, vec3(1.0), 0.55) * cornerNode * 1.15) * geoGain * (0.58 + 0.42 * uPulse + 0.25 * uFever);
   return c;
 }
 
+// ── Scene 2: TUNNEL — EZ2ON Flow.D Cybernetic Wireframe & Particle Accelerator Tunnel
 vec3 tunnel(vec2 p, float t, float v, out vec3 emissive) {
   float kind = mod(v, 3.0);
   float sides = kind < 0.5 ? 0.0 : (kind < 1.5 ? 6.0 : 4.0);
   float a = atan(p.y, p.x);
-  float r = length(p);
+  float rEuclid = max(length(p), 1e-3);
+  float rPoly = rEuclid;
+  float nodeAngle = 6.0;
+  float seg = 2.0 * PI / 6.0;
+  float k = mod(a + t * 0.028, seg) - seg * 0.5;
   if (sides > 0.5) {
-    float seg = 2.0 * PI / sides;
-    float k = mod(a + t * 0.03, seg) - seg * 0.5;
-    r *= cos(k) / cos(seg * 0.5);
+    nodeAngle = sides;
+    seg = 2.0 * PI / sides;
+    k = mod(a + t * 0.028, seg) - seg * 0.5;
+    rPoly = max(rEuclid * cos(k) / cos(seg * 0.5), 1e-3);
   }
-  r = max(r, 1e-3);
-  float depth = 0.3 / r;
-  // WCAG 2.3.1 safety: picture scroll stays at constant develop cadence (0.22 / 0.12) without HI_SPEED scaling,
-  // with +1.0 mip compensation for 1024px PICTURE_PX; speed sensation is carried by thin expanding rings & 3D streaks.
+  // WCAG 2.3.1 safety: base cover wall uses uniform Euclidean depth & constant scroll (0.22 / 0.12) so corners never thin mip LOD;
+  // razor-sharp 1080p Flow.D circular/polygonal wireframe ribs use rPoly for crisp accelerator/architectural rings.
+  float depth = 0.3 / rEuclid;
+  float polyDepth = 0.3 / rPoly;
   float hiBright = smoothstep(0.72, 1.0, uBright);
   vec2 uv = vec2(a / PI, depth * 0.35 + t * mix(0.22, 0.12, hiBright));
-  vec3 c = pic(uv, 2.1 + 1.6 * log2(1.0 + depth) + 2.8 * hiBright);
-  float fog = smoothstep(0.04, 0.56, r);
+  vec3 c = pic(uv, 3.25 + 1.6 * log2(1.0 + depth) + 2.2 * hiBright);
+  float fog = smoothstep(0.04, 0.56, rEuclid);
   c *= fog;
-  // Crisp thin velocity-synced expanding rings (foreground taper prevents wide corner floods)
-  float ringSpeed = mix(1.0, 1.32, clamp((uSpeed - 1.0) / 0.85, 0.0, 1.0));
-  float ringPhase = depth * 7.0 - t * mix(4.0, 2.0, hiBright) * mix(ringSpeed, 1.0, hiBright);
-  float ringMask = smoothstep(0.06, 0.24, r) * smoothstep(1.20, 0.50, r);
-  float ringPrimary = pow(0.5 + 0.5 * sin(ringPhase), 22.0);
-  float ringEcho = pow(0.5 + 0.5 * sin(ringPhase + 1.15), 28.0) * 0.35;
-  float ring = (ringPrimary + ringEcho) * ringMask * mix(1.0, 0.18, hiBright) * (1.0 - 0.72 * uReducedFlash);
-  float portal = exp(-r * 8.5);
-  emissive = uColC * ring * 1.05 * fog * (0.6 + 0.8 * uPulse + 0.32 * uFever) + mix(uColA, vec3(1.0), 0.45) * portal * (0.45 + 0.65 * uPulse);
+
+  // Razor-sharp native 1080p/1440p analytical architectural ribs (fwidth-antialiased, foreground-tapered)
+  float ringSpeed = mix(1.0, 1.20, clamp((uSpeed - 1.0) / 0.85, 0.0, 1.0));
+  float ringPhase = polyDepth * 7.0 - t * mix(4.0, 2.0, hiBright) * mix(ringSpeed, 1.0, hiBright);
+  float ringMask = smoothstep(0.08, 0.24, rPoly) * smoothstep(0.88, 0.42, rPoly);
+  float ribSin = sin(ringPhase * 0.5);
+  float ribAA = min(0.095, max(fwidth(ribSin) * 1.30, 0.025));
+  float sharpRib = (1.0 - smoothstep(0.0, ribAA, abs(ribSin))) * ringMask;
+
+  // Co-phased architectural double-bevel circuit segments hugging each advancing rib (zero extra crossing cadence)
+  float dashSin = sin((ringPhase + 0.28) * 0.5);
+  float dashAA = min(0.085, max(fwidth(dashSin) * 1.20, 0.028));
+  float dashMask = smoothstep(0.30, 0.62, sin(a * (nodeAngle * 2.0) + floor(ringPhase / (2.0 * PI)) * 1.7));
+  float circuitDash = (1.0 - smoothstep(0.0, dashAA, abs(dashSin))) * dashMask * ringMask * 0.36;
+
+  // Subtle corner/orbital node glints riding on each rib vertex (strictly clipped to rib intersections; zero spokes)
+  float cornerHit = exp(-pow(abs(abs(k) - seg * 0.5) * 28.0, 2.0));
+  float cornerGlint = sharpRib * cornerHit * 0.55;
+
+  float ribPulse = min(uPulse, 0.85);
+  float ribScale = mix(1.0, 0.16, hiBright) * (1.0 - 0.72 * uReducedFlash);
+  float portal = exp(-rEuclid * 8.5);
+  vec3 ribCol = mix(uColC, vec3(1.0), 0.22);
+  emissive =
+    ribCol * (sharpRib * 0.58 + circuitDash * 0.34) * ribScale * fog * (0.56 + 0.42 * ribPulse + 0.24 * uFever) +
+    mix(uColA, vec3(1.0), 0.48) * cornerGlint * ribScale * fog * (0.58 + 0.36 * ribPulse) +
+    mix(uColA, vec3(1.0), 0.45) * portal * (0.42 + 0.52 * ribPulse);
   return c;
 }
 
+// ── Scene 3: PRISM — EZ2ON Lepusnette 3D Digital Glass Shards (faceted crystal panes + sharp refracted cover + crisp bevels)
 vec3 prism(vec2 p, float t, float v, out vec3 emissive) {
-  float slant = mod(v, 2.0) < 0.5 ? 0.42 : -0.42;
-  float x = p.x + p.y * slant;
-  float w = 0.26;
-  float id = floor(x / w);
-  float f = fract(x / w);
-  float h = hash(id);
-  float dir = mod(id, 2.0) < 0.5 ? 1.0 : -1.0;
-  vec2 uv = vec2(p.x * 0.42 + h * 3.7, p.y * 0.42 + dir * t * (0.035 + 0.05 * h)) * (0.8 + 0.5 * h);
   float hiBright = smoothstep(0.72, 1.0, uBright);
-  // +1.0 mip compensation for 1024px PICTURE_PX (geometric pane edges stay razor-sharp at native 1080p/1440p)
-  float pLod = 3.2 + 1.2 * hiBright;
-  float split = 0.002 + 0.006 * uPulse;
+  float slant1 = mod(v, 2.0) < 0.5 ? 0.42 : -0.42;
+  float slant2 = -slant1 * 1.55;
+
+  // Dual-axis intersecting crystal glass shards (diamond & trapezoid facets instead of flat vertical strips)
+  float x1 = p.x + p.y * slant1;
+  float w1 = 0.28;
+  float id1 = floor(x1 / w1);
+  float f1 = fract(x1 / w1);
+
+  float x2 = p.y * 0.82 + p.x * slant2;
+  float w2 = 0.48;
+  float id2 = floor(x2 / w2);
+  float f2 = fract(x2 / w2);
+
+  float h = hash(id1 * 1.37 + id2 * 19.13);
+  float h2 = hash(id1 * 7.11 - id2 * 5.31);
+  float dir = mod(id1 + id2, 2.0) < 0.5 ? 1.0 : -1.0;
+
+  // Calm-motion sharp album-cover refraction inside each crystal facet (LOD 1.65 normal -> visibly crisp 1080p jacket detail!)
+  float driftSpeed = mix(0.013, 0.006, hiBright) * mix(0.65, 1.0, smoothstep(0.5, 2.5, uProfile));
+  vec2 refractOff = vec2((h - 0.5) * 0.42, (h2 - 0.5) * 0.36);
+  vec2 uv = vec2(p.x * 0.44 + 0.5, p.y * 0.44 + 0.5) + refractOff + vec2(0.0, dir * t * driftSpeed * (0.55 + 0.65 * h));
+  float pLod = 1.65 + 2.15 * hiBright;
+
+  // Crisp analytical bevel edges on both crystal axes (fwidth-antialiased native 1080p/1440p)
+  float dEdge1 = min(f1, 1.0 - f1);
+  float dEdge2 = min(f2, 1.0 - f2);
+  float bevel1 = aaLine(dEdge1, 0.009);
+  float bevel2 = aaLine(dEdge2, 0.0065) * 0.72;
+  float bevel = min(1.0, bevel1 + bevel2);
+  float edgeFade = smoothstep(0.0, 0.032, dEdge1) * smoothstep(0.0, 0.026, dEdge2);
+
+  // Subtle prismatic RGB dispersion concentrated near crystal bevels & beat pulse
+  float split = (0.0018 + 0.0055 * uPulse * (1.0 - uReducedFlash)) * (0.35 + 0.65 * (1.0 - edgeFade));
   vec3 c = vec3(pic(uv + vec2(split, 0.0), pLod).r, pic(uv, pLod).g, pic(uv - vec2(split, 0.0), pLod).b);
-  float edge = smoothstep(0.0, 0.045, f) * smoothstep(1.0, 0.955, f);
-  c *= 0.5 + 0.5 * edge;
-  c *= 0.65 + 0.55 * h;
-  emissive = uColC * (1.0 - edge) * (0.55 + 0.55 * uPulse);
+
+  // Cut-glass facet lighting gradient & specular sheen across each shard
+  float sheen = smoothstep(0.15, 0.92, f1 * 0.65 + f2 * 0.35) * (0.14 + 0.12 * h2);
+  c *= 0.62 + 0.38 * edgeFade;
+  c *= 0.72 + 0.42 * h;
+  c += mix(uColA, uColC, h2) * sheen;
+
+  // Crisp outer-wing geometric diamond frame accent (Lepusnette signature motif)
+  float wingCard = abs(p.x) - 0.74;
+  float diamondD = abs(wingCard) + abs(p.y - 0.05 * sin(t * 0.18 + sign(p.x))) - 0.18;
+  float diamondLine = aaLine(diamondD, 0.0026) * 0.75 + aaLine(diamondD + 0.035, 0.0014) * 0.35;
+
+  float bevelGain = (1.0 - 0.58 * hiBright) * (1.0 - 0.52 * uReducedFlash);
+  vec3 bevelCol = mix(uColC, vec3(1.0), 0.42);
+  emissive = (bevelCol * bevel * (0.58 + 0.48 * uPulse) + mix(uColA, vec3(1.0), 0.45) * diamondLine * (0.55 + 0.35 * uPulse)) * bevelGain;
   return c;
 }
 
@@ -230,7 +397,7 @@ vec3 sceneSample(int s, vec2 p, float t, float v, out vec3 emissive) {
   if (s == 1) return kaleido(p, t, v, emissive);
   if (s == 2) return tunnel(p, t, v, emissive);
   if (s == 3) return prism(p, t, v, emissive);
-  return drift(p, t);
+  return drift(p, t, emissive);
 }
 
 vec3 hueTurn(vec3 c, float a) {
@@ -259,7 +426,7 @@ void main() {
   float cr = cos(uRoll);
   float sr = sin(uRoll);
   p = mat2(cr, sr, -sr, cr) * p;
-  p /= 1.0 + 0.5 * uZoom + 0.035 * uPulse;
+  p /= 1.0 + 0.5 * uZoom + 0.032 * min(uPulse, 1.0);
 
   vec3 emB = vec3(0.0);
   vec3 c = sceneSample(uSceneB, p, uFlow, uVariant, emB);
@@ -276,81 +443,49 @@ void main() {
   c = hueTurn(c, uHue);
   em = max(hueTurn(em, uHue), vec3(0.0));
 
-  float energy = (0.42 + 0.95 * uGlow) * (1.0 + 0.2 * uPulse) * (1.0 - uDim);
+  float pulseSafe = min(uPulse, 1.0);
+  float energy = (0.42 + 0.95 * uGlow) * (1.0 + 0.14 * pulseSafe) * (1.0 - uDim);
   c *= energy;
-  em *= (0.45 + 0.75 * uGlow) * (1.0 - uDim);
+  em *= (0.45 + 0.72 * uGlow) * (1.0 - uDim);
 
   // Soft shoulder on the base picture so bright jackets never glare under falling notes
-  c /= 1.0 + 0.7 * max(c.r, max(c.g, c.b));
+  c /= 1.0 + 0.70 * max(c.r, max(c.g, c.b));
 
-  // Edge shade and lane-flank contrast channel (keeps center track readable, pushes energy to wings)
+  // Edge shade and lane-flank contrast channel (keeps center track readable >= 7:1, pushes detail to wings)
   vec2 e = vUv - 0.5;
   float edgeShade = 1.0 - 0.85 * dot(e, e);
   float sideLift = 0.55 + 0.45 * smoothstep(0.16, 0.46, abs(vUv.x - uCenter.x));
   c *= edgeShade * sideLift;
   em *= (0.65 + 0.35 * sideLift);
 
-  // Convert base art & emissive accents into linear HDR light
-  // When a crisp 16:9 AI-generated panoramic stage artwork is loaded, sample it at native LOD 0.0 (zero blur)
-  // with aspect-preserving cover fit, spin-excluded ±3° lean clamp, corner-safe overscan, and center readability shading.
-  if (uArtworkMix > 0.001) {
-    vec2 artUv = uv - 0.5;
-    float aspectRatio = uAspect / max(uArtworkAspect, 0.1);
-    if (aspectRatio > 1.0) artUv.y /= aspectRatio;
-    else artUv.x *= aspectRatio;
-    // Spin-excluded lane lean clamped strictly within ±3° (never snaps at spin end), aspect-compensated for zero shear
-    float artRoll = clamp(uArtRoll, -0.05236, 0.05236);
-    float acr = cos(artRoll);
-    float asr = sin(artRoll);
-    vec2 rot = vec2(artUv.x * uArtworkAspect, artUv.y);
-    rot = mat2(acr, asr, -asr, acr) * rot;
-    artUv = vec2(rot.x / uArtworkAspect, rot.y);
-    // Corner-safe overscan >= cos(theta) + max(A, 1/A) * sin(theta) (~1.092 at 16:9 ±3° -> min 1.10);
-    // damped uArtZoom eliminates per-beat zoom jitter on crisp 1080p artwork for WCAG 2.3.1 safety.
-    float minOverscan = max(1.10, abs(acr) + max(uArtworkAspect, 1.0 / max(uArtworkAspect, 0.1)) * abs(asr) + 0.01);
-    float artScale = minOverscan + 0.045 * clamp(uArtZoom, 0.0, 1.0) * (1.0 - uReducedFlash);
-    artUv = clamp(artUv / artScale + 0.5, vec2(0.001), vec2(0.999));
-    vec3 art = textureLod(uArtworkTex, artUv, 0.0).rgb;
-    float artL = dot(art, vec3(0.2126, 0.7152, 0.0722));
-    art = mix(vec3(artL), art, mix(1.0, uSat, 0.75));
-    art = max(hueTurn(art, uHue * 0.25), vec3(0.0));
-    float hiBrightArt = smoothstep(0.65, 1.0, uBright);
-    float artPulse = 0.018 * min(1.0, uPulse) * (1.0 - uReducedFlash) * (1.0 - hiBrightArt);
-    float artEnergy = (0.86 + 0.18 * uGlow) * (1.0 + artPulse) * (1.0 - uDim * 0.85);
-    art *= artEnergy;
-    art /= 1.0 + 0.16 * max(art.r, max(art.g, art.b));
-    float artVignette = 1.0 - 0.32 * dot(e, e);
-    float artSide = 0.56 + 0.44 * smoothstep(0.14, 0.44, abs(vUv.x - uCenter.x));
-    art *= artVignette * artSide;
-    c = mix(c, art, uArtworkMix);
-    em *= (1.0 - uArtworkMix * 0.88);
-  }
-
   vec3 linear = srgbToLinear(max(c, vec3(0.0))) * uBright;
   vec3 hdrEmissive = srgbToLinear(max(em, vec3(0.0))) * (0.45 + 0.55 * uBright) * uHdrScale;
 
-  // FEVER: luminous HDR neon light curtains rising along screen wings
+  // FEVER: luminous HDR curtains rising along screen wings (softened in classical/jazz profiles)
   if (uFever > 0.001) {
     float col = floor(vUv.x * 48.0);
     float h = hash(col + 11.0);
     float y = fract(vUv.y * (0.5 + 0.7 * h) - uFlow * (0.14 + 0.34 * h) + h * 7.0);
     float streak = smoothstep(0.8, 1.0, 1.0 - abs(fract(vUv.x * 48.0) - 0.5) * 2.0) * smoothstep(0.0, 0.22, y) * smoothstep(1.0, 0.52, y) * step(0.52, h);
     float wing = smoothstep(0.14, 0.44, abs(vUv.x - uCenter.x));
+    float feverProf = mix(0.45, 1.0, smoothstep(0.0, 2.0, uProfile));
     vec3 feverCol = srgbToLinear(mix(uColC, vec3(1.0), 0.35));
-    hdrEmissive += feverCol * streak * (1.45 * uFever * wing * uHdrScale);
+    hdrEmissive += feverCol * streak * (1.45 * uFever * wing * feverProf * uHdrScale);
   }
 
-  // Ambient velocity-synced thin concentric warp rings across non-tunnel scenes (tight corridor taper prevents wide corner floods)
+  // Ambient velocity-synced thin concentric rings across non-tunnel scenes (suppressed for serene classical/jazz)
   float isTunnel = mix(uSceneA == 2 ? 1.0 : 0.0, uSceneB == 2 ? 1.0 : 0.0, uMix);
-  if (isTunnel < 0.98) {
+  float profileRing = smoothstep(0.6, 2.1, uProfile);
+  if (isTunnel < 0.98 && profileRing > 0.01) {
     float rAmb = max(length(p), 0.06);
     float hiBrightAmb = smoothstep(0.72, 1.0, uBright);
     float ambRingSpeed = mix(1.0, 1.30, clamp((uSpeed - 1.0) / 0.85, 0.0, 1.0));
     float ambDepth = 0.32 / rAmb;
-    float ambRing = pow(0.5 + 0.5 * sin(ambDepth * 6.4 - uFlow * mix(3.6, 2.0, hiBrightAmb) * mix(ambRingSpeed, 1.0, hiBrightAmb)), 34.0);
+    float ambSin = sin((ambDepth * 6.4 - uFlow * mix(3.6, 2.0, hiBrightAmb) * mix(ambRingSpeed, 1.0, hiBrightAmb)) * 0.5);
+    float ambRing = 1.0 - smoothstep(0.0, max(fwidth(ambSin) * 1.7, 0.055), abs(ambSin));
     float ambMask = smoothstep(0.14, 0.32, rAmb) * smoothstep(0.88, 0.38, rAmb) * (1.0 - isTunnel);
-    float ambGain = (0.24 + 0.28 * uPulse + 0.26 * uFever) * (1.0 - uDim) * (1.0 - hiBrightAmb) * (1.0 - uReducedFlash) * (1.0 - uArtworkMix * 0.55);
-    hdrEmissive += srgbToLinear(mix(uColC, uColA, 0.35)) * (ambRing * ambMask * ambGain * 0.62 * uHdrScale);
+    float ambGain = (0.20 + 0.24 * uPulse + 0.22 * uFever) * (1.0 - uDim) * (1.0 - hiBrightAmb) * (1.0 - uReducedFlash) * profileRing;
+    hdrEmissive += srgbToLinear(mix(uColC, uColA, 0.35)) * (ambRing * ambMask * ambGain * 0.58 * uHdrScale);
   }
 
   // Drop burst: crisp concentric expanding shockwave ring crest (zero radial sunburst/spoke rays)
@@ -404,14 +539,6 @@ export class StageBackdropPass {
   private readonly material: THREE.RawShaderMaterial;
   private readonly texture: THREE.CanvasTexture;
   private readonly picture: PaintCanvas;
-  private readonly artworkPlaceholder: THREE.DataTexture;
-  private artworkTexture: THREE.CanvasTexture | null = null;
-  private artworkAbort: AbortController | null = null;
-  private artworkReady = false;
-  private artworkMix = 0;
-  private artworkAspect = 16 / 9;
-  private artRollSmooth = 0;
-  private artZoomSmooth = 0;
   private readonly options: BackdropPassOptions;
   private palette: Palette;
   private flow: number;
@@ -420,10 +547,12 @@ export class StageBackdropPass {
   private centerY = 0.9;
   private pictureTurn = 0;
   private pictureName = 'colors';
+  private visualProfile: VisualProfile;
   private disposed = false;
 
   constructor(options: BackdropPassOptions) {
     this.options = options;
+    this.visualProfile = options.visualProfile ?? 'electronic_cyber';
     this.picture = paintCanvas();
     this.picture.width = PICTURE_PX;
     this.picture.height = PICTURE_PX;
@@ -443,10 +572,6 @@ export class StageBackdropPass {
     this.texture.colorSpace = THREE.NoColorSpace;
     this.texture.needsUpdate = true;
 
-    this.artworkPlaceholder = new THREE.DataTexture(new Uint8Array([11, 12, 18, 255]), 1, 1);
-    this.artworkPlaceholder.colorSpace = THREE.NoColorSpace;
-    this.artworkPlaceholder.needsUpdate = true;
-
     this.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     const { main, second, accent } = this.palette;
     this.material = new THREE.RawShaderMaterial({
@@ -455,9 +580,6 @@ export class StageBackdropPass {
       fragmentShader: INTEGRATED_BACKDROP_FRAGMENT,
       uniforms: {
         uTex: { value: this.texture },
-        uArtworkTex: { value: this.artworkPlaceholder },
-        uArtworkMix: { value: 0 },
-        uArtworkAspect: { value: this.artworkAspect },
         uColA: { value: new THREE.Vector3(main[0], main[1], main[2]) },
         uColB: { value: new THREE.Vector3(second[0], second[1], second[2]) },
         uColC: { value: new THREE.Vector3(accent[0], accent[1], accent[2]) },
@@ -476,9 +598,7 @@ export class StageBackdropPass {
         uVariantA: { value: 0 },
         uCenter: { value: new THREE.Vector2(this.centerX, this.centerY) },
         uRoll: { value: 0 },
-        uArtRoll: { value: 0 },
         uZoom: { value: 0 },
-        uArtZoom: { value: 0 },
         uSeed: { value: (options.seed % 997) / 997 },
         uFever: { value: 0 },
         uBurst: { value: 0 },
@@ -491,6 +611,7 @@ export class StageBackdropPass {
         uShockAmp: { value: 0 },
         uSpeed: { value: 1.0 },
         uReducedFlash: { value: options.reducedFlash ? 1 : 0 },
+        uProfile: { value: VISUAL_PROFILE_SPECS[this.visualProfile].shaderIndex },
       },
       depthTest: false,
       depthWrite: false,
@@ -501,11 +622,6 @@ export class StageBackdropPass {
     this.scene.add(mesh);
 
     if (options.coverUrl) this.loadPicture(options.coverUrl, 0, 'jacket');
-    else {
-      const house = housePicture(options.seed);
-      this.loadPicture(house.url, house.turn, house.name);
-    }
-    if (options.artworkUrl) void this.loadArtwork(options.artworkUrl);
   }
 
   get colors(): Palette {
@@ -516,11 +632,14 @@ export class StageBackdropPass {
     return this.pictureName;
   }
 
+  /** Updates the genre visual profile dynamically (e.g. once server stage-script classification resolves). */
+  setVisualProfile(profile: VisualProfile): void {
+    this.visualProfile = profile;
+  }
+
   /** Marks texture for re-upload after a WebGL context loss/adoption recovery. */
   onContextRestored(): void {
     this.texture.needsUpdate = true;
-    this.artworkPlaceholder.needsUpdate = true;
-    if (this.artworkTexture) this.artworkTexture.needsUpdate = true;
   }
 
   /** Sets the lane's far vanishing point in CSS screen shares (0 left / top). */
@@ -540,22 +659,19 @@ export class StageBackdropPass {
     emissiveScale: number,
     tapeStop = 0,
     speedScale = 1,
+    visualProfile?: VisualProfile,
   ): void {
     if (this.disposed) return;
+    if (visualProfile) this.visualProfile = visualProfile;
+    const profSpec = VISUAL_PROFILE_SPECS[this.visualProfile];
     const since = Number.isNaN(this.lastPerf) ? 0 : Math.max(0, perfNow - this.lastPerf);
     const dt = Math.min(100, since);
     this.lastPerf = perfNow;
     const clampedSpeed = Math.max(0.55, Math.min(1.85, speedScale));
     const flowScale = Math.max(0.04, 1 - Math.min(1, Math.max(0, tapeStop)) * 0.96);
-    if (moving && !this.options.still) this.flow += (dt / 1000) * s.speed * flowScale;
-    if (this.artworkReady) {
-      if (this.options.still || !moving || since === 0) this.artworkMix = 1;
-      else this.artworkMix = Math.min(1, this.artworkMix + dt / 450);
-    }
+    if (moving && !this.options.still) this.flow += (dt / 1000) * s.speed * flowScale * profSpec.flowMul;
 
     const u = this.material.uniforms;
-    u.uArtworkMix.value = this.artworkMix;
-    u.uArtworkAspect.value = this.artworkAspect;
     const { main, second, accent } = this.palette;
     u.uColA.value.set(main[0], main[1], main[2]);
     u.uColB.value.set(second[0], second[1], second[2]);
@@ -576,23 +692,7 @@ export class StageBackdropPass {
     u.uVariantA.value = s.backdropFromVariant;
     u.uCenter.value.set(this.centerX, this.centerY);
     u.uRoll.value = backdropRoll(s.roll, s.spin);
-    const targetArtRoll = this.options.still || this.options.reducedFlash ? 0 : artworkRoll(s.roll, s.spin);
-    const targetArtZoom = this.options.still || this.options.reducedFlash ? 0 : Math.max(0, Math.min(1, s.zoom));
-    if (this.options.still || this.options.reducedFlash) {
-      this.artRollSmooth = 0;
-      this.artZoomSmooth = 0;
-    } else if (!moving || since === 0) {
-      this.artRollSmooth = targetArtRoll;
-      this.artZoomSmooth = targetArtZoom;
-    } else {
-      // Cinematic low-pass inertia (~0.4s) damps 180 BPM beat-kick jitter on sharp 1080p art while tracking sustained leans
-      const artAlpha = Math.min(1, (dt / 1000) * 2.2);
-      this.artRollSmooth += (targetArtRoll - this.artRollSmooth) * artAlpha;
-      this.artZoomSmooth += (targetArtZoom - this.artZoomSmooth) * artAlpha;
-    }
-    u.uArtRoll.value = this.artRollSmooth;
     u.uZoom.value = s.zoom;
-    u.uArtZoom.value = this.artZoomSmooth;
     u.uFever.value = s.fever;
     u.uBurst.value = s.burst;
     u.uBurstLight.value = s.burstLight;
@@ -605,6 +705,7 @@ export class StageBackdropPass {
     u.uShockAmp.value = shock.amp;
     u.uSpeed.value = this.options.still ? 1.0 : this.options.reducedFlash ? Math.min(clampedSpeed, 1.0) : clampedSpeed;
     u.uReducedFlash.value = this.options.reducedFlash ? 1 : 0;
+    u.uProfile.value = profSpec.shaderIndex;
 
     const prevClip = renderer.localClippingEnabled;
     renderer.localClippingEnabled = false;
@@ -617,15 +718,11 @@ export class StageBackdropPass {
     const image = new Image();
     image.decoding = 'async';
     image.crossOrigin = 'anonymous';
-    const fallbackToHouse = () => {
-      if (this.disposed || name !== 'jacket') return;
-      const house = housePicture(this.options.seed);
-      this.loadPicture(house.url, house.turn, house.name);
-    };
-    image.onerror = fallbackToHouse;
+    // If cover fails to load or is unreadable, retain the deterministic dark seeded-palette gradient ('colors').
+    image.onerror = () => {};
     image.onload = () => {
       if (this.disposed) return;
-      if (image.naturalWidth === 0 || image.naturalHeight === 0) return fallbackToHouse();
+      if (image.naturalWidth === 0 || image.naturalHeight === 0) return;
       const side = Math.min(image.naturalWidth, image.naturalHeight);
       const sx = (image.naturalWidth - side) / 2;
       const sy = (image.naturalHeight - side) / 2;
@@ -638,7 +735,7 @@ export class StageBackdropPass {
       try {
         colors = small.getImageData(0, 0, SWATCH_PX, SWATCH_PX).data;
       } catch {
-        return fallbackToHouse();
+        return;
       }
       const g = context2d(this.picture);
       g.globalAlpha = 1;
@@ -648,99 +745,15 @@ export class StageBackdropPass {
       this.palette = paletteOf(colors, this.options.seed);
       this.texture.needsUpdate = true;
       this.options.onPalette?.(this.palette);
-      if (!this.artworkReady) {
-        this.pictureName = name;
-        this.options.onPicture?.(name);
-      }
+      this.pictureName = name;
+      this.options.onPicture?.(name);
     };
     image.src = url;
   }
 
-  private async loadArtwork(url: string): Promise<void> {
-    if (typeof fetch === 'undefined' || typeof Image === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
-      return;
-    }
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    this.artworkAbort = controller;
-    let objUrl: string | null = null;
-    try {
-      const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
-      if (this.disposed || !res.ok || res.status !== 200) return;
-      const contentType = res.headers.get('content-type') ?? '';
-      if (!contentType.startsWith('image/')) return;
-      const blob = await res.blob();
-      if (this.disposed || blob.size === 0) return;
-      objUrl = URL.createObjectURL(blob);
-      const image = await new Promise<HTMLImageElement | null>((resolve) => {
-        const img = new Image();
-        img.decoding = 'async';
-        img.onload = () => resolve(img);
-        img.onerror = () => resolve(null);
-        img.src = objUrl!;
-      });
-      if (this.disposed || !image || image.naturalWidth === 0 || image.naturalHeight === 0) return;
-
-      const scale = Math.min(1, ARTWORK_MAX_W / image.naturalWidth, ARTWORK_MAX_H / image.naturalHeight);
-      const w = Math.max(1, Math.round(image.naturalWidth * scale));
-      const h = Math.max(1, Math.round(image.naturalHeight * scale));
-      const canvas = paintCanvas();
-      canvas.width = w;
-      canvas.height = h;
-      const g = context2d(canvas);
-      g.imageSmoothingEnabled = true;
-      g.imageSmoothingQuality = 'high';
-      g.drawImage(image, 0, 0, w, h);
-
-      // If no jacket palette has been extracted yet (e.g., artwork-only probe), derive palette from the artwork
-      if (this.pictureName === 'colors') {
-        const swatch = paintCanvas();
-        swatch.width = SWATCH_PX;
-        swatch.height = SWATCH_PX;
-        const small = context2d(swatch);
-        small.drawImage(image, 0, 0, image.naturalWidth, image.naturalHeight, 0, 0, SWATCH_PX, SWATCH_PX);
-        try {
-          const colors = small.getImageData(0, 0, SWATCH_PX, SWATCH_PX).data;
-          this.palette = paletteOf(colors, this.options.seed);
-          this.options.onPalette?.(this.palette);
-        } catch {
-          // ignore readback failure
-        }
-      }
-
-      this.artworkTexture?.dispose();
-      const tex = new THREE.CanvasTexture(canvas as HTMLCanvasElement);
-      tex.wrapS = THREE.ClampToEdgeWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-      // Native LOD 0.0 linear sampling with mipmaps disabled for crisp 1080p panoramic artwork
-      tex.minFilter = THREE.LinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.generateMipmaps = false;
-      tex.colorSpace = THREE.NoColorSpace;
-      tex.needsUpdate = true;
-
-      this.artworkTexture = tex;
-      this.artworkAspect = image.naturalWidth / image.naturalHeight;
-      this.artworkReady = true;
-      this.material.uniforms.uArtworkTex.value = tex;
-      this.material.uniforms.uArtworkAspect.value = this.artworkAspect;
-      this.pictureName = 'ai-artwork';
-      this.options.onPicture?.('ai-artwork');
-    } catch {
-      // Offline, aborted, or unavailable: procedural jacket/house backdrop continues seamlessly
-    } finally {
-      if (objUrl) URL.revokeObjectURL(objUrl);
-      if (this.artworkAbort === controller) this.artworkAbort = null;
-    }
-  }
-
   dispose(): void {
     this.disposed = true;
-    this.artworkAbort?.abort();
-    this.artworkAbort = null;
     this.texture.dispose();
-    this.artworkTexture?.dispose();
-    this.artworkTexture = null;
-    this.artworkPlaceholder.dispose();
     this.material.dispose();
     this.geometry.dispose();
   }

@@ -7,7 +7,7 @@ import { context2d, drawingCanvas } from '../src/render/paintCanvas';
 import { BASE_SKIN, laneColorsFor } from '../src/render/skins';
 import { TrackRenderer } from '../src/render/TrackRenderer';
 import type { VfxTextureSet } from '../src/render/vfxTextures';
-import { restStageDirective, type StageDirective } from '../src/stage/aiDirector';
+import { restStageDirective, type StageDirective, type VisualProfile } from '../src/stage/aiDirector';
 import { restState, settle, shakeNoise, spinTurn, type StageState } from '../src/stage/sample';
 
 export interface CyberStageProbeResult {
@@ -40,7 +40,7 @@ export interface CyberStageProbeResult {
   stillWarpIntensity: number;
   stillFlankChangedPx: number;
   bareFlankChangedPx: number;
-  // Stage Polish v2 metrics (Items #1, #2, #4, #5, #6)
+  // Stage Polish & EZ2ON Native-Res Album-Cover MV metrics
   railPressPulse: number;
   railPressLift: number;
   sparseParticleDensity: number;
@@ -49,23 +49,29 @@ export interface CyberStageProbeResult {
   denseOuterLum: number;
   speed1VelocityScale: number;
   speed2VelocityScale: number;
-  aiArtworkPictureKind: string;
-  aiArtworkSharpness: number;
-  blurredJacketSharpness: number;
-  aiArtworkOuterNoteContrast: number;
-  aiArtworkInnerNoteContrast: number;
-  aiSpinNormalChangedPx: number;
-  aiSpinEndChangedPx: number;
-  aiSpinPeakDriftPx: number;
-  aiLeanClampDiffPx: number;
+  ez2onPictureKind: string;
+  ez2onDriftSharpness: number;
+  ez2onPrismSharpness: number;
+  ez2onKaleidoSharpness: number;
+  ez2onTunnelSharpness: number;
+  ez2onOuterNoteContrast: number;
+  ez2onInnerNoteContrast: number;
+  classicalWarpIntensity: number;
+  classicalSlipstreamIntensity: number;
+  electronicWarpIntensity: number;
+  electronicSlipstreamIntensity: number;
   groovePng: string;
   peakPng: string;
   buildWarpPng: string;
   reducedPng: string;
+  railIdlePng: string;
   railRipplePng: string;
   sparseDensityPng: string;
   denseDensityPng: string;
-  aiArtworkPng: string;
+  ez2onDriftClassicalPng: string;
+  ez2onPrismPng: string;
+  ez2onKaleidoPng: string;
+  ez2onTunnelPng: string;
 }
 
 const W = 1280;
@@ -150,48 +156,6 @@ function meanEdgeSharpness(buf: Uint8ClampedArray, x0: number, y0: number, x1: n
     }
   }
   return sum / Math.max(1, n);
-}
-
-/** Synthesizes a crisp 1920x1080 widescreen neon-architectural stage artwork (outer wings detailed, center calm). */
-function syntheticCrispArtworkUrl(): string {
-  const c = drawingCanvas();
-  c.width = 1920;
-  c.height = 1080;
-  const g = context2d(c);
-  const bg = g.createLinearGradient(0, 0, 0, 1080);
-  bg.addColorStop(0, '#070a1c');
-  bg.addColorStop(0.65, '#120d2c');
-  bg.addColorStop(1, '#090918');
-  g.fillStyle = bg;
-  g.fillRect(0, 0, 1920, 1080);
-  // Crisp neon skyscrapers & glowing crystalline geometric towers on left & right wings
-  for (const side of [-1, 1] as const) {
-    for (let i = 0; i < 9; i++) {
-      const w = 68 + ((i * 29) % 52);
-      const h = 340 + ((i * 113) % 520);
-      const x = side < 0 ? 24 + i * 74 : 1920 - 24 - i * 74 - w;
-      const y = 1080 - h;
-      g.fillStyle = i % 2 === 0 ? '#111936' : '#19143a';
-      g.fillRect(x, y, w, h);
-      g.strokeStyle = i % 2 === 0 ? '#37e2ff' : '#ff4fd8';
-      g.lineWidth = 3;
-      g.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3);
-      // Crisp micro-window neon lines (high spatial frequency detail)
-      g.fillStyle = i % 2 === 0 ? '#68f2ff' : '#ff7de6';
-      for (let wy = y + 26; wy < 1040; wy += 24) {
-        g.fillRect(x + 10, wy, w - 20, 4);
-      }
-    }
-  }
-  // Keep center corridor atmospheric & calm for >= 7:1 note readability
-  const centerMask = g.createLinearGradient(560, 0, 1360, 0);
-  centerMask.addColorStop(0, 'rgba(6,8,20,0)');
-  centerMask.addColorStop(0.28, 'rgba(6,8,20,0.82)');
-  centerMask.addColorStop(0.72, 'rgba(6,8,20,0.82)');
-  centerMask.addColorStop(1, 'rgba(6,8,20,0)');
-  g.fillStyle = centerMask;
-  g.fillRect(560, 0, 800, 1080);
-  return c.toDataURL('image/png');
 }
 
 function noteContrastInBand(
@@ -588,85 +552,92 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     (meanLumBox(denseSnap.pixels, 40, 60, 340, 560) + meanLumBox(denseSnap.pixels, 940, 60, 1240, 560)) * 0.5;
   v2.tr.dispose();
 
-  // Crisp 1920x1080 AI backdrop vs blurred procedural drift backdrop (sharpness + >= 7:1 note readability)
-  const artCtx = makeRenderer();
+  // EZ2ON native-resolution album-cover abstract MV scenes (drift/prism/kaleido/tunnel) + genre profile comparison
+  const mvCtx = makeRenderer();
   const sampleCover = highContrastJacketUrl('mixed');
-  const crispArtUrl = syntheticCrispArtworkUrl();
-  const blurLoaded = new Promise<string>((res) => {
-    artCtx.tr.setBackdrop({
+  const jacketLoaded = new Promise<string>((res) => {
+    mvCtx.tr.setBackdrop({
       coverUrl: sampleCover,
       seed: 77,
       brightness: 0.72,
       reducedFlash: false,
+      visualProfile: 'electronic_cyber',
       onPicture: (name) => {
-        if (name !== 'colors') res(name);
+        if (name === 'jacket') res(name);
       },
     });
   });
-  await Promise.race([blurLoaded, new Promise<string>((r) => setTimeout(() => r('timeout'), 4000))]);
-  const artStage = { ...restState(), backdrop: 'drift' as const, backdropFrom: 'drift' as const, glow: 0.55, pulse: 0.25 };
-  const blurSnap = renderState(artCtx.tr, artCtx.canvas, artStage, makeAudio(0.45, 0), grooveDir, notes, false, true, 1.0, true, null, {
-    noteDensity: 0.5,
-    beatPulse: 0.2,
-    t0: 8000,
-    frames: 4,
-  });
-  const blurredJacketSharpness =
-    (meanEdgeSharpness(blurSnap.pixels, 40, 120, 340, 620) + meanEdgeSharpness(blurSnap.pixels, 940, 120, 1240, 620)) * 0.5;
+  const ez2onPictureKind = await Promise.race([jacketLoaded, new Promise<string>((r) => setTimeout(() => r('timeout'), 4000))]);
 
-  const aiLoaded = new Promise<string>((res) => {
-    artCtx.tr.setBackdrop({
-      coverUrl: sampleCover,
-      artworkUrl: crispArtUrl,
-      seed: 77,
-      brightness: 0.72,
-      reducedFlash: false,
-      onPicture: (name) => {
-        if (name === 'ai-artwork') res(name);
-      },
-    });
-  });
-  const aiArtworkPictureKind = await Promise.race([aiLoaded, new Promise<string>((r) => setTimeout(() => r('timeout'), 4000))]);
-  const aiSnap = renderState(artCtx.tr, artCtx.canvas, artStage, makeAudio(0.45, 0), grooveDir, notes, false, true, 1.25, true, null, {
-    noteDensity: 0.65,
-    beatPulse: 0.3,
-    t0: 9000,
-    frames: 10,
-  });
-  const aiArtworkSharpness =
-    (meanEdgeSharpness(aiSnap.pixels, 40, 120, 340, 620) + meanEdgeSharpness(aiSnap.pixels, 940, 120, 1240, 620)) * 0.5;
-  const aiOuterC = noteContrastInBand(aiSnap.pixels, noteBare.pixels, emptyBare.pixels, 400, 535);
-  const aiInnerC = noteContrastInBand(aiSnap.pixels, noteBare.pixels, emptyBare.pixels, 535, 640);
+  const classicalDir: StageDirective = { ...restStageDirective(), visualProfile: 'classical', warpIntensity: 0.85 };
+  const electronicDir: StageDirective = { ...restStageDirective(), visualProfile: 'electronic_cyber', warpIntensity: 0.85 };
+  const wingSharpness = (buf: Uint8ClampedArray) =>
+    (meanEdgeSharpness(buf, 40, 100, 340, 620) + meanEdgeSharpness(buf, 940, 100, 1240, 620)) * 0.5;
 
-  // P1 spin regression: drive full 0° -> 360° -> 0° spin on AI artwork (stageArena=false isolates pure backdrop)
-  // Verify spin-end transition produces zero 126°->0° snap jump and extreme lean clamps strictly at ±3°.
-  const renderSpinPose = (rollDeg: number, spinDeg: number, tMs: number, moving = true) =>
-    renderState(
-      artCtx.tr,
-      artCtx.canvas,
-      { ...artStage, roll: rollDeg, spin: spinDeg, pulse: 0, zoom: 0 },
-      null,
-      null,
-      [],
-      false,
-      false,
-      1.0,
-      true,
-      null,
-      { t0: tMs, frames: 1, moving },
-    );
-  const spinAt0 = renderSpinPose(0, 0, 10_000);
-  const spinAt180 = renderSpinPose(180, 180, 10_016);
-  const spinAt350 = renderSpinPose(350, 350, 10_032);
-  const spinAt355 = renderSpinPose(355, 355, 10_048);
-  const spinEndAt0 = renderSpinPose(0, 0, 10_064);
-  const leanAt18 = renderSpinPose(18, 0, 10_080, false);
-  const leanAt45 = renderSpinPose(45, 0, 10_096, false);
-  const aiSpinNormalChangedPx = countOuterChanged(spinAt350.pixels, spinAt355.pixels);
-  const aiSpinEndChangedPx = countOuterChanged(spinAt355.pixels, spinEndAt0.pixels);
-  const aiSpinPeakDriftPx = countOuterChanged(spinAt0.pixels, spinAt180.pixels);
-  const aiLeanClampDiffPx = countOuterChanged(leanAt18.pixels, leanAt45.pixels);
-  artCtx.tr.dispose();
+  const driftClassicalSnap = renderState(
+    mvCtx.tr,
+    mvCtx.canvas,
+    { ...restState(), backdrop: 'drift', backdropFrom: 'drift', glow: 0.62, pulse: 0.25, lines: 0.4 },
+    makeAudio(0.45, 0),
+    classicalDir,
+    notes,
+    false,
+    true,
+    1.25,
+    true,
+    null,
+    { noteDensity: 0.55, beatPulse: 0.25, t0: 8000, frames: 6 },
+  );
+  const prismSnap = renderState(
+    mvCtx.tr,
+    mvCtx.canvas,
+    { ...restState(), backdrop: 'prism', backdropFrom: 'prism', glow: 0.72, pulse: 0.45, lines: 0.65 },
+    makeAudio(0.65, 0.4),
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.4,
+    true,
+    null,
+    { noteDensity: 0.75, beatPulse: 0.4, t0: 8500, frames: 6 },
+  );
+  const kaleidoSnap = renderState(
+    mvCtx.tr,
+    mvCtx.canvas,
+    { ...restState(), backdrop: 'kaleido', backdropFrom: 'kaleido', glow: 0.72, pulse: 0.45, lines: 0.65 },
+    makeAudio(0.65, 0.4),
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.4,
+    true,
+    null,
+    { noteDensity: 0.75, beatPulse: 0.4, t0: 9000, frames: 6 },
+  );
+  const tunnelSnap = renderState(
+    mvCtx.tr,
+    mvCtx.canvas,
+    { ...restState(), backdrop: 'tunnel', backdropFrom: 'tunnel', backdropVariant: 1, backdropFromVariant: 1, glow: 0.78, pulse: 0.5, lines: 0.85 },
+    makeAudio(0.75, 0.5),
+    electronicDir,
+    notes,
+    false,
+    true,
+    1.6,
+    true,
+    null,
+    { noteDensity: 0.85, beatPulse: 0.5, t0: 9500, frames: 6 },
+  );
+
+  const ez2onDriftSharpness = wingSharpness(driftClassicalSnap.pixels);
+  const ez2onPrismSharpness = wingSharpness(prismSnap.pixels);
+  const ez2onKaleidoSharpness = wingSharpness(kaleidoSnap.pixels);
+  const ez2onTunnelSharpness = wingSharpness(tunnelSnap.pixels);
+  const ez2onOuterC = noteContrastInBand(prismSnap.pixels, noteBare.pixels, emptyBare.pixels, 400, 535);
+  const ez2onInnerC = noteContrastInBand(prismSnap.pixels, noteBare.pixels, emptyBare.pixels, 535, 640);
+  mvCtx.tr.dispose();
 
   return {
     idleActive,
@@ -706,31 +677,38 @@ export async function runCyberStageProbe(): Promise<CyberStageProbeResult> {
     denseOuterLum,
     speed1VelocityScale,
     speed2VelocityScale,
-    aiArtworkPictureKind,
-    aiArtworkSharpness,
-    blurredJacketSharpness,
-    aiArtworkOuterNoteContrast: aiOuterC.stageRatio,
-    aiArtworkInnerNoteContrast: aiInnerC.stageRatio,
-    aiSpinNormalChangedPx,
-    aiSpinEndChangedPx,
-    aiSpinPeakDriftPx,
-    aiLeanClampDiffPx,
+    ez2onPictureKind,
+    ez2onDriftSharpness,
+    ez2onPrismSharpness,
+    ez2onKaleidoSharpness,
+    ez2onTunnelSharpness,
+    ez2onOuterNoteContrast: ez2onOuterC.stageRatio,
+    ez2onInnerNoteContrast: ez2onInnerC.stageRatio,
+    classicalWarpIntensity: driftClassicalSnap.stats.warpIntensity,
+    classicalSlipstreamIntensity: driftClassicalSnap.stats.slipstreamIntensity,
+    electronicWarpIntensity: tunnelSnap.stats.warpIntensity,
+    electronicSlipstreamIntensity: tunnelSnap.stats.slipstreamIntensity,
     groovePng: quiet.png,
     peakPng: loud.png,
     buildWarpPng: build.png,
     reducedPng: rfSnap.png,
+    railIdlePng: railBefore.png,
     railRipplePng: railAfter.png,
     sparseDensityPng: sparseSnap.png,
     denseDensityPng: denseSnap.png,
-    aiArtworkPng: aiSnap.png,
+    ez2onDriftClassicalPng: driftClassicalSnap.png,
+    ez2onPrismPng: prismSnap.png,
+    ez2onKaleidoPng: kaleidoSnap.png,
+    ez2onTunnelPng: tunnelSnap.png,
   };
 }
 
 export interface StageVelocityWcagCase {
   name: string;
   scene: 'drift' | 'kaleido' | 'tunnel' | 'prism';
-  cover: 'house' | 'jacket' | 'ai-artwork';
+  cover: 'colors' | 'jacket';
   jacket?: 'mixed' | 'checker';
+  visualProfile?: VisualProfile;
   brightness: number;
   stageSpeed: number;
   fever: number;
@@ -790,8 +768,9 @@ function highContrastJacketUrl(style: 'mixed' | 'checker'): string {
 export interface StageVelocityWcagConfig {
   name: string;
   scene: 'drift' | 'kaleido' | 'tunnel' | 'prism';
-  cover: 'house' | 'jacket' | 'ai-artwork';
+  cover: 'colors' | 'jacket';
   jacket?: 'mixed' | 'checker';
+  visualProfile?: VisualProfile;
   brightness: number;
   stageSpeed: number;
   bpm?: number;
@@ -805,55 +784,6 @@ export interface StageVelocityWcagConfig {
   drop?: boolean;
   /** Full 360° lane spin at t=1.3s over 0.85 bar. */
   spin?: boolean;
-}
-
-/** Bright, high-detail 1920x1080 architectural + op-art test artwork for realistic WCAG stress measurement. */
-function brightDetailedArtworkUrl(): string {
-  const c = drawingCanvas();
-  c.width = 1920;
-  c.height = 1080;
-  const g = context2d(c);
-  const bg = g.createLinearGradient(0, 0, 0, 1080);
-  bg.addColorStop(0, '#102246');
-  bg.addColorStop(0.55, '#2b1e58');
-  bg.addColorStop(1, '#121832');
-  g.fillStyle = bg;
-  g.fillRect(0, 0, 1920, 1080);
-  // Bright luminous high-detail skyline + fine glowing window grids on both outer wings
-  for (const side of [-1, 1] as const) {
-    for (let i = 0; i < 10; i++) {
-      const w = 64 + ((i * 23) % 44);
-      const h = 420 + ((i * 107) % 520);
-      const x = side < 0 ? 12 + i * 68 : 1920 - 12 - i * 68 - w;
-      const y = 1080 - h;
-      g.fillStyle = i % 2 === 0 ? '#233b6e' : '#3a2468';
-      g.fillRect(x, y, w, h);
-      g.strokeStyle = i % 2 === 0 ? '#7ef4ff' : '#ff8be8';
-      g.lineWidth = 4;
-      g.strokeRect(x + 2, y + 2, w - 4, h - 4);
-      for (let wy = y + 18; wy < 1050; wy += 18) {
-        g.fillStyle = (wy / 18 + i) % 2 === 0 ? '#ffffff' : '#6af0ff';
-        g.fillRect(x + 8, wy, w - 16, 7);
-      }
-    }
-  }
-  // Luminous crystal facets in upper wings
-  for (const [cx, cy, col] of [
-    [260, 220, '#8ff7ff'],
-    [1660, 220, '#ff8ce6'],
-    [460, 320, '#ffe875'],
-    [1460, 320, '#8ff7ff'],
-  ] as const) {
-    g.fillStyle = col;
-    g.beginPath();
-    g.moveTo(cx, cy - 110);
-    g.lineTo(cx + 85, cy);
-    g.lineTo(cx, cy + 110);
-    g.lineTo(cx - 85, cy);
-    g.closePath();
-    g.fill();
-  }
-  return c.toDataURL('image/png');
 }
 
 const outCubic = (x: number) => 1 - (1 - Math.min(1, Math.max(0, x))) ** 3;
@@ -874,9 +804,10 @@ export const DEFAULT_BRIGHTNESS_WCAG_CONFIGS: readonly StageVelocityWcagConfig[]
     peakCamera: true,
   },
   {
-    name: 'ai-artwork-b1-peak-180bpm',
-    scene: 'tunnel',
-    cover: 'ai-artwork',
+    name: 'prism-checker-b1-peak-180bpm',
+    scene: 'prism',
+    cover: 'jacket',
+    jacket: 'checker',
     brightness: 1.0,
     stageSpeed: 2.5,
     bpm: 180,
@@ -885,14 +816,13 @@ export const DEFAULT_BRIGHTNESS_WCAG_CONFIGS: readonly StageVelocityWcagConfig[]
     peakCamera: true,
   },
   {
-    name: 'ai-artwork-b1-drop-spin',
-    scene: 'tunnel',
-    cover: 'ai-artwork',
+    name: 'drift-classical-checker-b1-s25',
+    scene: 'drift',
+    cover: 'jacket',
+    jacket: 'checker',
+    visualProfile: 'classical',
     brightness: 1.0,
     stageSpeed: 2.5,
-    peakCamera: true,
-    drop: true,
-    spin: true,
   },
   { name: 'rf-tun-checker-b035-s25', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5, reducedFlash: true },
   { name: 'tun-checker-b035-s25-x5', scene: 'tunnel', cover: 'jacket', jacket: 'checker', brightness: 0.35, stageSpeed: 2.5, fever: 5 },
@@ -952,7 +882,6 @@ export async function runDefaultBrightnessWcagGate(
   const barTimes = tempo.barLines(60_000);
   const mixedUrl = highContrastJacketUrl('mixed');
   const checkerUrl = highContrastJacketUrl('checker');
-  const crispArtUrl = brightDetailedArtworkUrl();
 
   const out = drawingCanvas();
   out.width = W;
@@ -997,23 +926,21 @@ export async function runDefaultBrightnessWcagGate(
       laneColors: laneColorsFor(BASE_SKIN, mode),
     });
 
+    const visualProfile: VisualProfile = cfg.visualProfile ?? 'electronic_cyber';
     const loaded = new Promise<string>((res) => {
       tr.setBackdrop({
-        coverUrl: cfg.cover === 'jacket' ? (cfg.jacket === 'checker' ? checkerUrl : mixedUrl) : cfg.cover === 'ai-artwork' ? mixedUrl : null,
-        artworkUrl: cfg.cover === 'ai-artwork' ? crispArtUrl : null,
+        coverUrl: cfg.cover === 'jacket' ? (cfg.jacket === 'checker' ? checkerUrl : mixedUrl) : null,
         seed: 42,
         brightness: cfg.brightness,
         reducedFlash,
         still,
+        visualProfile,
         onPicture: (name) => {
-          if (cfg.cover === 'ai-artwork') {
-            if (name === 'ai-artwork') res(name);
-          } else if (name !== 'colors') {
-            res(name);
-          }
+          if (cfg.cover === 'colors' || name !== 'colors') res(name);
         },
       });
     });
+    const cfgDir: StageDirective = { ...restStageDirective(), visualProfile };
     tr.resize(W, H);
     attachVfx(tr);
     await Promise.race([loaded, new Promise<string>((r) => setTimeout(() => r('timeout'), 5000))]);
@@ -1113,6 +1040,7 @@ export async function runDefaultBrightnessWcagGate(
             washColor: [0.22, 0.89, 1] as const,
             moving: true,
             audio,
+            directive: cfgDir,
             stageArena: true,
             stageFxEnabled: true,
             stageSpeed: cfg.stageSpeed,
@@ -1219,6 +1147,7 @@ export async function runDefaultBrightnessWcagGate(
       scene: cfg.scene,
       cover: cfg.cover,
       jacket: cfg.jacket,
+      visualProfile,
       brightness: cfg.brightness,
       stageSpeed: cfg.stageSpeed,
       fever,

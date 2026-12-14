@@ -1,6 +1,17 @@
 import type { Chart } from '../engine/types';
 import { seedOf } from './show';
 import type { SceneKind } from './structure';
+import {
+  VISUAL_PROFILES,
+  VISUAL_PROFILE_SPECS,
+  classifyVisualProfileFromTag,
+  fallbackVisualProfile,
+  isVisualProfile,
+  type VisualProfile,
+} from './visualProfile';
+
+export { VISUAL_PROFILES, VISUAL_PROFILE_SPECS, classifyVisualProfileFromTag, fallbackVisualProfile, isVisualProfile };
+export type { VisualProfile };
 
 /**
  * Per-song AI Stage Director script schema, sanitizer, deterministic offline generator,
@@ -56,6 +67,7 @@ export interface StageScript {
   version: number;
   source: 'gemini' | 'fallback';
   model: string;
+  visualProfile: VisualProfile;
   mood: StageMood;
   architecture: StageArchitecture;
   palette: StageScriptPalette;
@@ -68,6 +80,7 @@ export interface StageScript {
 
 /** Per-frame sampled lighting directive consumed by `CyberStage3D` (zero allocation). */
 export interface StageDirective {
+  visualProfile: VisualProfile;
   architecture: StageArchitecture;
   laserPattern: LaserPattern;
   spotlightMood: SpotlightMood;
@@ -199,13 +212,17 @@ function sectionPresetForLabel(label: string, energy: number): Omit<StageScriptS
 export function fallbackStageScript(
   songKey: string,
   chart: Pick<Chart, 'timing' | 'sections'>,
+  profileHint?: { visualProfile?: string | null; genre?: string | null },
 ): StageScript {
   const seed = seedOf(songKey || 'grg');
   const bpm = chart.timing.tempoMap[0]?.bpm ?? 128;
+  const visualProfile = fallbackVisualProfile(profileHint?.visualProfile, profileHint?.genre, bpm);
 
-  // Choose mood deterministically from musical tempo + song seed
+  // Choose mood deterministically from musical profile + tempo + song seed
   let mood: StageMood;
-  if (bpm >= 170) mood = seed % 2 === 0 ? 'crimson-overdrive' : 'cyber-surge';
+  if (visualProfile === 'classical') mood = 'stellar-drift';
+  else if (visualProfile === 'jazz_lounge') mood = seed % 2 === 0 ? 'obsidian-pulse' : 'stellar-drift';
+  else if (bpm >= 170) mood = seed % 2 === 0 ? 'crimson-overdrive' : 'cyber-surge';
   else if (bpm >= 140) mood = seed % 2 === 0 ? 'cyber-surge' : 'neon-euphoria';
   else if (bpm <= 108) mood = seed % 2 === 0 ? 'stellar-drift' : 'obsidian-pulse';
   else mood = STAGE_MOODS[seed % STAGE_MOODS.length];
@@ -219,6 +236,14 @@ export function fallbackStageScript(
       ? rawSections.map((sec, i) => {
           const energy = clamp(sec.energy ?? 0.6, 0, 1);
           const p = sectionPresetForLabel(sec.label ?? 'verse', energy);
+          if (visualProfile === 'classical') {
+            p.warpIntensity = Math.min(0.22, p.warpIntensity * 0.35);
+            p.gateSpeed = Math.min(0.85, p.gateSpeed * 0.65);
+            p.spotlightMood = 'ambient';
+          } else if (visualProfile === 'jazz_lounge') {
+            p.warpIntensity = Math.min(0.45, p.warpIntensity * 0.6);
+            p.gateSpeed = Math.min(1.1, p.gateSpeed * 0.8);
+          }
           const nextStart = rawSections[i + 1]?.startBeat;
           const endBeat = sec.endBeat ?? nextStart ?? 99999;
           return {
@@ -233,10 +258,10 @@ export function fallbackStageScript(
             startBeat: 0,
             endBeat: 99999,
             label: 'groove',
-            laserIntensity: 0.6,
-            gateSpeed: 1.0,
-            warpIntensity: 0.3,
-            spotlightMood: 'sweep',
+            laserIntensity: visualProfile === 'classical' ? 0.35 : 0.6,
+            gateSpeed: visualProfile === 'classical' ? 0.65 : 1.0,
+            warpIntensity: visualProfile === 'classical' ? 0.12 : 0.3,
+            spotlightMood: visualProfile === 'classical' ? 'ambient' : 'sweep',
             hueShift: 0,
           },
         ];
@@ -245,13 +270,14 @@ export function fallbackStageScript(
     version: STAGE_SCRIPT_VERSION,
     source: 'fallback',
     model: 'offline-deterministic',
+    visualProfile,
     mood,
     architecture: arch,
     palette: { ...preset.palette },
     laserPattern: preset.laserPattern,
-    gateDensity: bpm >= 150 ? 0.92 : 0.78,
-    warpBias: bpm >= 150 ? 0.92 : 0.75,
-    eqSensitivity: 1.0,
+    gateDensity: visualProfile === 'classical' ? 0.45 : visualProfile === 'jazz_lounge' ? 0.62 : bpm >= 150 ? 0.92 : 0.78,
+    warpBias: visualProfile === 'classical' ? 0.25 : visualProfile === 'jazz_lounge' ? 0.52 : bpm >= 150 ? 0.92 : 0.75,
+    eqSensitivity: visualProfile === 'classical' ? 0.68 : visualProfile === 'jazz_lounge' ? 0.85 : 1.0,
     sections,
   };
 }
@@ -266,6 +292,7 @@ export function sanitizeStageScript(raw: unknown, fallback: StageScript): StageS
   const mood = pickEnum(r.mood, STAGE_MOODS, fallback.mood);
   const architecture = pickEnum(r.architecture, STAGE_ARCHITECTURES, fallback.architecture);
   const laserPattern = pickEnum(r.laserPattern, LASER_PATTERNS, fallback.laserPattern);
+  const visualProfile = pickEnum(r.visualProfile, VISUAL_PROFILES, fallback.visualProfile);
 
   const palRaw = (r.palette && typeof r.palette === 'object' ? r.palette : {}) as Record<string, unknown>;
   const palette: StageScriptPalette = {
@@ -299,6 +326,7 @@ export function sanitizeStageScript(raw: unknown, fallback: StageScript): StageS
     version: STAGE_SCRIPT_VERSION,
     source: r.source === 'gemini' ? 'gemini' : 'fallback',
     model: typeof r.model === 'string' && r.model.trim() ? r.model.trim().slice(0, 64) : fallback.model,
+    visualProfile,
     mood,
     architecture,
     palette,
@@ -312,6 +340,7 @@ export function sanitizeStageScript(raw: unknown, fallback: StageScript): StageS
 
 export function restStageDirective(): StageDirective {
   return {
+    visualProfile: 'electronic_cyber',
     architecture: 'cyber-cathedral',
     laserPattern: 'sweep',
     spotlightMood: 'sweep',
@@ -337,6 +366,7 @@ export function sampleStageScript(
   sceneKind: SceneKind | '',
   out: StageDirective,
 ): StageDirective {
+  out.visualProfile = script.visualProfile;
   out.architecture = script.architecture;
   out.laserPattern = script.laserPattern;
   out.gateDensity = script.gateDensity;

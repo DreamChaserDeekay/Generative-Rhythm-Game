@@ -1,6 +1,5 @@
 import { context2d, paintCanvas, type PaintCanvas } from '../render/paintCanvas';
 import { filterSat } from './layers';
-import { housePicture } from './housePictures';
 import { cssColor, paletteOf, seededPalette, turnHue, type Palette } from './palette';
 import type { StageState } from './sample';
 import { BACKDROPS } from './show';
@@ -11,10 +10,9 @@ import { BACKDROPS } from './show';
  * with the music: it flows at the pace the show sets, beats with the beat, dims for a breath before a drop,
  * leans a little with the lane. A drop throws light out of the lane's far end, along the lane's own lines
  * (the backdrop is drawn round that point, so the light sits with the lane however the camera has it).
- * A song with no jacket has one of the stage's house pictures in its place (housePictures.ts), its colours turned
- * by the song's number: "the jacket" below is that picture then. So has one whose jacket does not load. The turn is
- * the graphics card's (uPicTurn: the picture is handed over as it is, and each reading of it is turned), not a
- * pass over the picture's pixels as the play starts.
+ * A song with no jacket (or whose jacket fails to load) keeps its deterministic dark seeded-palette
+ * gradient ('colors'). The turn is the graphics card's (uPicTurn: the picture is handed over as it is,
+ * and each reading of it is turned), not a pass over the picture's pixels as the play starts.
  *
  *   drift    the jacket's colours as a soft field, flowing slowly, two slow lights in the song's colours
  *   kaleido  the jacket folded round the lane's far end, turning
@@ -34,7 +32,7 @@ import { BACKDROPS } from './show';
  * picture drawn by the processor halves the lane's frames however small it is): `ok` is false from the start.
  */
 export interface BackdropOptions {
-  /** The jacket (null: the song has none: one of the stage's house pictures stands in, by the song's number). */
+  /** The jacket (null: stays on deterministic seeded-palette gradient). */
   coverUrl: string | null;
   /** The song's number: its colours where the jacket gives none, and where its backdrop starts. */
   seed: number;
@@ -167,9 +165,30 @@ uniform float uPicTurn;
 
 const float PI = 3.14159265;
 
-float hash(float n) { return fract(sin(n * 127.1 + uSeed) * 43758.5453); }
-// a colour of the picture with its hue turned uPicTurn of the way round, as bright and as vivid as it was (a
-// house picture's colours are turned by its song: palette.ts turnHue is the same turn, for the song's colours)
+float hash(float n) { return fract(sin(n * 127.1 + uSeed * 31.7) * 43758.5453); }
+vec2 hash22(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx + uSeed * 13.7) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+float aaLine(float d, float halfWidth) {
+  float w = max(fwidth(d), 0.0012);
+  return 1.0 - smoothstep(halfWidth - w, halfWidth + w, abs(d));
+}
+float sdHex(vec2 p, float r) {
+  const vec3 k = vec3(-0.866025404, 0.5, 0.577350269);
+  p = abs(p);
+  p -= 2.0 * min(dot(k.xy, p), 0.0) * k.xy;
+  p -= vec2(clamp(p.x, -k.z * r, k.z * r), r);
+  return length(p) * sign(p.y);
+}
+float sdPolygon(vec2 p, float sides, float radius, float rot) {
+  float a = atan(p.y, p.x) + rot;
+  float seg = 2.0 * PI / sides;
+  float d = cos(floor(0.5 + a / seg) * seg - a) * length(p);
+  return d - radius;
+}
+// a colour of the picture with its hue turned uPicTurn of the way round, as bright and as vivid as it was
 vec3 turned(vec3 c) {
   if (uPicTurn == 0.0) return c;
   vec4 k = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
@@ -181,35 +200,56 @@ vec3 turned(vec3 c) {
   vec3 rgb = clamp(abs(fract(h + uPicTurn + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
   return q.x * mix(vec3(1.0), rgb, s);
 }
-// (the picture is read at a blur given outright: no edge of a fold or of the tunnel's seam is drawn as a line)
+// (all reads route through pic() for consistent hue turn and explicit LOD control)
 vec3 pic(vec2 uv, float lod) { return turned(textureLod(uTex, uv, lod).rgb); }
 
 vec3 drift(vec2 p, float t) {
-  vec2 q = p * 0.28;
-  q += 0.16 * vec2(sin(q.y * 2.3 + t * 0.21), cos(q.x * 2.1 - t * 0.17));
-  q += 0.07 * vec2(sin(q.y * 5.1 - t * 0.13 + 1.7), cos(q.x * 4.7 + t * 0.19 + 0.4));
-  vec3 c = pic(q + 0.5 + vec2(t * 0.008, 0.0), 5.4);
-  vec2 a = vec2(0.9 * sin(t * 0.11 + 1.0), 0.45 * cos(t * 0.13));
-  vec2 b = vec2(0.9 * sin(t * 0.09 + 3.0), 0.45 * cos(t * 0.07 + 2.0));
-  c += uColA * 0.22 * exp(-2.2 * dot(p - a, p - a));
-  c += uColB * 0.18 * exp(-2.6 * dot(p - b, p - b));
+  float hiBright = smoothstep(0.72, 1.0, uBright);
+  vec2 q = p * 0.26;
+  q += 0.12 * vec2(sin(q.y * 2.1 + t * 0.16), cos(q.x * 1.9 - t * 0.13));
+  vec3 c = pic(q + 0.5 + vec2(t * 0.005, 0.0), 4.6 + 0.8 * hiBright) * 0.84;
+  vec2 a = vec2(0.85 * sin(t * 0.09 + 1.0), 0.42 * cos(t * 0.11));
+  vec2 b = vec2(0.85 * sin(t * 0.07 + 3.0), 0.42 * cos(t * 0.06 + 2.0));
+  c += uColA * 0.20 * exp(-2.2 * dot(p - a, p - a));
+  c += uColB * 0.18 * exp(-2.5 * dot(p - b, p - b));
+  float wingMask = smoothstep(0.10, 0.58, abs(p.x));
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    float ph = fi * 2.15 + uSeed * 6.283;
+    float yRibbon = (fi - 1.0) * 0.24 + 0.15 * sin(p.x * (1.75 + 0.42 * fi) + t * (0.14 + 0.035 * fi) + ph);
+    float d = p.y - yRibbon;
+    c += mix(uColA, uColC, 0.52) * (exp(-abs(d) * (8.5 + 2.5 * fi)) * 0.14 + aaLine(d, 0.0020) * (0.20 + 0.30 * wingMask) * (1.0 - 0.55 * hiBright));
+  }
+  vec2 bp = p * 2.25 + vec2(t * 0.018, -t * 0.034);
+  vec2 id = floor(bp);
+  vec2 local = fract(bp) - 0.5;
+  vec2 rnd = hash22(id);
+  if (rnd.x > 0.46) {
+    float hd = sdHex(local - (rnd - 0.5) * 0.42, mix(0.11, 0.22, rnd.y));
+    float fill = (1.0 - smoothstep(-0.012, 0.014, hd)) * 0.18;
+    float rim = aaLine(hd, 0.0065) * 0.42 * (1.0 - 0.55 * hiBright);
+    c += mix(uColC, vec3(1.0), 0.35) * (fill + rim) * (0.45 + 0.55 * wingMask);
+  }
   return c;
 }
 
 vec3 kaleido(vec2 p, float t, float v) {
-  float n = 5.0 + 2.0 * mod(v, 3.0);
+  float n = 6.0 + 2.0 * mod(v, 2.0);
   float r = length(p);
-  float a = atan(p.y, p.x) + t * 0.045 * (mod(v, 2.0) < 0.5 ? 1.0 : -1.0);
+  float spinDir = mod(v, 2.0) < 0.5 ? 1.0 : -1.0;
+  float aRaw = atan(p.y, p.x);
+  float a = aRaw + t * 0.036 * spinDir;
   float seg = PI / n;
   a = abs(mod(a, 2.0 * seg) - seg);
   vec2 q = r * vec2(cos(a), sin(a));
-  q = q * (0.42 + 0.03 * sin(t * 0.23)) + vec2(0.37 + t * 0.012, 0.21 + t * 0.008);
+  q = q * (0.42 + 0.025 * sin(t * 0.20)) + vec2(0.37 + t * 0.010, 0.21 + t * 0.006);
   float hiBright = smoothstep(0.72, 1.0, uBright);
-  vec3 c = pic(q, 2.2 + 2.2 * smoothstep(0.25, 1.45, r) + 2.4 * hiBright);
-  // Subtle thin concentric orbital wave (replaces radial center-spoke fold lines)
-  float orb = pow(0.5 + 0.5 * sin(r * 11.5 - t * mix(2.6, 1.6, hiBright)), 26.0) * smoothstep(0.10, 0.35, r) * smoothstep(0.95, 0.40, r) * (1.0 - hiBright);
-  c += uColC * 0.14 * orb;
-  c *= 0.55 + 0.45 * smoothstep(0.0, 0.25, r);
+  vec3 c = pic(q, 2.0 + 2.0 * smoothstep(0.25, 1.45, r) + 2.4 * hiBright);
+  float dPoly1 = sdPolygon(p, n, 0.34, t * 0.06 * spinDir);
+  float dPoly2 = sdPolygon(p, n, 0.62, -t * 0.045 * spinDir + PI / n);
+  float polyLine = aaLine(dPoly1, 0.0026) * 0.45 + aaLine(dPoly2, 0.0024) * 0.38;
+  c += mix(uColC, vec3(1.0), 0.35) * polyLine * (1.0 - 0.6 * hiBright);
+  c *= 0.55 + 0.45 * smoothstep(0.0, 0.24, r);
   return c;
 }
 
@@ -217,45 +257,55 @@ vec3 tunnel(vec2 p, float t, float v) {
   float kind = mod(v, 3.0);
   float sides = kind < 0.5 ? 0.0 : (kind < 1.5 ? 6.0 : 4.0);
   float a = atan(p.y, p.x);
-  float r = length(p);
+  float rEuclid = max(length(p), 1e-3);
+  float rPoly = rEuclid;
   if (sides > 0.5) {
     float seg = 2.0 * PI / sides;
-    float k = mod(a + t * 0.03, seg) - seg * 0.5;
-    r *= cos(k) / cos(seg * 0.5);
+    float k = mod(a + t * 0.028, seg) - seg * 0.5;
+    rPoly = max(rEuclid * cos(k) / cos(seg * 0.5), 1e-3);
   }
-  r = max(r, 1e-3);
-  float depth = 0.3 / r;
-  // WCAG 2.3.1 safety margin: constant develop scroll cadence (0.22 / 0.12) & +1.0 mip compensation for 1024px texture
+  float depth = 0.3 / rEuclid;
+  float polyDepth = 0.3 / rPoly;
+  // WCAG 2.3.1 safety margin: constant develop scroll cadence (0.22 / 0.12) & uniform Euclidean mip LOD
   float hiBright = smoothstep(0.72, 1.0, uBright);
   vec2 uv = vec2(a / PI, depth * 0.35 + t * mix(0.22, 0.12, hiBright));
-  vec3 c = pic(uv, 2.1 + 1.6 * log2(1.0 + depth) + 2.8 * hiBright);
-  float fog = smoothstep(0.04, 0.56, r);
+  vec3 c = pic(uv, 3.25 + 1.6 * log2(1.0 + depth) + 2.2 * hiBright);
+  float fog = smoothstep(0.04, 0.56, rEuclid);
   c *= fog;
-  // Crisp thin expanding rings coming up the tunnel
-  float ringMask = smoothstep(0.06, 0.24, r) * smoothstep(1.20, 0.50, r);
-  float ring = pow(0.5 + 0.5 * sin(depth * 7.0 - t * mix(4.0, 2.0, hiBright)), 22.0) * ringMask * mix(1.0, 0.18, hiBright);
-  c += uColC * ring * 0.36 * fog * (0.55 + uPulse);
-  c += mix(uColA, vec3(1.0), 0.45) * exp(-r * 8.5) * (0.4 + 0.65 * uPulse);
+  // Crisp native 1080p polygonal architectural wireframe ribs coming up the tunnel
+  float ringPhase = polyDepth * 7.0 - t * mix(4.0, 2.0, hiBright);
+  float ringMask = smoothstep(0.08, 0.25, rPoly) * smoothstep(0.96, 0.42, rPoly);
+  float ribSin = sin(ringPhase * 0.5);
+  float ribLine = (1.0 - smoothstep(0.0, min(0.11, max(fwidth(ribSin) * 1.35, 0.028)), abs(ribSin))) * ringMask * mix(1.0, 0.18, hiBright);
+  c += mix(uColC, vec3(1.0), 0.24) * ribLine * 0.38 * fog * (0.58 + 0.60 * uPulse);
+  c += mix(uColA, vec3(1.0), 0.45) * exp(-rEuclid * 8.5) * (0.4 + 0.6 * uPulse);
   return c;
 }
 
 vec3 prism(vec2 p, float t, float v) {
-  float slant = mod(v, 2.0) < 0.5 ? 0.42 : -0.42;
-  float x = p.x + p.y * slant;
-  float w = 0.26;
-  float id = floor(x / w);
-  float f = fract(x / w);
-  float h = hash(id);
-  float dir = mod(id, 2.0) < 0.5 ? 1.0 : -1.0;
-  vec2 uv = vec2(p.x * 0.42 + h * 3.7, p.y * 0.42 + dir * t * (0.035 + 0.05 * h)) * (0.8 + 0.5 * h);
   float hiBright = smoothstep(0.72, 1.0, uBright);
-  float pLod = 3.2 + 1.2 * hiBright;
-  float split = 0.002 + 0.006 * uPulse;
+  float slant1 = mod(v, 2.0) < 0.5 ? 0.42 : -0.42;
+  float slant2 = -slant1 * 1.55;
+  float x1 = p.x + p.y * slant1;
+  float id1 = floor(x1 / 0.28);
+  float f1 = fract(x1 / 0.28);
+  float x2 = p.y * 0.82 + p.x * slant2;
+  float id2 = floor(x2 / 0.48);
+  float f2 = fract(x2 / 0.48);
+  float h = hash(id1 * 1.37 + id2 * 19.13);
+  float h2 = hash(id1 * 7.11 - id2 * 5.31);
+  float dir = mod(id1 + id2, 2.0) < 0.5 ? 1.0 : -1.0;
+  vec2 uv = vec2(p.x * 0.44 + 0.5, p.y * 0.44 + 0.5) + vec2((h - 0.5) * 0.42, (h2 - 0.5) * 0.36) + vec2(0.0, dir * t * mix(0.013, 0.006, hiBright) * (0.55 + 0.65 * h));
+  float pLod = 1.65 + 2.15 * hiBright;
+  float dEdge1 = min(f1, 1.0 - f1);
+  float dEdge2 = min(f2, 1.0 - f2);
+  float bevel = min(1.0, aaLine(dEdge1, 0.009) + aaLine(dEdge2, 0.0065) * 0.72);
+  float edgeFade = smoothstep(0.0, 0.032, dEdge1) * smoothstep(0.0, 0.026, dEdge2);
+  float split = (0.0018 + 0.0055 * uPulse) * (0.35 + 0.65 * (1.0 - edgeFade));
   vec3 c = vec3(pic(uv + vec2(split, 0.0), pLod).r, pic(uv, pLod).g, pic(uv - vec2(split, 0.0), pLod).b);
-  float edge = smoothstep(0.0, 0.05, f) * smoothstep(1.0, 0.95, f);
-  c *= 0.5 + 0.5 * edge;
-  c += uColC * (1.0 - edge) * 0.22;
-  c *= 0.65 + 0.55 * h;
+  c *= 0.62 + 0.38 * edgeFade;
+  c *= 0.72 + 0.42 * h;
+  c += mix(uColC, vec3(1.0), 0.42) * bevel * 0.34 * (1.0 - 0.58 * hiBright);
   return c;
 }
 
@@ -415,14 +465,9 @@ export class StageBackdrop {
     this.canvas.addEventListener('webglcontextlost', this.onLost);
     this.canvas.addEventListener('webglcontextrestored', this.onRestored);
     this.setUp();
-    // which picture it is made of (data-picture): the song's colours until one is read, then the jacket or the
-    // house picture's name
+    // which picture it is made of (data-picture): the song's colours until its jacket is read
     this.canvas.dataset.picture = 'colors';
     if (options.coverUrl) this.loadPicture(options.coverUrl, 0, 'jacket');
-    else {
-      const house = housePicture(options.seed);
-      this.loadPicture(house.url, house.turn, house.name);
-    }
   }
 
   /** Whether there is a backdrop to draw (WebGL 2, its program built, and not one that has had to go). */
@@ -511,9 +556,8 @@ export class StageBackdrop {
   }
 
   /**
-   * The picture the backdrop is made of, read from `url`: the jacket, or a house picture with its colours turned
-   * `turn` degrees round (housePictures.ts). `name`: what data-picture says once it is in. A jacket that does not
-   * load (gone, not a picture, or one the page may not read) leaves the song its house picture.
+   * The picture the backdrop is made of, read from `url` (the song's jacket). A jacket that fails to load
+   * or cannot be read keeps the deterministic seeded-palette gradient ('colors').
    */
   private loadPicture(url: string, turn: number, name: string): void {
     const image = new Image();
@@ -521,15 +565,10 @@ export class StageBackdrop {
     // (asked for as a picture the page may read: one from elsewhere that may not be is refused here, not drawn
     // and then refused the graphics card, which would leave the backdrop without a picture)
     image.crossOrigin = 'anonymous';
-    const house = () => {
-      if (this.disposed || name !== 'jacket') return;
-      const picture = housePicture(this.options.seed);
-      this.loadPicture(picture.url, picture.turn, picture.name);
-    };
-    image.onerror = house;
+    image.onerror = () => {};
     image.onload = () => {
       if (this.disposed) return;
-      if (image.naturalWidth === 0 || image.naturalHeight === 0) return house();
+      if (image.naturalWidth === 0 || image.naturalHeight === 0) return;
       // the picture's middle square, and its colours off a small copy of it
       const side = Math.min(image.naturalWidth, image.naturalHeight);
       const sx = (image.naturalWidth - side) / 2;
@@ -543,8 +582,8 @@ export class StageBackdrop {
       try {
         colors = small.getImageData(0, 0, SWATCH_PX, SWATCH_PX).data;
       } catch {
-        // (a picture the page may not read after all: it is not drawn either)
-        return house();
+        // (a picture the page may not read after all: keep seeded colors)
+        return;
       }
       const g = context2d(this.picture);
       g.globalAlpha = 1;

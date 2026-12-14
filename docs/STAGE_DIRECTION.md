@@ -111,7 +111,7 @@
 
 곡의 색(`stage/palette.ts`)은 곡 그림의 주색 · 그와 50° 이상 떨어진 둘째 색 · 강조색입니다. 색이 거의 없는 그림은 곡 번호에서 색을 정합니다.
 
-**재킷이 없는 곡**은 무대 그림 8장(`client/public/backdrops/`: 오로라 · 빛망울 · 크리스털 · 잉크 · 레이저 · 액체 금속 · 성운 · 네온) 중 하나를 재킷 자리에 씁니다(`stage/housePictures.ts`). 곡 번호로 그림을 고르고 색상을 −60° ~ +60°로 돌려, 같은 그림을 쓰는 곡끼리도 다르게 보이고 한 곡은 늘 같게 보입니다. 곡의 색도 그 돌린 그림에서 읽습니다. 그림의 색상은 그릴 때 셰이더가 돌립니다(`uPicTurn`: 그림을 읽는 동안 화면이 멈추지 않음). 재킷을 읽지 못한 곡(주소가 없어졌거나 그림이 아님)도 무대 그림을 씁니다. 그림은 이미지 모델(Gemini)로 만든 추상 그림이고, 프롬프트와 출처는 `assets-src/PROVENANCE.md`, 만드는 도구는 `scripts/assets/make_backdrops.py` · `build_backdrops.py`입니다. 그 전에는 곡 번호 색의 흐린 얼룩으로 그려 어둡고 밋밋했습니다. 배경 캔버스의 `data-picture`가 무엇으로 만들었는지 말합니다(`jacket`, 그림 이름, 읽기 전에는 `colors`).
+**재킷이 없는 곡**(또는 재킷을 읽지 못한 곡)은 기존 사전 생성 추상 배경 8종을 폐기하고, 곡 번호에서 결정론적으로 생성한 어두운 시드 팔레트 그라데이션(`colors`)을 안전 폴백으로 유지합니다. 배경 캔버스의 `data-stage-picture`(또는 `data-picture`)는 재킷 로드 후 `jacket`, 읽기 전/미보유 시 `colors`를 기록합니다.
 
 층은 한 번 만들고 불투명도와 transform만 바꿉니다. 배경은 프레임이 느리면(평균 간격이 28ms와 화면 주기의 1.5배 중 큰 쪽을 2초 넘게 넘으면: 30Hz 화면의 33ms는 느린 것이 아님) 작게 · 드물게 그리고(960px 매 프레임 → 640px 2프레임마다 → 384px 3프레임마다), 가장 작게 그려도 느리면 배경을 끄고 곡 그림의 흐린 정지 장면으로 돌아갑니다(`PaceWatch`, 캔버스의 `data-stage-backdrop`이 `off`). 다음 플레이는 지난 플레이가 끝난 단계보다 한 단계 좋게 시작합니다. **그래픽 카드 없이 그리는 브라우저(SwiftShader 등)에서는 배경을 그리지 않습니다**: 가장 작게 그려도 레인의 프레임이 절반이 되었습니다(이 저장소의 e2e 환경이 그렇습니다). WebGL 2가 없어도 같습니다. 그래픽이 끊겼다 돌아오면 스스로 다시 준비합니다.
 
@@ -219,7 +219,16 @@
 - **무단차 연속 레일 광선 리본 & 키 입력 일렁임 파동 (`cyberStage.ts`, `TrackRenderer.ts`):** 좌우 3분할 단차 EQ 바를 좌·우 각 **단일 연속 풀렝스 리본**(`railRibbons`)으로 통합해 레일 이음매 단차를 `0%`로 없애고, `uBass`/`uMid`/`uHigh` 3대역을 가우시안 연속 가중치로 블렌딩합니다. 키 입력 상승 에지(`drawBeams`) 및 노트 타격(`hitEffect`)마다 `triggerRailKeyPulse()`로 4-슬롯 진행 파동(`uWavePos`/`uWaveAmp`/`uHitPulse`)과 유기적 일렁임 쉬머를 좌우 레일 리본·언더글로우에 전달합니다(`동작 줄이기` 완전 정지, `번쩍임 줄이기` `0.35×`).
 - **FEVER · 콤보 마일스톤 · 판정 글린트 사각형 아티팩트 제거 (`cinematicFx.ts`, `styles.css`):** `MILESTONE_WING_FRAGMENT`를 타원형 셰브론 마스크(`length(ell)`)로 교체하고, `EMBLEM_CREST_FRAGMENT`·`SHOCK_HALO_FRAGMENT`에 원형 쿼드 경계 클램프(`quadClip`)와 노이즈 플로어 컷오프를 적용해 `PlaneGeometry` 사각 윤곽을 완전히 제거했습니다. `.hud-fever-cutin`의 상하 단단한 보더를 페더드 레이저 헤어라인(`::before`/`::after`)으로, `.hud-judge-glint`를 타원형 방사 페더 마스크로 교체했습니다.
 - **음악 밀도·박자 연동 파티클 밀도 & 노트 속도 비례 이동 속도 (`cyberStage.ts`, `PlayController.ts`, `TrackRenderer.ts`):** `PlayController.instantNoteDensity()`(2초 이진탐색 윈도우 NPS)와 비트 위상(`beatPulse`)·FFT 에너지로 `uDensity`를 연속 산출하고, 280개 슬립스트림 파티클(`aMisc.z`)과 144개 워프 스트릭(`aRank`)을 부드러운 `smoothstep` 랭크 게이팅으로 조용한 구간(약 16%)에서 드롭(100%)까지 팝핑 없이 밀도를 조절합니다. 파티클 Z-스크롤 속도는 `stageSpeed = clampHiSpeed(hiSpeed) / 4.0`에 엄격히 선형 비례하며(`번쩍임 줄이기` 시 `<= 1.0` 상한), WCAG 2.3.1 안전 기준을 유지합니다.
-- **재킷 컨셉 기반 AI 고해상도 16:9 무대 배경 (`server/rhythm_server/stage_backdrop_gen.py`, `api/app.py`, `api/library.py`, `client/src/render/stageBackdropPass.ts`):** 곡의 앨범 재킷(`inlineData`)을 참조해 Vertex AI(`gemini-nano-banana-3`) / Gemini API(`gemini-2.5-flash-image`)로 **흐림 없는 신규 `1920×1080` WebP 파노라마 무대 아트워크**를 생성(`GET /api/songs/{id}/stage-backdrop`)하고 곡 디렉터리에 영구 캐싱(`stage_backdrop.webp` + 커버 SHA-256 검증 `stage_backdrop.json`, 커버 교체/삭제 시 자동 무효화)합니다. 클라이언트는 즉시 재킷/하우스 배경으로 시작한 뒤 아트워크 도착 시 450ms 크로스페이드하며, `StageBackdropPass`가 네이티브 `LOD 0.0`(블러 0)으로 샘플링하되 스핀을 제외한 기울임만 ±3° 이내로 제한(`artworkRoll`, `uArtRoll`)하고 모서리 안전 오버스캔(`>= 1.10`)과 박자 줌 제거·중앙 레인 가독성 마스크(`>= 7:1`)를 적용해 180 BPM 피크 카메라·드롭+360° 스핀·밝기 `1.0`에서도 WCAG `<= 1.5회/초` 및 스핀 종료 시 0 튐을 유지합니다(키 미설정·`GRG_STAGE_AI=0`·네트워크/HTTP 예외 시 `204` 무중단 폴백 및 60초 백오프).
+### EZ2ON 네이티브 고해상도 재킷 기반 추상 MV · 장르별 자동 연출 분기 · 레일 일렁임/파티클 강화 (`feat/ez2on-procedural-stage`)
+
+- **단일 정적 AI 배경 & 사전 생성 추상 배경 8종 완전 삭제:** `stage_backdrop_gen.py`·`/api/songs/{id}/stage-backdrop`·`uArtworkTex` 경로와 `client/public/backdrops/*`·`assets-src/backdrops/*`·`housePictures.ts`·`make_backdrops.py`·`build_backdrops.py`를 모두 제거했습니다.
+- **네이티브 1080p/1440p EZ2ON 추상 MV 4장면 업그레이드 (`stageBackdropPass.ts`, `backdrop.ts`):** 앨범 재킷 색감 대기층과 `fwidth()` 안티앨리어싱 기반 네이티브 해상도 프로시저럴 모션 그래픽·저속 선명 재킷 굴절 반사를 결합했습니다:
+  - `drift`(서정/어트모스피어): 실크 광선 커튼 + 2레이어 육각 광학 보케(셀별 재킷 색상 반사) + 외곽 선명 재킷 유리 에코 카드
+  - `prism`(Lepusnette 크리스털 유리 파편): 2축 교차 다이아몬드 유리 패싯 + 저속 선명(`LOD 1.35`) 재킷 굴절 + 1px 스펙큘러 베벨 엣지·외곽 다이아몬드 프레임
+  - `kaleido`(지오메트릭 트랜스): 6/8겹 대칭 재킷 코어 + 역회전 동심 다각형 와이어프레임·코너 노드·분절 궤도 아크(한 점 방사선 0)
+  - `tunnel`(Flow.D 사이버네틱 터널): WCAG 안전 고정 스크롤(`0.22/0.12`) 벽면 + `fwidth` 네이티브 1080p 다각형 건축 리브·분절 회로 아크·코너 노드 글린트
+- **오프라인 장르/무드 자동 연출 분기 (`audio_io.py`, `library.py`, `jobs.py`, `stage_director.py`, `visualProfile.ts`, `show.ts`, `director.ts`):** PyAV 오디오 태그(`genre`)와 `analysis.json` 스템 비율·조화도(`harmonic`)·템포 안정성·온셋 밀도로 API 키 없이 100% 오프라인 4종 프로파일(`classical` · `jazz_lounge` · `melodic_pop` · `electronic_cyber`)을 자동 판별합니다. `classical`은 차분한 `drift`(실크·보케) 전용 + 카메라 `0.28×` + 스핀/반전/쉐이크/색수차 완전 비활성화 + 저속 부유 파티클로 정적 몰입감을 보장합니다.
+- **키 입력 레일 일렁임 & 주변 파티클 체감 강화 (`cyberStage.ts`):** 무단차 연속 레일 리본 폭을 `1.24u`로 확장하고, 키 입력마다 판정선에서 외곽으로 부풀어 오르는 액체 파동 윤곽(`contour` 0.18→0.88)과 선명한 파동 크레스트 라인(`crestLine`)·언더글로우 파동 동기화를 추가했습니다. 슬립스트림(360개)·워프 스트릭(180개)의 폭·코멧 헤드·헤일로·게인을 강화해 음 밀도 및 `HI_SPEED` 선형 속도감을 선명히 체감할 수 있으며, 전 16종 60fps WCAG 2.3.1 게이트(`cyberStage.spec.ts`)를 통과합니다.
 
 ## 4. 검사
 

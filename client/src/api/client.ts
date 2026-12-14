@@ -1,7 +1,7 @@
 import type { ReplayData } from '../engine/replay';
 import { keyModes, type JudgementModeId } from '../engine/config';
 import type { Chart, ChartSection, KeyModeId, StemName } from '../engine/types';
-import type { StageScript } from '../stage/aiDirector';
+import type { StageScript, VisualProfile } from '../stage/aiDirector';
 
 export type SongStatus = 'queued' | 'analyzing' | 'ready' | 'error';
 
@@ -127,6 +127,10 @@ export interface Song {
   sections?: SectionEdit[] | null;
   /** File name of the uploaded audio (exports refer to it). */
   originalName?: string;
+  /** Audio metadata genre tag (ID3/Vorbis/MP4), if present. */
+  genre?: string;
+  /** Offline-classified visual mood profile for genre-adaptive stage/backdrop visuals. */
+  visualProfile?: VisualProfile | '';
   records?: ScoreRecord[];
 }
 
@@ -411,8 +415,5 @@ export const api = {
   stemUrl: (id: string, stem: StemName) => `/api/songs/${id}/stems/${stem}`,
   /** The cover of a song (`song.coverAt` keeps a changed one from being shown from the cache). */
   coverUrl: (song: Pick<Song, 'id' | 'coverAt'>) => `/api/songs/${song.id}/cover${song.coverAt ? `?v=${Math.round(song.coverAt * 1000)}` : ''}`,
-  /** AI-generated crisp 16:9 panoramic stage artwork inspired by the song's cover (204 when unavailable). */
-  stageBackdropUrl: (song: Pick<Song, 'id' | 'coverAt'>) =>
-    `/api/songs/${song.id}/stage-backdrop${song.coverAt ? `?v=${Math.round(song.coverAt * 1000)}` : ''}`,
   bgaUrl: (id: string) => `/api/songs/${id}/bga`,
 };
