@@ -832,6 +832,7 @@ class Library:
                 if mode is None:
                     modes[r["judgement_mode"]] = mode = _bests_from(r)
                 _add_play(mode, r, detail)
+                _add_progress(mode, r, detail)
         out: dict[str, list[dict[str, Any]]] = {}
         for rec in best.values():
             out.setdefault(rec["songId"], []).append(rec)
@@ -874,6 +875,25 @@ def _add_play(bests: dict[str, Any], r: sqlite3.Row, detail: dict[str, Any]) -> 
         value = detail.get(key)
         if detail.get("ruleset") == rule and isinstance(value, (int, float)):
             bests[key] = max(bests[key] if bests[key] is not None else 0, int(round(value)))
+
+
+def _add_progress(mode: dict[str, Any], row: sqlite3.Row, detail: dict[str, Any]) -> None:
+    """Compare with the score leader, but remember a clean section even on a lower score."""
+    progress = mode.setdefault("progress", {"tracked": 0, "sectionMin": {}})
+    sections = detail.get("sectionBreaks")
+    if isinstance(sections, dict) and all(type(n) is int and n >= 0 for n in sections.values()):
+        progress["tracked"] += 1
+        minima = progress["sectionMin"]
+        for key, n in sections.items():
+            minima[key] = min(minima.get(key, n), n)
+    else:
+        sections = None
+    if mode["bestScoreId"] == row["id"]:
+        progress.update(bestBreaks=row["breaks"], bestFailedAtMs=detail.get("failedAtMs"))
+        if sections is None:
+            progress.pop("bestSections", None)
+        else:
+            progress["bestSections"] = sections
 
 
 def _detail(text: str | None) -> dict[str, Any]:

@@ -75,6 +75,8 @@ export interface HitRecord {
 export interface JudgeMark {
   noteMs: number;
   percent: number;
+  /** Set on exactly the presses included in the FAST / SLOW totals. */
+  timing?: 'fast' | 'slow';
 }
 
 export interface GradeCount {
@@ -525,7 +527,8 @@ export class GameSession {
     this.sumPercent += percent;
     this.sumWeight += c.weight;
     this.exScore += c.ex;
-    this.judgements.push({ noteMs: kind === 'tail' ? note.endT : note.t, percent: isBreak ? 0 : percent });
+    const mark: JudgeMark = { noteMs: kind === 'tail' ? note.endT : note.t, percent: isBreak ? 0 : percent };
+    this.judgements.push(mark);
     if (isBreak) {
       this.breaks++;
       this.breakTimes.push(timeMs);
@@ -534,8 +537,8 @@ export class GameSession {
       if (errorMs !== null) {
         this.hits.push({ timeMs, errorMs, percent });
         if (percent < this.table.topGrade.percent) {
-          if (errorMs < 0) this.fast++;
-          else this.slow++;
+          mark.timing = errorMs < 0 ? 'fast' : 'slow';
+          this[mark.timing]++;
         }
       }
     }

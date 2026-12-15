@@ -23,3 +23,37 @@ it('limits enhanced movement to requested spectator plays, respecting stage and 
   expect(presentationFor({ ...s, stageFx: 'off' }, auto).spectacle).toBe(false);
   expect(presentationFor({ ...s, reducedFlash: true }, auto).spectacle).toBe(false);
 });
+
+it('uses the chart mode after a reload, without raising a lower beam or brightness preference', () => {
+  const stored = { lastKeyMode: '6K+FX', presentation: { '4K': 'focus', '6K+FX': 'cinema' },
+    cameraFx: 0.8, keyBeamLength: 0.25, bgBrightness: 0.13, errorBar: false, stageFx: 'high' };
+  const s = sanitizeSettings(JSON.parse(JSON.stringify(stored)));
+  const run = presentationFor(s, request);
+  expect(run.particles).toBe('focus');
+  expect(run.settings).toMatchObject({ keyBeamLength: 0.25, bgBrightness: 0.13, cameraFx: 0, hitEffectSize: 'small',
+    errorBar: true, pacemaker: 'BEST', stageFx: 'low' });
+  expect(s).toMatchObject(stored);
+  const six = { ...request, chart: { ...request.chart, meta: { ...request.chart.meta, keyMode: '6K+FX' as const } } };
+  expect(presentationFor(s, six)).toMatchObject({ minimalHud: false, particles: 'concert', spectacle: false });
+  expect(presentationFor(s, { ...six, autoPlay: true }).minimalHud).toBe(true);
+  expect(presentationFor(s, { ...request, autoPlay: true, syncTest: true }).settings).toBe(s);
+});
+
+it('keeps a minimal spectator HUD independent of motion, flash and stage restrictions', () => {
+  const s = sanitizeSettings({ stageFx: 'low', presentation: { '4K': 'cinema' } });
+  const replay = { ...request, replay: {} as NonNullable<PlayRequest['replay']> };
+  for (const view of [replay, { ...request, autoPlay: true }]) {
+    expect(presentationFor(s, view)).toMatchObject({
+      settings: { stageFx: 'high' }, particles: 'cinema', minimalHud: true, spectacle: true,
+    });
+    for (const protectedRun of [presentationFor(s, view, true),
+      presentationFor({ ...s, reducedFlash: true }, view),
+      presentationFor({ ...s, stageBackdrop: false }, view),
+      presentationFor({ ...s, stageFx: 'off' }, view)]) {
+      expect(protectedRun).toMatchObject({ particles: 'concert', spectacle: false, minimalHud: true });
+      expect(protectedRun.settings.stageFx).not.toBe('high');
+    }
+  }
+  expect(presentationFor(s, { ...replay, fromEditor: true }).minimalHud).toBe(false);
+  expect(presentationFor(s, { ...request, autoPlay: true, syncTest: true }).minimalHud).toBe(false);
+});

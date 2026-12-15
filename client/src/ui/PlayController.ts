@@ -1,4 +1,4 @@
-import { api } from '../api/client';
+import { api, type ScoreProgress, type ScoreRecord } from '../api/client';
 import { getAudioEngine } from '../audio/AudioEngine';
 import type { BufferPlacement } from '../audio/AudioEngine';
 import { audibleEndSec } from '../audio/audibleEnd';
@@ -26,7 +26,7 @@ import { laneTakes, playActionsOf, type PlayAction } from '../input/playKeys';
 import { CameraFx, type CameraPoseFx } from '../render/cameraFx';
 import { comboMilestoneReached, type EndingCinematicKind, type EndingCinematicState } from '../render/cinematicFx';
 import { guard } from '../render/frameWatch';
-import { classifyHitGrade } from '../render/hitVfx';
+import { classifyHitGrade, resolveInstrumentVoice } from '../render/hitVfx';
 import { hexString } from '../render/noteColors';
 import { GRADE_COLORS } from '../render/palette';
 import type { SkinArt } from '../render/skinArt';
@@ -51,6 +51,7 @@ import {
 } from '../render/stageFx';
 import { hudTypeFor } from '../render/gearHud';
 import { StageDirector } from '../stage/director';
+import { materialOf, materials } from '../stage/jacketForm';
 import {
   fallbackStageScript,
   restStageDirective,
@@ -96,6 +97,7 @@ import { LAMP_CLASS } from './lamps';
 import { PlayBackground } from './PlayBackground';
 import { practiceRunStart } from './practiceLead';
 import { presentationFor } from './presentation';
+import { RecoveryTracker } from './playProgress';
 import { offsetText } from './resultBreakdown';
 import { leadingStem } from './songArt';
 import { judgementChip, judgementSettingsOf, paceRatio, pacemakerLabel, playbackRateText, playedSettings, playModeLabel } from './playRules';
@@ -121,11 +123,13 @@ export interface PlaySetup {
   art?: SkinArt | null;
   /** The replay of the best play (BEST pacemaker), when it was kept and loaded. */
   bestReplay?: ReplayData | null;
+  previous?: ScoreProgress;
   /** Force HDR post-processing even on software renderers (tests / captures). */
   forcePostFx?: boolean;
 }
 
 export interface PlayOutcome {
+  previous?: ScoreRecord;
   signature?: number[];
   result: SessionResult;
   /** The chart as played (after the placement option and the practice segment). */
@@ -276,6 +280,7 @@ export class PlayController {
   /** The intro skip's key as the HUD names it (null: nothing works it). */
   private readonly skipLabel: string | null;
   private readonly pacer: Pacer | null;
+  private recovery: RecoveryTracker | null = null;
   /** Where the BPM changes (song ms), for the BPM under SPEED; the one in effect. */
   private readonly bpmChanges: { ms: number; bpm: number }[];
   private bpmAt = 0;
@@ -424,8 +429,10 @@ export class PlayController {
     this.callbacks = callbacks;
     const { request } = setup;
     // a replay plays under the judgement settings it was recorded with, an editor test on the chart as written
+    // keep() persists changes from this.settings. Only give the derived view to the display.
     this.settings = playedSettings(request, setup.settings);
-    const { settings, spectacle } = presentationFor(this.settings, request);
+    this.still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const { settings, spectacle, minimalHud, particles } = presentationFor(this.settings, request, this.still);
     this.practice = request.practice ?? null;
     this.rate = setup.bufferPlacement.rate;
 
@@ -441,7 +448,6 @@ export class PlayController {
     const camera = cameraConfig.presets[settings.cameraPreset] ?? cameraConfig.presets[cameraConfig.default];
     const skin = skinOf(settings);
     const laneColors = laneColorsOf(settings, this.chart.meta.keyMode);
-    this.still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     const forcePostFx =
       setup.forcePostFx ??
       (import.meta.env.DEV && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('forcePostFx') === '1');
@@ -452,6 +458,7 @@ export class PlayController {
       trackLength: cameraConfig.trackLength,
       reducedFlash: settings.reducedFlash,
       still: this.still,
+      particles,
       fxQuality: settings.fxQuality,
       forcePostFx,
       onPostQualityChange: (_quality, hdrActive) => {
@@ -546,10 +553,10 @@ export class PlayController {
             reducedFlash: settings.reducedFlash,
             still: this.still,
             visualProfile: initialScript?.visualProfile,
-            spectacle: spectacle && !this.still,
+            spectacle,
           })
         : null;
-    this.cameraFx = new CameraFx(this.director ? [] : (this.chart.effects ?? []), this.chart.timing, settings.cameraFx * (settings.reducedFlash ? 0.5 : 1));
+    this.cameraFx = new CameraFx(this.director ? [] : (this.chart.effects ?? []), this.chart.timing, this.cameraStrength);
     this.layers =
       this.director && setup.stageRoots
         ? new StageLayers(setup.stageRoots, { main: '#37e2ff', accent: '#37e2ff' }, false, settings.reducedFlash)
@@ -584,7 +591,7 @@ export class PlayController {
     this.lit = lightOrder(this.renderer.geometry.lanes);
     this.falls = fallOrder(this.lit);
     this.stage = litFrame(this.renderer.geometry.lanes.length);
-    this.pacer = pacerFor(settings, request, setup.bestReplay ?? null);
+    this.pacer = minimalHud ? null : pacerFor(settings, request, setup.bestReplay ?? null);
 
     const gauge = this.gaugeRule();
     const rules = rulesetConfigs[settings.ruleset];
@@ -599,6 +606,7 @@ export class PlayController {
         keyMode: this.chart.meta.keyMode,
         difficulty: difficultyChip(this.chart.meta),
         mode: request.replay ? 'replay' : request.autoPlay ? 'auto' : this.practice ? 'practice' : 'play',
+        minimalHud,
         chips: [playModeLabel(request), judgementChip(settings.judgementMode)].filter((c): c is string => c !== null),
         keysounds: this.keysoundStems(),
         scoreLabel: rules.scoring === 'exscore' ? 'EX-SCORE' : 'SCORE',
@@ -609,13 +617,13 @@ export class PlayController {
         feverEnabled: settings.fever !== 'OFF',
         feverManualKey: settings.fever === 'MANUAL' ? this.triggerLabel('fever') : null,
         // a pacer with nothing to follow still shows its row (a dash), so a chosen BEST never just vanishes
-        pacemakerLabel: this.practice || settings.pacemaker === 'OFF' ? null : pacemakerLabel(settings.pacemaker),
+        pacemakerLabel: minimalHud || this.practice || settings.pacemaker === 'OFF' ? null : pacemakerLabel(settings.pacemaker),
         type: hudTypeFor(skin.style, settings.hudType),
         gear: skin.style.deck,
         judgementOpacity: settings.judgementOpacity,
-        counterMissLabel: settings.judgeCounter ? rules.missLabel : null,
+        counterMissLabel: settings.judgeCounter && !minimalHud ? rules.missLabel : null,
         // in real ms as the errors are (the table's windows are song ms: a practice's rate stretches them)
-        errorBar: settings.errorBar ? { outerMs: this.table.outerMs / this.rate, bestMs: this.table.topGrade.windowMs / this.rate } : null,
+        errorBar: settings.errorBar && !minimalHud ? { outerMs: this.table.outerMs / this.rate, bestMs: this.table.topGrade.windowMs / this.rate } : null,
         showBpm: this.bpmChanges.length > 1 || settings.scrollMode === 'beat',
         skipKey: this.skipLabel ?? '',
         syncKeys: this.syncKeys && {
@@ -829,6 +837,8 @@ export class PlayController {
     for (const n of this.session.notes) (this.laneNotes[n.lane] ??= []).push(n.index);
     this.nextAutoKeysound = 0;
     const recording = !request.autoPlay && !request.replay && !this.practice;
+    this.recovery = recording && !this.still && !request.syncTest && !request.fromEditor && this.setup.previous
+      ? new RecoveryTracker(this.chart, this.setup.previous) : null;
     this.recorder = recording ? new ReplayRecorder(this.session) : null;
     this.replayer = request.replay ? new ReplayPlayer(request.replay.log) : null;
     this.offsetShifts = [];
@@ -1198,12 +1208,13 @@ export class PlayController {
     // (when the frame's work begins: later than its time when something else held the page first)
     const startedAt = performance.now();
     this.engine.clock.sample();
-    const songNow = this.engine.songTimeAtPerf(perfNow);
-    const judgeNow = songNow - this.inputOffset();
-    const session = this.session;
+    let songNow = this.engine.songTimeAtPerf(perfNow);
+    let judgeNow = songNow - this.inputOffset();
+    let session = this.session;
 
     guard('frame:logic', () => {
       if (this.pad) for (const action of this.padControls.tick(perfNow)) this.padAction(action);
+      if (session !== this.session) return;
 
       if (this.state === 'running') {
         if (this.inputOpensAt !== null && songNow >= this.inputOpensAt) {
@@ -1230,6 +1241,10 @@ export class PlayController {
         } else {
           session.update(judgeNow);
         }
+        if (this.recovery && !session.hasFailed) {
+          const cleared = this.recovery.advance(judgeNow);
+          if (cleared) this.hud.showRecovery(cleared, perfNow);
+        }
         const tail = (this.practice ? PRACTICE_END_MS : END_AFTER_LAST_NOTE_MS) * this.rate;
         // the song is heard out first: the end comes as the last of it fades (a practice's with its segment)
         if (session.finished && judgeNow > this.lastNoteEndMs + tail && songNow >= this.songEndMs) this.beginEnding(perfNow, false);
@@ -1241,6 +1256,13 @@ export class PlayController {
       }
     });
 
+    // A loop boundary or pad retry can start a new session inside frame:logic. Don't
+    // prime its freshly reset stage, note cursor and HUD with the previous run's end.
+    if (session !== this.session) {
+      session = this.session;
+      songNow = this.engine.songTimeAtPerf(perfNow);
+      judgeNow = songNow - this.inputOffset();
+    }
     guard('frame:track', () => {
       // A paused picture stays still and is drawn again only after a change (under the pause menu's
       // former backdrop blur, drawing it every frame ran at a few frames per second without a GPU).
@@ -1341,6 +1363,9 @@ export class PlayController {
           this.postFrame.directive = null;
         }
         this.postFrame.fx = this.fx && stageMoving ? this.fx.visualAt(songNow) : null;
+        this.postFrame.materialIndex = materials.indexOf(
+          materialOf(this.setup.request.song?.genre, this.director?.visualProfile ?? 'electronic_cyber'),
+        );
         track.post = this.postFrame;
         this.renderer.render(track, perfNow);
         this.hud.applyTextOverlap(this.renderer.geometry.lanes);
@@ -1472,7 +1497,10 @@ export class PlayController {
       // the loop's accuracy and timing for a moment as the next one starts, and kept for leaving
       const result = this.session.result();
       this.loops++;
-      this.lastLoop = { result, chart: this.chart, placement: this.placement, practice: this.practice, loop: this.loops, replay: null, offsets: this.playOffsets() };
+      this.lastLoop = {
+        result, chart: this.chart, placement: this.placement, practice: this.practice, loop: this.loops,
+        replay: null, offsets: this.playOffsets(), signature: this.signature(),
+      };
       // the next round starts as it is: no start's show every few seconds
       this.quietStart = true;
       this.restart();
@@ -1599,8 +1627,12 @@ export class PlayController {
           result: { score: result.score, rate: result.rate, maxCombo: result.maxCombo, lamp: result.lamp },
         }
       : null;
-    const signature = this.settings.stageBackdrop ? this.director?.phrases.signature() : undefined;
+    const signature = this.signature();
     this.callbacks.onFinish({ result, chart: this.chart, placement: this.placement, practice: this.practice, replay, offsets, signature });
+  }
+
+  private signature(): number[] | undefined {
+    return this.settings.stageBackdrop ? this.director?.phrases.signature() : undefined;
   }
 
   private readonly onSessionEvent = (e: SessionEvent): void => {
@@ -1622,10 +1654,18 @@ export class PlayController {
         this.lastMilestoneCombo = e.combo;
       }
       this.director?.onCombo(e.combo, e.isBreak, now);
-      if (!e.isBreak && e.kind !== 'tail') this.director?.phrases.hit(this.session.notes[e.noteIndex]);
+      this.director?.phrases.judge(this.session.notes[e.noteIndex], e);
+      if (this.recovery) {
+        const note = this.session.notes[e.noteIndex];
+        this.recovery.judge(e.kind === 'tail' ? note.endT : note.t, e.isBreak);
+      }
       if (e.isBreak) this.renderer.missEffect(e.lane, now);
       else if (e.kind === 'tail') this.renderer.releaseEffect(e.lane, now);
-      else this.renderer.hitEffect(e.lane, GRADE_COLORS[e.cls] ?? 0xffffff, now, classifyHitGrade(e.percent, false), e.errorMs !== null);
+      else {
+        const mat = materialOf(this.setup.request.song?.genre, this.director?.visualProfile ?? 'electronic_cyber');
+        const inst = resolveInstrumentVoice(this.session.notes[e.noteIndex]?.src, mat);
+        this.renderer.hitEffect(e.lane, GRADE_COLORS[e.cls] ?? 0xffffff, now, classifyHitGrade(e.percent, false), e.errorMs !== null, inst);
+      }
       if (this.stemVoices && !this.setup.request.autoPlay && e.kind !== 'tail' && e.errorMs !== null) {
         // a hit plays its slice of the stem right away; a missed note leaves it silent, and a press
         // judged BREAK sounds like an empty press (the start of its slice over the song)

@@ -6,12 +6,12 @@ import type { CameraPoseFx } from './cameraFx';
 import { PostPipeline, type FxQuality, type PostFrameParams } from './postFx';
 import { StageBackdropPass, type BackdropPassOptions } from './stageBackdropPass';
 import type { VisualProfile } from '../stage/visualProfile';
-import { HitVfxSystem, MISS_COLOR, type HitGrade } from './hitVfx';
+import { HitVfxSystem, MISS_COLOR, type HitGrade, type InstrumentVoice } from './hitVfx';
 import { HoldVfxSystem, type HoldVfxStats } from './holdVfx';
 import { JudgeRippleFx } from './judgeRippleFx';
 import { ImpactMask } from './impactMask';
 import type { HudOverlap } from './hudOverlap';
-import { CyberStage3D, type CyberStageStats } from './cyberStage';
+import { CyberStage3D, type CyberStageOptions, type CyberStageStats } from './cyberStage';
 import { FxRibbon3D, type FxVisualStats } from './fxRibbon3d';
 import { CinematicFx3D, feverTierOf, type CinematicFxStats, type EndingCinematicState } from './cinematicFx';
 import { createEmblemTextures, type EmblemTextureSet } from './emblemTextures';
@@ -412,6 +412,8 @@ export interface PostStageFrame {
   noteDensity?: number;
   /** Beat-grid rhythm impulse (0..1) pulsing particle density & groove speed on each beat. */
   beatPulse?: number;
+  /** Genre/material visual world index (0..7: water, brass, silk, windows, metal, facets, circuit, breaks). */
+  materialIndex?: number;
 }
 
 export interface TrackFrame {
@@ -521,6 +523,7 @@ export interface TrackRendererOptions {
   fxQuality?: FxQuality;
   /** Whether 동작 줄이기 (prefers-reduced-motion) is active (suppresses shockwave refraction). */
   still?: boolean;
+  particles?: CyberStageOptions['particles'];
   /** Force HDR post-processing even on software renderers (tests / captures). */
   forcePostFx?: boolean;
   /** Notified when runtime adaptive quality steps down (including to 'low' bypass). */
@@ -954,6 +957,8 @@ export class TrackRenderer {
     fxVisual: '__unset__',
     feverTier: '__unset__',
     cinematic: '__unset__',
+    lastInstrument: '',
+    stageMaterial: '',
   };
   private readonly barLines: boolean;
   private readonly fitWidth: number | null;
@@ -1304,6 +1309,7 @@ export class TrackRenderer {
     this.judgeGroup.add(this.judgeRipple.sceneMesh);
     this.bloomScene.add(this.judgeRipple.bloomMesh);
     this.cyberStage = new CyberStage3D(this.scene, this.bloomScene, this.vfxTextures, {
+      particles: options.particles,
       trackWidth: this.geometry.width,
       trackLength: this.geometry.length,
       railOuter: this.railPx * PX,
@@ -1945,6 +1951,7 @@ export class TrackRenderer {
     this.cyberStage.reset();
     this.fxRibbon.reset();
     this.cinematicFx.reset();
+    this.backdropPass?.resetChoreography();
   }
 
   /** Fires a Phase 5 outer-arena 3D combo milestone light burst (50/100/200/500/1000+). */
@@ -1982,6 +1989,7 @@ export class TrackRenderer {
     rippleCount: number;
     activeRipples: boolean;
     lastGrade: HitGrade | '';
+    lastInstrument: InstrumentVoice;
     lastChordCount: number;
   } {
     return {
@@ -1993,6 +2001,7 @@ export class TrackRenderer {
       rippleCount: this.judgeRipple.count,
       activeRipples: this.judgeRipple.hasActive,
       lastGrade: this.hitVfx.lastGrade,
+      lastInstrument: this.hitVfx.lastInstrument,
       lastChordCount: this.hitVfx.lastChordCount,
     };
   }
@@ -2011,20 +2020,31 @@ export class TrackRenderer {
     this.cyberStage.triggerRailKeyPulse(g.x / (this.geometry.width * 0.5), 0.68, perfNow, lane);
   }
 
-  hitEffect(lane: number, color: number, perfNow: number, grade: HitGrade = 'max100', pressed = false): void {
+  hitEffect(
+    lane: number,
+    color: number,
+    perfNow: number,
+    grade: HitGrade = 'max100',
+    pressed = false,
+    instrument: InstrumentVoice = 'default',
+  ): void {
     if (this.hit === 'none') return;
     const laneGeo = this.geometry.lanes[lane];
     if (!laneGeo) return this.strayNote(lane);
     this.trail.tally('hits', perfNow);
 
     const lowQ = !this.post.active;
-    const vfx = this.hitVfx.trigger(lane, laneGeo.x, laneGeo.width, this.geometry.width, this.judgeZ, color, grade, perfNow, lowQ);
+    const vfx = this.hitVfx.trigger(lane, laneGeo.x, laneGeo.width, this.geometry.width, this.judgeZ, color, grade, perfNow, lowQ, instrument);
+    if (vfx.instrument !== this.lastPostData.lastInstrument) {
+      this.lastPostData.lastInstrument = vfx.instrument;
+      this.pageCanvas.dataset.lastInstrument = vfx.instrument;
+    }
     const originU = laneGeo.x / this.geometry.width + 0.5;
     this.judgeRipple.trigger(originU, vfx.tint, vfx.rippleStrength, grade === 'miss', perfNow);
     if (pressed && grade !== 'miss') {
       const sideBias = this.geometry.width > 0 ? laneGeo.x / (this.geometry.width * 0.5) : 0;
       const railStrength = grade === 'max100' ? 1.0 : grade === 'max90' ? 0.82 : 0.58;
-      this.cyberStage.triggerRailKeyPulse(sideBias, railStrength, perfNow, lane, true);
+      this.cyberStage.triggerRailKeyPulse(sideBias, railStrength, perfNow, lane, true, vfx.instrument, vfx.chordCount);
     }
 
     if (grade === 'miss') return;
@@ -2050,6 +2070,11 @@ export class TrackRenderer {
 
   releaseEffect(lane: number, perfNow: number): void {
     this.keyMark(lane, perfNow, false);
+    if (this.hit !== 'none') {
+      this.holdVfx.triggerRelease(lane, perfNow);
+      const g = this.geometry.lanes[lane];
+      if (g && this.geometry.width > 0) this.cyberStage.triggerRailRelease(g.x / (this.geometry.width * 0.5));
+    }
   }
 
   /** A lane-local error survives a simultaneous MAX on another key. Releases close toward the key centre. */
@@ -2166,6 +2191,7 @@ export class TrackRenderer {
           this.post.active,
           this.post.profile.emissiveScale,
           feverLvl,
+          this.mask,
         );
       },
     ],
@@ -2225,6 +2251,20 @@ export class TrackRenderer {
         const hasBackdrop = this.backdropPass !== null && this.post.active && postState !== null && stageArena;
         const feverTier = feverTierOf(frame.fever.active, frame.fever.multiplier);
 
+        let holdLeft = 0;
+        let holdRight = 0;
+        for (const g of this.geometry.lanes) {
+          if (frame.heldNote(g.index) !== null) {
+            if (g.x <= 0.001) holdLeft = 1;
+            if (g.x >= -0.001) holdRight = 1;
+          }
+        }
+        const materialIdx = frame.post?.materialIndex ?? this.backdropPass?.materialIndex ?? 6;
+        const matName = this.backdropPass?.materialName ?? String(materialIdx);
+        if (matName !== this.lastPostData.stageMaterial) {
+          this.lastPostData.stageMaterial = matName;
+          this.pageCanvas.dataset.stageMaterial = matName;
+        }
         this.cyberStage.update(
           postState,
           frame.post?.audio ?? null,
@@ -2239,6 +2279,8 @@ export class TrackRenderer {
           stageSpeed,
           noteDensity,
           beatPulse,
+          materialIdx,
+          [holdLeft, holdRight],
         );
         const cs = this.cyberStage.stats;
         const csState = cs.active ? 'on' : 'off';

@@ -10,19 +10,21 @@ export function breakPractice(chart: Pick<Chart, 'timing' | 'notes'>, times: rea
   if (points[0] > 0) points.unshift(0);
   const breaks = times.map((ms) => Math.min(end, Math.max(0, ms))).sort((a, b) => a - b);
   const width = Math.min(4, points.length - 1);
-  let winner = 0, count = 0, left = 0, right = 0;
+  let winner = 0, first = 0, count = 0, left = 0, right = 0;
   for (let i = 0; i + width < points.length; i++) {
     while (left < breaks.length && breaks[left] < points[i]) left++;
     const boundary = points[i + width];
     while (right < breaks.length && (breaks[right] < boundary || boundary === end)) right++;
-    if (right - left > count) {
+    // For equal coverage, start near the first miss, not three empty bars before it.
+    if (right - left > count || (right - left === count && left === first && count > 0)) {
       winner = i;
+      first = left;
       count = right - left;
     }
   }
   let startMs = points[Math.max(0, winner - 1)];
-  let endMs = points[winner + width];
-  if (endMs < end) endMs -= 0.001;
+  const focusEndMs = points[winner + width];
+  let endMs = focusEndMs < end ? focusEndMs - 0.001 : focusEndMs;
   // Two sweeps include overlapping chains of holds even in an unsorted imported chart.
   const holds = chart.notes.filter((n) => n.endT != null).sort((a, b) => a.t - b.t);
   for (let i = holds.length - 1; i >= 0; i--) {
@@ -34,7 +36,7 @@ export function breakPractice(chart: Pick<Chart, 'timing' | 'notes'>, times: rea
   }
   if (!chart.notes.some((n) => n.t >= startMs && n.t <= endMs)) return null;
   const practice: PracticeOptions = { startMs, endMs, loop: true, rate: 0.85 };
-  return { practice, count, focusMs: points[winner], bars: width };
+  return { practice, count, focusMs: points[winner], focusEndMs, bars: width };
 }
 
 /** The bar lines of a chart up to its end, and its end (a segment can stop there). */

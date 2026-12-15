@@ -36,6 +36,8 @@ export interface HudInfo {
   difficulty: { label: string; level: string; color: string };
   /** How the play runs (data-mode on the HUD). */
   mode: 'play' | 'auto' | 'replay' | 'practice';
+  /** Keep the track, title and playback cues clear while watching an auto play or replay. */
+  minimalHud?: boolean;
   /** Small chips after the key mode: AUTO / REPLAY / 연습, a judgement mode that is not NORMAL (none for a plain play). */
   chips: string[];
   /** Stems whose keysounds play (data-keysounds on the HUD; not shown). */
@@ -394,6 +396,7 @@ function jacketOf(jacket: HudJacket): HTMLCanvasElement {
  */
 export class Hud {
   private readonly readouts: HTMLElement | null;
+  private readonly minimalHud: boolean;
   readonly textOverlap?: HudOverlap;
   private maskedJudge = 0;
   private maskedCombo = 0;
@@ -463,6 +466,8 @@ export class Hud {
   private readonly still: boolean;
   private readonly skip: HTMLElement;
   private readonly toast: HTMLElement;
+  private readonly recovery: HTMLElement;
+  private recoveryUntil = 0;
   private readonly syncVisual: HTMLElement | null = null;
   private readonly syncInput: HTMLElement | null = null;
   private readonly errorBar: ErrorBar | null = null;
@@ -529,6 +534,7 @@ export class Hud {
     this.judgeOpacity = String(info.judgementOpacity);
     root.innerHTML = `
       <div class="hud-info">
+        <span class="hud-recovery" data-testid="hud-recovery" hidden></span>
         <div class="hud-head"><div class="hud-line"><span class="hud-name"><span class="hud-title"></span><span class="hud-artist"></span></span><span class="hud-tier"><span class="hud-diff"><span class="hud-diff-tier"></span><span class="hud-diff-level"></span></span><span class="hud-keymode"></span></span></div></div>
         <div class="hud-time hud-progress-time" data-testid="hud-time"><span class="hud-elapsed" data-testid="hud-elapsed">0:00</span><span class="hud-total" data-testid="hud-total"></span><span class="hud-progress" data-testid="hud-progress"><i class="hud-progress-fill"></i></span><span class="hud-remaining" data-testid="hud-remaining" hidden></span></div>
       </div>
@@ -610,6 +616,8 @@ export class Hud {
       q('.hud-info').append(foot);
     }
     root.dataset.mode = info.mode;
+    this.minimalHud = !!info.minimalHud;
+    root.classList.toggle('hud-cinema', this.minimalHud);
     root.dataset.keysounds = info.keysounds.join(' ');
     if (info.gear) root.dataset.gear = info.gear;
 
@@ -737,6 +745,7 @@ export class Hud {
     this.endKeys = q('.hud-end-keys');
     q('.hud-skip kbd').textContent = info.skipKey;
     this.toast = q('.hud-toast');
+    this.recovery = q('.hud-recovery');
     // Calibration keeps its measured plane layout, including the offset controls.
     this.readouts = info.syncKeys ? null : document.createElement('div');
     if (this.readouts && !this.still && !this.reducedFlash) this.textOverlap = new HudOverlap();
@@ -821,7 +830,7 @@ export class Hud {
     const used = Math.ceil(Math.max(reach + linePad.right, rows)) + 2;
     if (used < info.offsetWidth) info.style.setProperty('--info-room', `${used}px`);
     this.infoBottom = info.offsetTop + info.offsetHeight * shrink;
-    if (this.readouts) this.fitReadouts(p, this.readouts);
+    if (this.readouts && !this.minimalHud) this.fitReadouts(p, this.readouts);
   }
 
   /** Fit once at the held camera envelope, not at every kick. The cards stay level and stationary. */
@@ -946,7 +955,8 @@ export class Hud {
     this.textOverlap?.layout(judgeAt + tall * j.stretch / 2 - judgeHalf, judgeHalf,
       comboAt + 10 * c.k * c.stretch, t.combo * c.k * c.stretch / 2);
 
-    this.layDeck(p);
+    // The deck would move SCORE and SPEED out of the hidden side card.
+    if (!this.minimalHud) this.layDeck(p);
     if (!this.readouts) this.layoutCalibration(p, comboAt, at, px);
     this.movePlane(p);
     const [lineX, lineY] = planePoint(p.h, 0, 0);
@@ -1376,6 +1386,14 @@ export class Hud {
     }
   }
 
+  /** Stay within the song plate's width, away from the lanes and control prompts. */
+  showRecovery(name: string, now: number): void {
+    if (this.minimalHud || this.still) return;
+    this.recovery.textContent = name + ' · 무실수 통과';
+    this.recovery.hidden = false;
+    this.recoveryUntil = now + 1800;
+  }
+
   /** Short message under the judge line (hi-speed, covers, practice). */
   showToast(text: string, perfNow: number): void {
     noteTrail('hud:toast');
@@ -1428,6 +1446,8 @@ export class Hud {
     this.judgeAt = -Infinity;
     this.hideJudge();
     this.toastAt = -Infinity;
+    this.recovery.hidden = true;
+    this.recoveryUntil = 0;
     this.toast.style.opacity = '0';
     const eb = this.errorBar;
     if (eb) {
@@ -1455,6 +1475,10 @@ export class Hud {
   update(perfNow: number, stats: HudStats): void {
     if (perfNow - this.judgeAt > JUDGE_VISIBLE_MS) this.hideJudge();
     if (perfNow - this.toastAt > TOAST_MS) this.toast.style.opacity = '0';
+    if (this.recoveryUntil && perfNow >= this.recoveryUntil) {
+      this.recovery.hidden = true;
+      this.recoveryUntil = 0;
+    }
     if (stats.score !== this.lastScore) {
       const text = stats.score.toLocaleString('en-US');
       // a score wider than the panel was laid out for (a perfect 1,000,000) refits it, once
@@ -1625,7 +1649,7 @@ export class Hud {
   }
 
   dispose(): void {
-    this.root.classList.remove('playing-compact');
+    this.root.classList.remove('playing-compact', 'hud-cinema');
     this.root.innerHTML = '';
   }
 }

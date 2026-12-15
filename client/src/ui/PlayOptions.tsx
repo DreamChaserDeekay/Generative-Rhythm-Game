@@ -5,7 +5,7 @@ import type { FeverMode } from '../engine/fever';
 import { placementIds, placementLabels } from '../engine/placement';
 import { rulesetConfigs, rulesetIds } from '../engine/ruleset';
 import { TempoMap } from '../engine/tempo';
-import { bindingLabel, clampHiSpeed, HI_SPEED_MAX, HI_SPEED_MIN, playKeysOf, type Pacemaker, type Settings } from '../settings/settings';
+import { bindingLabel, clampHiSpeed, HI_SPEED_MAX, HI_SPEED_MIN, playKeysOf, type Pacemaker, type Presentation, type Settings } from '../settings/settings';
 import type { PracticeOptions } from './App';
 import { pointText, speedText } from './format';
 import { Choice, NumberOption, Toggle, type RowProps } from './optionRows';
@@ -39,6 +39,28 @@ export const PACEMAKER_LABELS: Record<Pacemaker, string> = {
 interface SettingsProps {
   settings: Settings;
   onSettingsChange: (s: Settings) => void;
+}
+
+const presentationHelp: Record<Presentation, string> = {
+  concert: '노트가 몰리면 카메라 움직임을 줄입니다. 키 모드별로 저장됩니다.',
+  focus: '카메라를 고정하고 빛과 입자를 줄입니다. 오차 바와 내 최고 기록 차이를 표시합니다.',
+  cinema: '자동 플레이와 리플레이에서만 HUD를 줄이고 무대 연출을 강화합니다. 직접 플레이할 때는 공연 모드가 적용됩니다.',
+};
+
+export function PresentationRow({ settings, onSettingsChange, ...row }: SettingsProps & Omit<RowProps, 'label' | 'help'>) {
+  const mode = settings.lastKeyMode;
+  const value = settings.presentation[mode] ?? 'concert';
+  return (
+    <Choice<Presentation>
+      {...row}
+      label={`${mode} 플레이 연출`}
+      value={value}
+      defaultValue="concert"
+      options={[['concert', '공연'], ['focus', '집중'], ['cinema', '감상']]}
+      onChange={(v) => onSettingsChange({ ...settings, presentation: { ...settings.presentation, [mode]: v } })}
+      help={presentationHelp[value]}
+    />
+  );
 }
 
 /** A rule of the next play that both the settings and the song select's play options set. */
@@ -272,6 +294,7 @@ export function PlayOptionsPanel(props: SettingsProps & {
           {QUICK_RULES.map(rule)}
           <hr className="opt-rule" />
           {SCORE_RULES.map(rule)}
+          <PresentationRow {...row} testId="quick-presentation" settings={settings} onSettingsChange={onSettingsChange} />
           <hr className="opt-rule" />
         </div>
         <div className="panel-rows" data-testid="practice-options">

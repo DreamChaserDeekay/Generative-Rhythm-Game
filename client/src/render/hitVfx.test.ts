@@ -6,10 +6,12 @@ import {
   ChordTracker,
   FLARE_FRAGMENT,
   GRADE_VFX_PROFILES,
+  INSTRUMENT_VFX_MODS,
   MISS_COLOR,
   PILLAR_FRAGMENT,
   SHOCKWAVE_FRAGMENT,
   classifyHitGrade,
+  resolveInstrumentVoice,
 } from './hitVfx';
 import { JUDGE_RIPPLE_FRAGMENT, RIPPLE_DURATION_SEC, RIPPLE_SLOTS, RIPPLE_SPEED_WIDTHS_PER_SEC } from './judgeRippleFx';
 import { KEY_BEAM_FRAGMENT, KEY_BEAM_VERTEX } from './keyBeamFx';
@@ -203,5 +205,38 @@ describe('Phase 2 VFX texture atlas assets & Gemini pipeline hygiene', () => {
     expect(src).toContain('GOOGLE_CLOUD_PROJECT');
     // No 10-12 digit hardcoded numeric project ID
     expect(src).not.toMatch(/projects\/\d{8,}/);
+  });
+});
+
+describe('Phase 3 instrument-specific hit VFX differentiation', () => {
+  it('resolves separated stems + genre material into 6 distinct instrument voices plus default fallback', () => {
+    expect(resolveInstrumentVoice(undefined, 'circuit')).toBe('default');
+    expect(resolveInstrumentVoice('drums', 'circuit')).toBe('drums');
+    expect(resolveInstrumentVoice('bass', 'metal')).toBe('bass');
+    expect(resolveInstrumentVoice('vocals', 'silk')).toBe('vocals');
+    expect(resolveInstrumentVoice('other', 'water')).toBe('piano');
+    expect(resolveInstrumentVoice('other', 'brass')).toBe('piano');
+    expect(resolveInstrumentVoice('other', 'metal')).toBe('guitar');
+    expect(resolveInstrumentVoice('other', 'circuit')).toBe('synth');
+  });
+
+  it('keeps default profile exact 1.0x and bounds all 6 instrument mods within readability energy budgets', () => {
+    const def = INSTRUMENT_VFX_MODS.default;
+    expect(def.shaderMode).toBe(0);
+    expect(def.shockGainMul).toBe(1);
+    expect(def.accentMix).toBe(0);
+
+    const modes = new Set<number>();
+    for (const voice of ['drums', 'bass', 'piano', 'guitar', 'synth', 'vocals'] as const) {
+      const m = INSTRUMENT_VFX_MODS[voice];
+      modes.add(m.shaderMode);
+      expect(m.shockGainMul).toBeLessThanOrEqual(1.0);
+      expect(m.pillarHeightMul).toBeLessThanOrEqual(1.04);
+      expect(m.accentMix).toBeLessThanOrEqual(0.25);
+    }
+    expect(modes.size).toBe(6);
+    expect(INSTRUMENT_VFX_MODS.drums.sparkSpeedMul).toBeGreaterThan(INSTRUMENT_VFX_MODS.piano.sparkSpeedMul);
+    expect(INSTRUMENT_VFX_MODS.bass.shockRadiusMul).toBeGreaterThan(INSTRUMENT_VFX_MODS.drums.shockRadiusMul);
+    expect(SHOCKWAVE_FRAGMENT).toContain('uniform float uInstMode;');
   });
 });
