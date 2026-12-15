@@ -123,6 +123,43 @@ describe('Outer-track 3D velocity cyber stage (Option B rail EQ + gear slipstrea
     tex.dispose();
   });
 
+  it('scales the outer particles per presentation without changing note speed or bypassing genre and accessibility limits', () => {
+    const tex = dummyTextures();
+    const measure = (particles: 'concert' | 'focus' | 'cinema', reducedFlash = false, still = false) => {
+      const stage = new CyberStage3D(new THREE.Scene(), new THREE.Scene(), tex, {
+        trackWidth: 4, trackLength: 24, railOuter: 0.4, particles, reducedFlash, still,
+      });
+      const state = restState();
+      const directive = { ...restStageDirective(), visualProfile: 'electronic_cyber' as const };
+      for (let t = 1000; t <= 3000; t += 50) {
+        stage.update(state, null, directive, t, true, true, 1, 'high', 0, true, 1.5, 0.4);
+      }
+      const verse = stage.stats;
+      state.lines = 1;
+      stage.update(state, null, directive, 3050, true, true, 1, 'high', 4, true, 1.5, 1);
+      const peak = stage.stats;
+      stage.reset();
+      const calm = { ...directive, visualProfile: 'classical' as const };
+      for (let t = 3100; t <= 5100; t += 50) stage.update(state, null, calm, t, true, true, 1, 'medium', 0, true, 1.5, 1);
+      const classical = stage.stats;
+      stage.dispose();
+      return { verse, peak, classical };
+    };
+    const concert = measure('concert');
+    const focus = measure('focus');
+    const cinema = measure('cinema');
+    expect(focus.peak.slipstreamCount).toBeLessThanOrEqual(concert.peak.slipstreamCount / 3);
+    expect(focus.peak.warpCount).toBe(concert.peak.warpCount / 4);
+    expect(focus.peak.warpIntensity).toBeCloseTo(concert.peak.warpIntensity / 2);
+    expect(focus.peak.particleVelocityScale).toBe(concert.peak.particleVelocityScale);
+    expect(cinema.verse.particleDensity).toBeGreaterThan(concert.verse.particleDensity * 1.3);
+    expect(cinema.classical.particleDensity).toBeLessThanOrEqual(0.42);
+    expect(cinema.classical.warpIntensity).toBeLessThanOrEqual(0.2);
+    expect(measure('cinema', true)).toEqual(measure('concert', true));
+    expect(measure('cinema', false, true).peak).toMatchObject({ particleDensity: 0, warpIntensity: 0, slipstreamIntensity: 0 });
+    tex.dispose();
+  });
+
   it('triggers seamless rail key-press ripples, scales particle density with note density/beat, and scales velocity linearly with note speed', () => {
     const scene = new THREE.Scene();
     const bloom = new THREE.Scene();

@@ -42,7 +42,6 @@ import {
   type BgaQuality,
   type FxQuality,
   type StageFx,
-  type Presentation,
   type DisplayMode,
   type HitEffectSize,
   type JudgePosition,
@@ -60,7 +59,7 @@ import { PadInputTest } from './PadInputTest';
 import { coverText, judgeLineText, speedText } from './format';
 import { arrowTarget, type NavStop } from './gridNav';
 import { ActionOption, Choice, HUD_TYPE_CHOICES, NumberOption, OptionalNumberOption, PART_CHOICES, pct, Toggle } from './optionRows';
-import { RuleRow, type PlayRule } from './PlayOptions';
+import { PresentationRow, RuleRow, type PlayRule } from './PlayOptions';
 import { HintBar, TopBar, type KeyHint } from './shell';
 import { useWindowListeners } from './windowListeners';
 import { useTwoPress } from './twoPress';
@@ -713,16 +712,7 @@ export function SettingsScreen({
         <>
           <DisplayModeRow {...row} settings={settings} onSettingsChange={onSettingsChange} />
           <GraphicsModeRows {...row} />
-          <Choice
-            {...row}
-            label={`${settings.lastKeyMode} 플레이 연출`}
-            testId="opt-presentation"
-            value={settings.presentation[settings.lastKeyMode] ?? 'concert'}
-            defaultValue="concert"
-            options={[[ 'concert', '공연' ], [ 'focus', '집중' ], [ 'cinema', '감상' ]] as [Presentation, string][]}
-            onChange={(v) => set('presentation', { ...settings.presentation, [settings.lastKeyMode]: v })}
-            help="키 모드별로 저장됩니다. 공연은 복잡한 구간에서 카메라를 안정시킵니다. 집중은 카메라를 고정하고 오차 바와 개인 기록 차이를 표시합니다. 감상은 자동 플레이와 리플레이에서만 연출을 강화합니다."
-          />
+          <PresentationRow {...row} testId="opt-presentation" settings={settings} onSettingsChange={onSettingsChange} />
           <Choice
             {...row}
             label="스테이지 연출"

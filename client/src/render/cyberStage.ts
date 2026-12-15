@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { AudioReactorFrame } from '../audio/audioReactor';
+import type { Presentation } from '../settings/settings';
 import type { StageDirective } from '../stage/aiDirector';
 import type { StageState } from '../stage/sample';
 import { VISUAL_PROFILE_SPECS, type VisualProfile } from '../stage/visualProfile';
@@ -544,6 +545,7 @@ interface RailWaveSlot {
 }
 
 export interface CyberStageOptions {
+  particles?: Presentation;
   trackWidth: number;
   trackLength: number;
   railOuter: number;
@@ -580,6 +582,7 @@ export class CyberStage3D {
 
   private readonly reducedFlash: boolean;
   private readonly still: boolean;
+  private readonly particles: Presentation;
 
   // Smoothed 3-band EQ envelopes (fast attack, silky release -> zero jitter!)
   private readonly smoothBands = new Float32Array(CYBER_EQ_BANDS);
@@ -628,6 +631,7 @@ export class CyberStage3D {
   ) {
     this.reducedFlash = options.reducedFlash;
     this.still = options.still;
+    this.particles = options.particles ?? 'concert';
     const halfW = options.trackWidth / 2;
 
     this.sceneGroup.visible = false;
@@ -873,8 +877,8 @@ export class CyberStage3D {
     return {
       active: this.lastActive,
       eqBandCount: CYBER_EQ_BANDS * 2,
-      slipstreamCount: SLIPSTREAM_PARTICLE_COUNT,
-      warpCount: WARP_BEAM_COUNT,
+      slipstreamCount: this.slipGeo.instanceCount,
+      warpCount: this.warpGeo.instanceCount,
       warpIntensity: this.lastWarpIntensity,
       slipstreamIntensity: this.lastSlipIntensity,
       eqMean: this.lastEqMean,
@@ -948,8 +952,11 @@ export class CyberStage3D {
         : medTier
           ? 100
           : WARP_BEAM_COUNT;
-    this.slipGeo.instanceCount = maxSlip;
-    this.warpGeo.instanceCount = maxWarp;
+    // A pair of instances covers both wings. Limit even the busiest FEVER passage
+    // in focus mode, without changing the note-speed relationship or the rail waves.
+    const focus = this.particles === 'focus';
+    this.slipGeo.instanceCount = focus ? 2 * Math.floor(maxSlip / 6) : maxSlip;
+    this.warpGeo.instanceCount = focus ? 2 * Math.floor(maxWarp / 8) : maxWarp;
 
     // Resolve palette colors: blend AI Stage Director palette with song hueShift & FEVER tier evolution
     const priHex = directive?.primaryHex ?? 0x37e2ff;
@@ -1029,7 +1036,10 @@ export class CyberStage3D {
       ? 0.16 + 0.66 * Math.min(1, noteDensity) + 0.16 * audioEnergy + 0.05 * rhythmBeat + 0.14 * stage.lines + 0.12 * fever
       : 0.24 + 0.32 * audioEnergy + 0.24 * stage.glow + 0.05 * rhythmBeat + 0.22 * stage.lines + 0.16 * fever;
     const densityCap = this.reducedFlash ? 0.45 : Math.max(0.36, profSpec.slipCap);
-    const targetDensity = this.still ? 0 : Math.max(0.14, Math.min(densityCap, baseDensity * dimMask));
+    // Fill more of the same instance budget in spectator mode, within each genre's
+    // existing density and brightness limits. Keep the bridge's falloff intact.
+    const cinema = this.particles === 'cinema' && !this.reducedFlash && stage.sceneKind !== 'break';
+    const targetDensity = this.still ? 0 : Math.max(0.14, Math.min(densityCap, baseDensity * dimMask * (cinema ? 1.4 : 1)));
     const densityRate = targetDensity > this.smoothDensity ? 3.0 : 1.6;
     this.smoothDensity = this.still
       ? 0
@@ -1153,11 +1163,11 @@ export class CyberStage3D {
       stage.burstLight * 0.85,
       dirWarp * 0.78,
     ) * bridgeSlipScale;
-    const slipIntensity = this.still ? 0 : Math.min(this.reducedFlash ? 0.26 : profSpec.slipCap, rawSlip * dimMask);
+    const slipIntensity = this.still ? 0 : Math.min(this.reducedFlash ? 0.26 : profSpec.slipCap, rawSlip * dimMask) * (focus ? 0.6 : 1);
     this.lastSlipIntensity = slipIntensity;
     const showSlip = slipIntensity > 0.01 && this.smoothDensity > 0.01;
     this.slipSceneMesh.visible = showSlip;
-    this.slipBloomMesh.visible = showSlip && bloomMult > 0.005 && !this.reducedFlash;
+    this.slipBloomMesh.visible = showSlip && bloomMult > 0.005 && !this.reducedFlash && !focus;
     // Energy-conservation motion-blur taper at extreme HI_SPEED (>1.20x): vivid at normal play speed, WCAG-calm at HI_SPEED 10
     const hyperBlurDamp = 1.0 / (1.0 + 0.58 * Math.max(0, speedFactor - 1.2));
     if (showSlip) {
@@ -1191,11 +1201,11 @@ export class CyberStage3D {
       fever * 0.65 + smoothStageLift * 0.45,
       dirWarp * (0.38 + 0.62 * high),
     ) * bridgeWarpScale;
-    const warpIntensity = this.still ? 0 : Math.min(this.reducedFlash ? 0.24 : profSpec.warpCap, rawWarp * dimMask);
+    const warpIntensity = this.still ? 0 : Math.min(this.reducedFlash ? 0.24 : profSpec.warpCap, rawWarp * dimMask) * (focus ? 0.5 : 1);
     this.lastWarpIntensity = warpIntensity;
     const showWarp = warpIntensity > 0.01 && this.smoothDensity > 0.01;
     this.warpSceneMesh.visible = showWarp;
-    this.warpBloomMesh.visible = showWarp && bloomMult > 0.005 && !this.reducedFlash;
+    this.warpBloomMesh.visible = showWarp && bloomMult > 0.005 && !this.reducedFlash && !focus;
     if (showWarp) {
       const warpStretchCap = profSpec.shaderIndex === 0 ? 0.42 : profSpec.shaderIndex === 1 ? 0.82 : 1.40;
       const stretch = Math.min(

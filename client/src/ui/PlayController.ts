@@ -425,8 +425,10 @@ export class PlayController {
     this.callbacks = callbacks;
     const { request } = setup;
     // a replay plays under the judgement settings it was recorded with, an editor test on the chart as written
+    // keep() persists changes from this.settings. Only give the derived view to the display.
     this.settings = playedSettings(request, setup.settings);
-    const { settings, spectacle } = presentationFor(this.settings, request);
+    this.still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const { settings, spectacle, minimalHud, particles } = presentationFor(this.settings, request, this.still);
     this.practice = request.practice ?? null;
     this.rate = setup.bufferPlacement.rate;
 
@@ -442,7 +444,6 @@ export class PlayController {
     const camera = cameraConfig.presets[settings.cameraPreset] ?? cameraConfig.presets[cameraConfig.default];
     const skin = skinOf(settings);
     const laneColors = laneColorsOf(settings, this.chart.meta.keyMode);
-    this.still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     const forcePostFx =
       setup.forcePostFx ??
       (import.meta.env.DEV && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('forcePostFx') === '1');
@@ -453,6 +454,7 @@ export class PlayController {
       trackLength: cameraConfig.trackLength,
       reducedFlash: settings.reducedFlash,
       still: this.still,
+      particles,
       fxQuality: settings.fxQuality,
       forcePostFx,
       onPostQualityChange: (_quality, hdrActive) => {
@@ -547,10 +549,10 @@ export class PlayController {
             reducedFlash: settings.reducedFlash,
             still: this.still,
             visualProfile: initialScript?.visualProfile,
-            spectacle: spectacle && !this.still,
+            spectacle,
           })
         : null;
-    this.cameraFx = new CameraFx(this.director ? [] : (this.chart.effects ?? []), this.chart.timing, settings.cameraFx * (settings.reducedFlash ? 0.5 : 1));
+    this.cameraFx = new CameraFx(this.director ? [] : (this.chart.effects ?? []), this.chart.timing, this.cameraStrength);
     this.layers =
       this.director && setup.stageRoots
         ? new StageLayers(setup.stageRoots, { main: '#37e2ff', accent: '#37e2ff' }, false, settings.reducedFlash)
@@ -585,7 +587,7 @@ export class PlayController {
     this.lit = lightOrder(this.renderer.geometry.lanes);
     this.falls = fallOrder(this.lit);
     this.stage = litFrame(this.renderer.geometry.lanes.length);
-    this.pacer = pacerFor(settings, request, setup.bestReplay ?? null);
+    this.pacer = minimalHud ? null : pacerFor(settings, request, setup.bestReplay ?? null);
 
     const gauge = this.gaugeRule();
     const rules = rulesetConfigs[settings.ruleset];
@@ -600,6 +602,7 @@ export class PlayController {
         keyMode: this.chart.meta.keyMode,
         difficulty: difficultyChip(this.chart.meta),
         mode: request.replay ? 'replay' : request.autoPlay ? 'auto' : this.practice ? 'practice' : 'play',
+        minimalHud,
         chips: [playModeLabel(request), judgementChip(settings.judgementMode)].filter((c): c is string => c !== null),
         keysounds: this.keysoundStems(),
         scoreLabel: rules.scoring === 'exscore' ? 'EX-SCORE' : 'SCORE',
@@ -610,13 +613,13 @@ export class PlayController {
         feverEnabled: settings.fever !== 'OFF',
         feverManualKey: settings.fever === 'MANUAL' ? this.triggerLabel('fever') : null,
         // a pacer with nothing to follow still shows its row (a dash), so a chosen BEST never just vanishes
-        pacemakerLabel: this.practice || settings.pacemaker === 'OFF' ? null : pacemakerLabel(settings.pacemaker),
+        pacemakerLabel: minimalHud || this.practice || settings.pacemaker === 'OFF' ? null : pacemakerLabel(settings.pacemaker),
         type: hudTypeFor(skin.style, settings.hudType),
         gear: skin.style.deck,
         judgementOpacity: settings.judgementOpacity,
-        counterMissLabel: settings.judgeCounter ? rules.missLabel : null,
+        counterMissLabel: settings.judgeCounter && !minimalHud ? rules.missLabel : null,
         // in real ms as the errors are (the table's windows are song ms: a practice's rate stretches them)
-        errorBar: settings.errorBar ? { outerMs: this.table.outerMs / this.rate, bestMs: this.table.topGrade.windowMs / this.rate } : null,
+        errorBar: settings.errorBar && !minimalHud ? { outerMs: this.table.outerMs / this.rate, bestMs: this.table.topGrade.windowMs / this.rate } : null,
         showBpm: this.bpmChanges.length > 1 || settings.scrollMode === 'beat',
         skipKey: this.skipLabel ?? '',
         syncKeys: this.syncKeys && {

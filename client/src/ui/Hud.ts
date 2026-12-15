@@ -36,6 +36,8 @@ export interface HudInfo {
   difficulty: { label: string; level: string; color: string };
   /** How the play runs (data-mode on the HUD). */
   mode: 'play' | 'auto' | 'replay' | 'practice';
+  /** Keep the track, title and playback cues clear while watching an auto play or replay. */
+  minimalHud?: boolean;
   /** Small chips after the key mode: AUTO / REPLAY / 연습, a judgement mode that is not NORMAL (none for a plain play). */
   chips: string[];
   /** Stems whose keysounds play (data-keysounds on the HUD; not shown). */
@@ -394,6 +396,7 @@ function jacketOf(jacket: HudJacket): HTMLCanvasElement {
  */
 export class Hud {
   private readonly readouts: HTMLElement | null;
+  private readonly minimalHud: boolean;
   readonly textOverlap?: HudOverlap;
   private maskedJudge = 0;
   private maskedCombo = 0;
@@ -610,6 +613,8 @@ export class Hud {
       q('.hud-info').append(foot);
     }
     root.dataset.mode = info.mode;
+    this.minimalHud = !!info.minimalHud;
+    root.classList.toggle('hud-cinema', this.minimalHud);
     root.dataset.keysounds = info.keysounds.join(' ');
     if (info.gear) root.dataset.gear = info.gear;
 
@@ -821,7 +826,7 @@ export class Hud {
     const used = Math.ceil(Math.max(reach + linePad.right, rows)) + 2;
     if (used < info.offsetWidth) info.style.setProperty('--info-room', `${used}px`);
     this.infoBottom = info.offsetTop + info.offsetHeight * shrink;
-    if (this.readouts) this.fitReadouts(p, this.readouts);
+    if (this.readouts && !this.minimalHud) this.fitReadouts(p, this.readouts);
   }
 
   /** Fit once at the held camera envelope, not at every kick. The cards stay level and stationary. */
@@ -946,7 +951,8 @@ export class Hud {
     this.textOverlap?.layout(judgeAt + tall * j.stretch / 2 - judgeHalf, judgeHalf,
       comboAt + 10 * c.k * c.stretch, t.combo * c.k * c.stretch / 2);
 
-    this.layDeck(p);
+    // The deck would move SCORE and SPEED out of the hidden side card.
+    if (!this.minimalHud) this.layDeck(p);
     if (!this.readouts) this.layoutCalibration(p, comboAt, at, px);
     this.movePlane(p);
     const [lineX, lineY] = planePoint(p.h, 0, 0);
@@ -1625,7 +1631,7 @@ export class Hud {
   }
 
   dispose(): void {
-    this.root.classList.remove('playing-compact');
+    this.root.classList.remove('playing-compact', 'hud-cinema');
     this.root.innerHTML = '';
   }
 }

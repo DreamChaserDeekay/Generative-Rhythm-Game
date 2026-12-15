@@ -64,7 +64,8 @@ export function PlayScreen({ request, settings, onSettingsChange, onFinish, onQu
     const skin = skinOf(settings);
     const artLoad = loadSkinArt(skin);
     const fontLoad = loadHudFont(hudTypeFor(skin.style, settings.hudType));
-    const bestReplayLoad = bestReplayOf(request, presentationFor(settings, request).settings);
+    const view = presentationFor(settings, request);
+    const bestReplayLoad = view.minimalHud ? null : bestReplayOf(request, view.settings);
     (async () => {
       try {
         const engine = getAudioEngine();

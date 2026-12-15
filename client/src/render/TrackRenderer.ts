@@ -11,7 +11,7 @@ import { HoldVfxSystem, type HoldVfxStats } from './holdVfx';
 import { JudgeRippleFx } from './judgeRippleFx';
 import { ImpactMask } from './impactMask';
 import type { HudOverlap } from './hudOverlap';
-import { CyberStage3D, type CyberStageStats } from './cyberStage';
+import { CyberStage3D, type CyberStageOptions, type CyberStageStats } from './cyberStage';
 import { FxRibbon3D, type FxVisualStats } from './fxRibbon3d';
 import { CinematicFx3D, feverTierOf, type CinematicFxStats, type EndingCinematicState } from './cinematicFx';
 import { createEmblemTextures, type EmblemTextureSet } from './emblemTextures';
@@ -523,6 +523,7 @@ export interface TrackRendererOptions {
   fxQuality?: FxQuality;
   /** Whether 동작 줄이기 (prefers-reduced-motion) is active (suppresses shockwave refraction). */
   still?: boolean;
+  particles?: CyberStageOptions['particles'];
   /** Force HDR post-processing even on software renderers (tests / captures). */
   forcePostFx?: boolean;
   /** Notified when runtime adaptive quality steps down (including to 'low' bypass). */
@@ -1308,6 +1309,7 @@ export class TrackRenderer {
     this.judgeGroup.add(this.judgeRipple.sceneMesh);
     this.bloomScene.add(this.judgeRipple.bloomMesh);
     this.cyberStage = new CyberStage3D(this.scene, this.bloomScene, this.vfxTextures, {
+      particles: options.particles,
       trackWidth: this.geometry.width,
       trackLength: this.geometry.length,
       railOuter: this.railPx * PX,

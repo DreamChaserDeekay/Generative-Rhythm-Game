@@ -2149,6 +2149,20 @@ p.hint {
 .hud-meter .hud-gauge-name { position: absolute; top: 5em; left: 2.6em; }
 .hud.playing-compact .hud-artist, .hud.playing-compact .hud-jacket { display: none; }
 .hud.playing-compact .hud-info { background: #07101aca; }
+/* Spectator HUD. Keep the song, AUTO/REPLAY, progress, judgment and combo.
+   Pause, skip, adjustment prompts and the ending remain available. */
+.hud.hud-cinema :is(.hud-readouts, .hud-meter, .hud-judge-sub, .hud-fever-cutin, .hud-tier,
+    .hud-elapsed, .hud-total, .hud-remaining, .hud-chip:not(:first-child)) { display: none; }
+.hud.hud-cinema .hud-info {
+  background: linear-gradient(110deg, #060e1ee8, #07101a99);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.hud-cinema .hud-line { flex-wrap: nowrap; padding-block: calc(6px * var(--hud-scale)); }
+.hud-cinema .hud-chips { flex: none; }
+.hud-cinema .hud-chip { border: 0; padding: 0; color: #84efff; letter-spacing: 0.08em; }
+.hud-cinema .hud-time { display: block; padding: 0; min-width: 0; }
+.hud-cinema .hud-progress { height: calc(2px * var(--hud-scale)); }
 .hud-tight .hud-readouts, .hud-tight .hud-meter {
   --label: clamp(12px, 1.52vh, 16px);
   --num: clamp(16px, 2.16vh, 25px);
