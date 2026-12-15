@@ -1,4 +1,4 @@
-import { api } from '../api/client';
+import { api, type ScoreProgress, type ScoreRecord } from '../api/client';
 import { getAudioEngine } from '../audio/AudioEngine';
 import type { BufferPlacement } from '../audio/AudioEngine';
 import { audibleEndSec } from '../audio/audibleEnd';
@@ -97,6 +97,7 @@ import { LAMP_CLASS } from './lamps';
 import { PlayBackground } from './PlayBackground';
 import { practiceRunStart } from './practiceLead';
 import { presentationFor } from './presentation';
+import { RecoveryTracker } from './playProgress';
 import { offsetText } from './resultBreakdown';
 import { leadingStem } from './songArt';
 import { judgementChip, judgementSettingsOf, paceRatio, pacemakerLabel, playbackRateText, playedSettings, playModeLabel } from './playRules';
@@ -122,11 +123,13 @@ export interface PlaySetup {
   art?: SkinArt | null;
   /** The replay of the best play (BEST pacemaker), when it was kept and loaded. */
   bestReplay?: ReplayData | null;
+  previous?: ScoreProgress;
   /** Force HDR post-processing even on software renderers (tests / captures). */
   forcePostFx?: boolean;
 }
 
 export interface PlayOutcome {
+  previous?: ScoreRecord;
   signature?: number[];
   result: SessionResult;
   /** The chart as played (after the placement option and the practice segment). */
@@ -277,6 +280,7 @@ export class PlayController {
   /** The intro skip's key as the HUD names it (null: nothing works it). */
   private readonly skipLabel: string | null;
   private readonly pacer: Pacer | null;
+  private recovery: RecoveryTracker | null = null;
   /** Where the BPM changes (song ms), for the BPM under SPEED; the one in effect. */
   private readonly bpmChanges: { ms: number; bpm: number }[];
   private bpmAt = 0;
@@ -833,6 +837,8 @@ export class PlayController {
     for (const n of this.session.notes) (this.laneNotes[n.lane] ??= []).push(n.index);
     this.nextAutoKeysound = 0;
     const recording = !request.autoPlay && !request.replay && !this.practice;
+    this.recovery = recording && !this.still && !request.syncTest && !request.fromEditor && this.setup.previous
+      ? new RecoveryTracker(this.chart, this.setup.previous) : null;
     this.recorder = recording ? new ReplayRecorder(this.session) : null;
     this.replayer = request.replay ? new ReplayPlayer(request.replay.log) : null;
     this.offsetShifts = [];
@@ -1234,6 +1240,10 @@ export class PlayController {
           this.recorder.update(judgeNow);
         } else {
           session.update(judgeNow);
+        }
+        if (this.recovery && !session.hasFailed) {
+          const cleared = this.recovery.advance(judgeNow);
+          if (cleared) this.hud.showRecovery(cleared, perfNow);
         }
         const tail = (this.practice ? PRACTICE_END_MS : END_AFTER_LAST_NOTE_MS) * this.rate;
         // the song is heard out first: the end comes as the last of it fades (a practice's with its segment)
@@ -1645,6 +1655,10 @@ export class PlayController {
       }
       this.director?.onCombo(e.combo, e.isBreak, now);
       this.director?.phrases.judge(this.session.notes[e.noteIndex], e);
+      if (this.recovery) {
+        const note = this.session.notes[e.noteIndex];
+        this.recovery.judge(e.kind === 'tail' ? note.endT : note.t, e.isBreak);
+      }
       if (e.isBreak) this.renderer.missEffect(e.lane, now);
       else if (e.kind === 'tail') this.renderer.releaseEffect(e.lane, now);
       else {

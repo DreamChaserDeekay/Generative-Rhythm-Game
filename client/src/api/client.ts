@@ -49,7 +49,16 @@ export interface ScoreRecord {
 export type ModeRecord = Pick<
   ScoreRecord,
   'score' | 'rate' | 'maxCombo' | 'minBreaks' | 'lamp' | 'exScore' | 'weightedScore' | 'plays' | 'bestScoreId' | 'hasReplay' | 'lastPlayedAt'
->;
+> & { progress?: ScoreProgress };
+
+/** Only on a single song's per-judgement-mode records. Never part of the library list. */
+export interface ScoreProgress {
+  bestBreaks: number;
+  bestFailedAtMs: number | null;
+  bestSections?: Record<string, number>;
+  sectionMin: Record<string, number>;
+  tracked: number;
+}
 
 /** An edited or imported chart kept in the library. */
 export interface SavedChart {

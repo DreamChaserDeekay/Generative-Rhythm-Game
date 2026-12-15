@@ -136,11 +136,25 @@ export function isReplay(x: unknown): x is ReplayData {
  * its own judgement settings. Null for a replay of another chart.
  */
 export function replayScores(chart: Chart, replay: ReplayData, ruleset: RulesetId): number[] | null {
+  const session = replaySession(chart, replay, ruleset);
+  if (!session) return null;
+  const scoring = session.ruleset.config.scoring;
+  const scores = [0];
+  session.on((e) => {
+    if (e.type !== 'judge') return;
+    scores.push(scoring === 'exscore' ? session.currentExScore : scoring === 'weighted' ? session.currentWeightedScore : session.currentScore);
+  });
+  new ReplayPlayer(replay.log).feed(session, Infinity);
+  return scores;
+}
+
+/** Reconstruct the recorded lane order and judgement rules before feeding any inputs. */
+export function replaySession(chart: Chart, replay: ReplayData, ruleset: RulesetId): GameSession | null {
   if (replay.chartId !== chart.meta.chartId) return null;
   const s = replay.settings;
   const played = applyPlacement(chart, s.placement, s.placementSeed).chart;
   // the options of a play (PlayController.begin) at the song's own speed
-  const session = new GameSession(played, new JudgementTable(judgementConfig, s.judgementMode), {
+  return new GameSession(played, new JudgementTable(judgementConfig, s.judgementMode), {
     gauge: gaugeRules[s.gaugeType] ?? gaugeRules.NORMAL,
     holdTickBeats: judgementConfig.hold.tickBeats,
     releaseGraceMs: judgementConfig.hold.releaseGraceMs,
@@ -150,12 +164,4 @@ export function replayScores(chart: Chart, replay: ReplayData, ruleset: RulesetI
     sideMissPercent: judgementConfig.sideMissPercent,
     fever: s.fever,
   });
-  const scoring = session.ruleset.config.scoring;
-  const scores = [0];
-  session.on((e) => {
-    if (e.type !== 'judge') return;
-    scores.push(scoring === 'exscore' ? session.currentExScore : scoring === 'weighted' ? session.currentWeightedScore : session.currentScore);
-  });
-  new ReplayPlayer(replay.log).feed(session, Infinity);
-  return scores;
 }

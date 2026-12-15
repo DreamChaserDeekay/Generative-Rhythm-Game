@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from '../api/client';
+import { api, type ScoreRecord } from '../api/client';
 import { getAudioEngine, type BufferPlacement } from '../audio/AudioEngine';
 import type { KeysoundBank } from '../audio/keysounds';
 import { practiceAudio } from '../audio/practiceAudio';
@@ -17,6 +17,9 @@ import { LoadingCard } from './LoadingCard';
 import { PlayController, type PlayOutcome } from './PlayController';
 import { practicePrerollMs } from './practiceLead';
 import { presentationFor } from './presentation';
+import { isRecorded } from './playRules';
+import { recoverProgress } from './playProgress';
+import { recordOf } from './songRecords';
 import { hintUiSound, playUiSound, setPlayMenuUp } from './uiSound';
 
 interface Props {
@@ -35,6 +38,26 @@ function bestReplayOf(request: PlayRequest, settings: Settings): Promise<ReplayD
     .replay(best.scoreId)
     .then((r: unknown) => (isReplay(r) ? r : null))
     .catch(() => null);
+}
+
+/** Fetch only the played chart's mode history. Older bests can be reconstructed from their own inputs. */
+async function previousRecord(request: PlayRequest, settings: Settings, pace: Promise<ReplayData | null> | null): Promise<ScoreRecord | undefined> {
+  const { chart, best } = request;
+  if (!best || !chart.meta.songId || !isRecorded(request) || request.syncTest || request.fromEditor) return;
+  const record = recordOf(await api.song(chart.meta.songId), chart.meta.chartId);
+  if (!record) return;
+  const mode = record.byMode?.[settings.judgementMode];
+  if (!mode || mode.progress?.bestSections || !mode.hasReplay || mode.bestScoreId == null) return record;
+  try {
+    const shared = best.scoreId === mode.bestScoreId ? await pace : null;
+    const replay = shared ?? await api.replay(mode.bestScoreId);
+    if (isReplay(replay) && replay.settings.judgementMode === settings.judgementMode) {
+      mode.progress = recoverProgress(chart, mode, replay) ?? mode.progress;
+    }
+  } catch {
+    // Missing or obsolete replays must not keep the song from starting.
+  }
+  return record;
 }
 
 export function PlayScreen({ request, settings, onSettingsChange, onFinish, onQuit }: Props) {
@@ -66,6 +89,7 @@ export function PlayScreen({ request, settings, onSettingsChange, onFinish, onQu
     const fontLoad = loadHudFont(hudTypeFor(skin.style, settings.hudType));
     const view = presentationFor(settings, request);
     const bestReplayLoad = view.minimalHud ? null : bestReplayOf(request, view.settings);
+    const historyLoad = previousRecord(request, settings, bestReplayLoad).catch(() => undefined);
     (async () => {
       try {
         const engine = getAudioEngine();
@@ -94,7 +118,7 @@ export function PlayScreen({ request, settings, onSettingsChange, onFinish, onQu
           const prerollMs = practicePrerollMs(chart, practice, settings.scrollMode, durationMs, visual);
           ({ buffer, stems, placement: bufferPlacement } = await practiceAudio(engine.ctx, buffer, practice, stems, prerollMs));
         }
-        const [art, , bestReplay] = await Promise.all([artLoad, fontLoad, bestReplayLoad]);
+        const [art, , bestReplay, previous] = await Promise.all([artLoad, fontLoad, bestReplayLoad, historyLoad]);
         if (cancelled || !canvasRef.current || !hudRef.current || !bgRef.current) {
           disposeSkinArt(art);
           return;
@@ -116,12 +140,13 @@ export function PlayScreen({ request, settings, onSettingsChange, onFinish, onQu
                 : undefined,
             art,
             bestReplay,
+            previous: previous?.byMode?.[settings.judgementMode]?.progress,
           },
           {
             // the HUD's lamp is read where it stands before the result takes the screen: its stamp comes over from there
             onFinish: (outcome) => {
               if (hudRef.current) leaveLampOrigin(hudRef.current);
-              onFinish(outcome);
+              onFinish({ ...outcome, previous });
             },
             onPauseChange: setPaused,
             onSettingsChange,

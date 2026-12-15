@@ -10,6 +10,7 @@ import { setUiSoundLevel, watchUi } from './uiSound';
 import { CalibrationScreen, type CalibrationStep } from './CalibrationScreen';
 import { newEditorSession, type EditorSession } from './editorSession';
 import type { PlayOutcome } from './PlayController';
+import type { SavedResult } from './ResultScreen';
 import { PlayScreen } from './PlayScreen';
 import { RESET_UNDO_MS, SettingsScreen, type SettingsTab } from './SettingsScreen';
 import { useDisplayMode } from './displayMode';
@@ -78,10 +79,18 @@ export interface PlayRequest {
   replay?: ReplayData;
 }
 
+type ResultPage = {
+  name: 'result';
+  request: PlayRequest;
+  outcome: PlayOutcome;
+  receipt?: SavedResult;
+  drillResult?: Pick<PlayOutcome, 'loop' | 'result'>;
+};
+
 type Screen =
   | { name: 'select' }
-  | { name: 'play'; request: PlayRequest; runId: number }
-  | { name: 'result'; request: PlayRequest; outcome: PlayOutcome }
+  | { name: 'play'; request: PlayRequest; runId: number; origin?: ResultPage }
+  | ResultPage
   /** Opened from the settings, it goes back to them. */
   | { name: 'calibration'; step: CalibrationStep; fromSettings?: boolean }
   /** `focus`: the test id of the row to focus (the tool come back from). */
@@ -229,9 +238,11 @@ export function App() {
           key={screen.runId}
           request={screen.request}
           settings={settings}
-          onSettingsChange={setSettings}
-          onFinish={(outcome) => setScreen({ name: 'result', request: screen.request, outcome })}
-          onQuit={() => leavePlay(screen.request)}
+          onSettingsChange={screen.origin ? next => setSettings({ ...next, hiSpeed: settings.hiSpeed }) : setSettings}
+          onFinish={(outcome) => setScreen(screen.origin
+            ? { ...screen.origin, drillResult: { loop: outcome.loop, result: outcome.result } }
+            : { name: 'result', request: screen.request, outcome })}
+          onQuit={() => screen.origin ? setScreen(screen.origin) : leavePlay(screen.request)}
         />
       );
     case 'result':
@@ -240,6 +251,8 @@ export function App() {
           <ResultScreen
             request={screen.request}
             outcome={screen.outcome}
+            receipt={screen.receipt}
+            drillResult={screen.drillResult}
             settings={settings}
             onSettingsChange={setSettings}
             onRetry={(newPlacement) =>
@@ -252,10 +265,13 @@ export function App() {
               })
             }
             onBack={() => leavePlay(screen.request)}
-            onPractice={(practice) => play({
-              ...screen.request, practice, autoPlay: false, replay: undefined,
-              placementSeed: screen.outcome.placement.seed,
-              best: bestAfterPlay(screen.request, screen.outcome),
+            onPractice={(practice, receipt) => setScreen({
+              name: 'play', runId: Date.now(), origin: { ...screen, receipt },
+              request: {
+                ...screen.request, practice, autoPlay: false, replay: undefined,
+                placementSeed: screen.outcome.placement.seed,
+                best: bestAfterPlay(screen.request, screen.outcome),
+              },
             })}
             onWatchReplay={(replay) => play({ ...screen.request, replay, autoPlay: false, practice: undefined })}
           />

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { api, EXPORT_LABELS, exportFormats, type ScoreRecord } from '../api/client';
 import { getAudioEngine } from '../audio/AudioEngine';
 import { gaugeRules, judgementConfig, type GaugeRule } from '../engine/config';
@@ -9,7 +9,7 @@ import type { Chart } from '../engine/types';
 import { padCodeOf } from '../input/gamepad';
 import { bindingsFor, padBindingsFor, secondBindingsFor, sfxLevel, songOffsetOf, withSongOffset, type Settings } from '../settings/settings';
 import type { PlayRequest, PracticeOptions } from './App';
-import { breakPractice } from './practiceRange';
+import { comparePlay, drillFor, summarizePlay, type Growth } from './playProgress';
 import { difficultyChip } from './difficultyChip';
 import { loadEndArt, loadedEndArt, type EndArt } from './endArt';
 import { flyStamp, takeLampOrigin } from './jacketFlight';
@@ -50,7 +50,9 @@ interface Props {
   onSettingsChange: (s: Settings) => void;
   /** Play the chart again: on the same placement (its seed), or with a new one drawn. */
   onRetry: (newPlacement: boolean) => void;
-  onPractice: (practice: PracticeOptions) => void;
+  onPractice: (practice: PracticeOptions, receipt: SavedResult) => void;
+  receipt?: SavedResult;
+  drillResult?: Pick<PlayOutcome, 'loop' | 'result'>;
   onBack: () => void;
   onWatchReplay: (replay: ReplayData) => void;
 }
@@ -78,7 +80,8 @@ const GUARDED_KEYS = new Set(['Enter', 'NumpadEnter', 'Space', 'Escape', 'F6', '
 /** The export's note stays this long. */
 const EXPORTED_NOTE_MS = 3000;
 
-type SaveState = { change: RecordChange } | { error: string };
+export interface SavedResult { change: RecordChange; growth?: Growth }
+type SaveState = SavedResult | { error: string };
 
 /** Elements that act on Enter themselves (a focused button keeps its own Enter). */
 function ownsEnter(target: EventTarget | null): boolean {
@@ -116,7 +119,7 @@ function useCountUp(el: { readonly current: HTMLElement | null }, to: number, fo
   }, [on]);
 }
 
-export function ResultScreen({ request, outcome, settings, onSettingsChange, onRetry, onPractice, onBack, onWatchReplay }: Props) {
+export function ResultScreen({ request, outcome, settings, onSettingsChange, onRetry, onPractice, onBack, onWatchReplay, receipt, drillResult }: Props) {
   const { result, chart, placement, practice } = outcome;
   // what was played: the recorded settings of a replay, or the current ones (an editor test's without placement)
   const played = request.replay?.settings ?? outcome.replay?.settings ?? playedSettings(request, settings);
@@ -130,9 +133,9 @@ export function ResultScreen({ request, outcome, settings, onSettingsChange, onR
   const offsets = request.autoPlay || request.replay ? null : outcome.offsets;
   const rate = practice?.rate ?? 1;
   const fix = offsets && offsetFix(suggestOffset(errorsAtEnd(result.hits, offsets.shifts, rate)), offsets, rate, !!meta.songId);
-  const [save, setSave] = useState<SaveState | null>(null);
+  const [save, setSave] = useState<SaveState | null>(receipt ?? null);
   const [details, setDetails] = useState(false);
-  const saved = useRef(false);
+  const saved = useRef(!!receipt);
   const backButton = useRef<HTMLButtonElement>(null);
   // while a pad works the menus the buttons name its buttons, as the hint bar does
   const padInput = usePadInput();
@@ -158,17 +161,17 @@ export function ResultScreen({ request, outcome, settings, onSettingsChange, onR
     const stamp = lampLine.current?.querySelector<HTMLElement>('.lamp-text');
     if (lampFrom && stamp) flyStamp(stamp, lampFrom.rect);
   }, []);
-  const [settled, setSettled] = useState(reduced);
+  const [settled, setSettled] = useState(reduced || !!receipt);
   const settle = useCallback(() => setSettled(true), []);
-  const [guardUntil] = useState(() => performance.now() + (reduced ? MIN_GUARD_MS : Math.max(MIN_GUARD_MS, REVEAL_MS)));
+  const [guardUntil] = useState(() => performance.now() + (reduced || receipt ? MIN_GUARD_MS : Math.max(MIN_GUARD_MS, REVEAL_MS)));
   useEffect(() => {
     if (reduced) return;
     const timer = window.setTimeout(() => setSettled(true), REVEAL_MS);
     return () => window.clearTimeout(timer);
   }, [reduced]);
   // Result screen arcade audio cues: metallic rank stamp as grade lands, sparkle chime on NEW RECORD
-  const stampPlayed = useRef(false);
-  const recordPlayed = useRef(false);
+  const stampPlayed = useRef(!!receipt);
+  const recordPlayed = useRef(!!receipt);
   useEffect(() => {
     if (stampPlayed.current) return;
     const lvl = sfxLevel(settings);
@@ -195,12 +198,13 @@ export function ResultScreen({ request, outcome, settings, onSettingsChange, onR
   // Store the play (generated charts only; autoplay, practice and the sync test are not records):
   // as the result shows, and again on 다시 저장 when that failed (the server down). The record it is
   // compared with is read once, before the play is in it.
-  const recording = !request.autoPlay && !request.replay && !practice && !!meta.songId;
-  const before = useRef<ScoreRecord | null | undefined>(undefined);
+  const recording = !request.autoPlay && !request.replay && !request.syncTest && !request.fromEditor && !practice && !!meta.songId;
+  const summary = useMemo(() => recording ? summarizePlay(chart, result) : null, [recording, chart, result]);
+  const before = useRef<ScoreRecord | null | undefined>(outcome.previous);
   const [storing, setStoring] = useState(false);
   const store = async () => {
     const songId = meta.songId;
-    if (!songId) return;
+    if (!songId || !summary) return;
     setStoring(true);
     try {
       if (before.current === undefined) before.current = (await api.song(songId)).records?.find((r) => r.chartId === meta.chartId) ?? null;
@@ -225,10 +229,14 @@ export function ResultScreen({ request, outcome, settings, onSettingsChange, onR
           laneOrder: placement.laneOrder,
           feverBonus: result.fever.bonus,
           failedAtMs: result.failedAtMs,
+          sectionBreaks: summary.sections,
         },
         replay: outcome.replay,
       });
-      setSave({ change: recordChange(result, before.current, played.judgementMode, result.ruleset) });
+      setSave({
+        change: recordChange(result, before.current, played.judgementMode, result.ruleset),
+        growth: comparePlay(summary, result, before.current?.byMode?.[played.judgementMode]),
+      });
     } catch (e) {
       setSave({ error: e instanceof Error ? e.message : String(e) });
     }
@@ -244,13 +252,10 @@ export function ResultScreen({ request, outcome, settings, onSettingsChange, onR
   };
   // not stored (the server down): the first Enter or Esc (a pad's A or B) says so, the second leaves
   const unsaved = recording && save !== null && 'error' in save;
-  const drill = useMemo(() => {
-    if (!recording || request.syncTest || request.fromEditor || !result.breakTimes.length) return null;
-    // Timeouts are reported after their note. Select the bar of the note, even on a bar line.
-    const missed = result.judgements.filter((j) => j.percent === 0).map((j) => j.noteMs);
-    return breakPractice(chart, missed.length === result.breakTimes.length ? missed : result.breakTimes, endMs);
-  }, [recording, request, result, chart, endMs]);
-  const canPractice = drill && !unsaved && !storing && save !== null;
+  const drill = useMemo(() => summary && result.breaks ? drillFor(chart, result.judgements, summary.passages) : null, [summary, result, chart]);
+  const savedRun = save && 'change' in save && !storing ? save : null;
+  const growth = settled ? savedRun?.growth : undefined;
+  const practiceDrill = () => { if (drill && savedRun) onPractice(drill.practice, savedRun); };
   const leave = useTwoPress(onBack);
   const back = unsaved ? leave.press : onBack;
 
@@ -324,7 +329,7 @@ export function ResultScreen({ request, outcome, settings, onSettingsChange, onR
       }
       if (e.code === 'F6') {
         e.preventDefault();
-        if (canPractice && drill) onPractice(drill.practice);
+        practiceDrill();
       } else if (e.code === 'KeyR' || e.code === 'F2') {
         e.preventDefault();
         onRetry(e.code === 'KeyR' && e.shiftKey && !shiftLane);
@@ -688,15 +693,35 @@ export function ResultScreen({ request, outcome, settings, onSettingsChange, onR
                 </p>
               </section>
             </div>
-            <RunPanel chart={chart} result={result} gauge={gauge} startMs={startMs} endMs={endMs}>
-              {drill && (
-                <button className="small result-drill" data-testid="result-practice" disabled={!canPractice}
-                  title={`${formatTime(drill.practice.startMs)}부터 같은 배치로 0.85배속 반복 연습 · 기록 제외`}
-                  onClick={() => onPractice(drill.practice)}>
-                  F6 · {formatTime(drill.focusMs)} {drill.bars}마디 · {rules.missLabel} {drill.count}회 연습
-                </button>
-              )}
-            </RunPanel>
+            {(growth || drill) && (
+              <section className="result-feedback" aria-label="이전 기록 비교와 구간 연습">
+                {growth && (
+                  <div className="result-growth" data-testid="result-growth">
+                    {growth.first && <strong data-testid="result-first-clean">{growth.first} 첫 무실수</strong>}
+                    {growth.change && <b data-testid="result-passage-change">
+                      {growth.first !== growth.change.name && growth.change.name + ' '}
+                      {rules.missLabel} {growth.change.before} → {growth.change.now}
+                    </b>}
+                    {growth.rateDelta !== undefined && growth.breaksDelta !== undefined && (
+                      <span>이전 최고 대비 · 정확도 {signedPercent(growth.rateDelta)}p · {rules.missLabel} {signedCount(growth.breaksDelta)}</span>
+                    )}
+                  </div>
+                )}
+                {drill && (
+                  <button className="result-drill" data-testid="result-practice" disabled={!savedRun}
+                    title={`${formatTime(drill.practice.startMs)}부터 같은 배치로 0.85배속 반복 연습 · 기록 제외`}
+                    onClick={practiceDrill}>
+                    <kbd>F6</kbd>
+                    <span>
+                      <b>{drill.name} {drill.bars}마디 연습 · 0.85×</b>
+                      <span>{rules.missLabel} {drill.count}회　FAST {drill.fast}　SLOW {drill.slow}</span>
+                    </span>
+                    {drillResult && <span data-testid="drill-last">연습 {drillResult.loop}회차<br />{rateText(drillResult.result.rate)}</span>}
+                  </button>
+                )}
+              </section>
+            )}
+            <RunPanel chart={chart} result={result} gauge={gauge} startMs={startMs} endMs={endMs} drill={drill} />
           </>
         )}
         {unsaved && leave.armed && (
@@ -887,7 +912,7 @@ const STRIP_H = 100;
  * The song at a glance, and only what tells how it went: the gauge (its clear line dashed), where a
  * BREAK came, and under it each section with the accuracy of the notes in it.
  */
-function RunPanel({ chart, result, gauge, startMs, endMs, children }: { chart: Chart; result: SessionResult; gauge: GaugeRule; startMs: number; endMs: number; children?: ReactNode }) {
+function RunPanel({ chart, result, gauge, startMs, endMs, drill }: { chart: Chart; result: SessionResult; gauge: GaugeRule; startMs: number; endMs: number; drill: ReturnType<typeof drillFor> }) {
   const span = Math.max(1, endMs - startMs);
   const xs = (t: number) => ((Math.min(Math.max(t, startMs), endMs) - startMs) / span) * STRIP_W;
   const x = (t: number) => xs(t).toFixed(1);
@@ -900,7 +925,6 @@ function RunPanel({ chart, result, gauge, startMs, endMs, children }: { chart: C
     <section className="run-panel">
       <h2>
         <span>게이지와 {rules.missLabel}</span>
-        {children}
         <span className="run-legend">
           <span className="legend-gauge">
             — 게이지 {result.gaugeLabel}
@@ -913,6 +937,7 @@ function RunPanel({ chart, result, gauge, startMs, endMs, children }: { chart: C
       </h2>
       <div className="run-strip">
         <svg viewBox={`0 0 ${STRIP_W} ${STRIP_H}`} preserveAspectRatio="none" role="img" aria-label="게이지와 BREAK가 난 곳">
+          {drill && <rect className="drill-window" x={x(drill.focusMs)} width={xs(drill.focusEndMs) - xs(drill.focusMs)} height={STRIP_H} />}
           {!gauge.failAtZero && <line className="clear-line" x1={0} x2={STRIP_W} y1={gy(gauge.clear)} y2={gy(gauge.clear)} />}
           {result.breakTimes.length > 0 && <path className="break-mark" d={result.breakTimes.map((t) => `M${x(t)} ${STRIP_H}V0`).join('')} />}
           <polyline className="gauge" data-testid="run-gauge" points={gaugePoints(result.gaugeHistory, xs, gy, gaugeEnd)} />
