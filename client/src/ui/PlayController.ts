@@ -1199,12 +1199,13 @@ export class PlayController {
     // (when the frame's work begins: later than its time when something else held the page first)
     const startedAt = performance.now();
     this.engine.clock.sample();
-    const songNow = this.engine.songTimeAtPerf(perfNow);
-    const judgeNow = songNow - this.inputOffset();
-    const session = this.session;
+    let songNow = this.engine.songTimeAtPerf(perfNow);
+    let judgeNow = songNow - this.inputOffset();
+    let session = this.session;
 
     guard('frame:logic', () => {
       if (this.pad) for (const action of this.padControls.tick(perfNow)) this.padAction(action);
+      if (session !== this.session) return;
 
       if (this.state === 'running') {
         if (this.inputOpensAt !== null && songNow >= this.inputOpensAt) {
@@ -1242,6 +1243,13 @@ export class PlayController {
       }
     });
 
+    // A loop boundary or pad retry can start a new session inside frame:logic. Don't
+    // prime its freshly reset stage, note cursor and HUD with the previous run's end.
+    if (session !== this.session) {
+      session = this.session;
+      songNow = this.engine.songTimeAtPerf(perfNow);
+      judgeNow = songNow - this.inputOffset();
+    }
     guard('frame:track', () => {
       // A paused picture stays still and is drawn again only after a change (under the pause menu's
       // former backdrop blur, drawing it every frame ran at a few frames per second without a GPU).
