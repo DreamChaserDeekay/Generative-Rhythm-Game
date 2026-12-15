@@ -238,7 +238,7 @@ export function App() {
           key={screen.runId}
           request={screen.request}
           settings={settings}
-          onSettingsChange={screen.origin ? next => setSettings({ ...next, hiSpeed: settings.hiSpeed }) : setSettings}
+          onSettingsChange={screen.origin ? next => setSettings((cur) => ({ ...next, hiSpeed: cur.hiSpeed })) : setSettings}
           onFinish={(outcome) => setScreen(screen.origin
             ? { ...screen.origin, drillResult: { loop: outcome.loop, result: outcome.result } }
             : { name: 'result', request: screen.request, outcome })}

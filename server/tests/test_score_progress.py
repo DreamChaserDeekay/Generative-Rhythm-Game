@@ -2,13 +2,17 @@
 import numpy as np
 
 from rhythm_server.api.library import Library
+from rhythm_server.config import TIERS_SYSTEM
 
 
 def test_section_history_keeps_the_score_leader_separate_from_clean_runs(tmp_path):
     library = Library(tmp_path)
     sid = library.add_generated_song(np.zeros(8192, dtype=np.float32), "Reprise", "Test")["id"]
     cid = "c" + "1" * 20
-    library.save_chart({"meta": {"chartId": cid, "keyMode": "4K", "difficulty": "NORMAL", "level": 4}, "notes": []}, sid)
+    library.save_chart(
+        {"meta": {"chartId": cid, "keyMode": "4K", "difficulty": "NORMAL", "level": 4, "difficultySystem": TIERS_SYSTEM}, "notes": []},
+        sid,
+    )
 
     def save(score, breaks, detail, mode="NORMAL"):
         return library.add_score(dict(chartId=cid, songId=sid, score=score, rate=score / 10000,

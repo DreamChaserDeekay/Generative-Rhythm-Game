@@ -199,8 +199,8 @@ describe('GameSession results', () => {
     // every judgement at its note's time, BREAK as 0: their mean is the rate
     expect(r.judgements).toEqual([
       { noteMs: 1000, percent: 100 },
-      { noteMs: 2000, percent: 90 },
-      { noteMs: 3000, percent: 80 },
+      { noteMs: 2000, percent: 90, timing: 'fast' },
+      { noteMs: 3000, percent: 80, timing: 'slow' },
       { noteMs: 4000, percent: 0 },
     ]);
   });

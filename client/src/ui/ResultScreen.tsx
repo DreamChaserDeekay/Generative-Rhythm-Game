@@ -716,7 +716,7 @@ export function ResultScreen({ request, outcome, settings, onSettingsChange, onR
                       <b>{drill.name} {drill.bars}마디 연습 · 0.85×</b>
                       <span>{rules.missLabel} {drill.count}회　FAST {drill.fast}　SLOW {drill.slow}</span>
                     </span>
-                    {drillResult && <span data-testid="drill-last">연습 {drillResult.loop}회차<br />{rateText(drillResult.result.rate)}</span>}
+                    {drillResult && <span data-testid="drill-last">{drillResult.loop ? `연습 ${drillResult.loop}회차` : '연습'}<br />{rateText(drillResult.result.rate)}</span>}
                   </button>
                 )}
               </section>
