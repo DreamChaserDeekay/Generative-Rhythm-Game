@@ -44,7 +44,7 @@ interface SettingsProps {
 const presentationHelp: Record<Presentation, string> = {
   concert: '노트가 몰리면 카메라 움직임을 줄입니다. 키 모드별로 저장됩니다.',
   focus: '카메라를 고정하고 빛과 입자를 줄입니다. 오차 바와 내 최고 기록 차이를 표시합니다.',
-  cinema: '자동 플레이와 리플레이에서만 HUD를 줄이고 무대 연출을 강화합니다. 직접 플레이할 때는 공연으로 표시됩니다.',
+  cinema: '자동 플레이와 리플레이에서만 HUD를 줄이고 무대 연출을 강화합니다. 직접 플레이할 때는 공연 모드가 적용됩니다.',
 };
 
 export function PresentationRow({ settings, onSettingsChange, ...row }: SettingsProps & Omit<RowProps, 'label' | 'help'>) {

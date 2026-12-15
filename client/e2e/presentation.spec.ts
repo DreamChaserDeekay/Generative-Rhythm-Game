@@ -47,8 +47,8 @@ test('same chart in three presets, live speed and cover edits, manual cinema fal
   song.analysis.timing = { offsetMs: 0, tempoMap: [{ beat: 0, bpm: 120 }], meter: [{ measure: 0, beatsPerMeasure: 4 }] };
   await serveStageCharts(page, song, { noEffects: true, alter(chart) {
     chart.sections = [{ startBeat: 0, endBeat: 64, label: 'chorus', energy: 0.85, confidence: 1 }];
-    chart.notes = Array.from({ length: 32 }, (_, i) => ({
-      beat: 16 + i / 2, lane: [0, 2, 1, 3][i % 4], type: 'tap', t: 8000 + i * 250,
+    chart.notes = Array.from({ length: 24 }, (_, i) => ({
+      beat: 22 + i / 2, lane: [0, 2, 1, 3][i % 4], type: 'tap', t: 11_000 + i * 250,
     }));
   } });
   await page.route('**/api/scores', r => r.fulfill({ json: { id: 7, records: [] } }));
@@ -66,9 +66,8 @@ test('same chart in three presets, live speed and cover edits, manual cinema fal
     const render = TrackRenderer.prototype.render;
     TrackRenderer.prototype.render = function (frame, now) {
       render.call(this, frame, now);
-      if (frame.post?.state?.songMs === 12_000) {
-        document.body.dataset.measurement = JSON.stringify({ ...this.cyberStageStats, fixed: frame.camera === undefined });
-      }
+      document.body.dataset.renderedMs = String(frame.post?.state?.songMs);
+      document.body.dataset.measurement = JSON.stringify({ ...this.cyberStageStats, fixed: frame.camera === undefined });
     };
   });
   const clock = (ms: number) => page.evaluate(t => { document.body.dataset.ms = String(t); }, ms);
@@ -83,8 +82,12 @@ test('same chart in three presets, live speed and cover edits, manual cinema fal
     await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 30_000 });
     await expect(canvas).toHaveAttribute('data-cyber-stage', 'on');
     await expect(canvas).toHaveAttribute('data-stage-fx', preset === 'focus' ? 'low' : preset === 'cinema' ? 'high' : 'standard');
-    await clock(12_000);
-    await page.waitForFunction(() => !!document.body.dataset.measurement);
+    // Auto inputs also use the song clock. Render each onset so a jump cannot
+    // collapse all the notes into the last judgement.
+    for (let ms = 11_000; ms <= 12_000; ms += 250) {
+      await clock(ms);
+      await page.waitForFunction(t => document.body.dataset.renderedMs === String(t), ms);
+    }
     const stats = await page.evaluate(() => JSON.parse(document.body.dataset.measurement!));
     expect(stats.fixed).toBe(preset === 'focus');
     expect(stats.slipstreamCount).toBe(preset === 'focus' ? 106 : 320);
@@ -94,6 +97,7 @@ test('same chart in three presets, live speed and cover edits, manual cinema fal
     await expect(hud.locator('.hud-chip').first()).toHaveText('AUTO');
     await expect(hud.locator('.hud-progress')).toBeVisible();
     await expect(hud.locator('.hud-combo-num')).toBeVisible();
+    await expect(hud.locator('.hud-combo-num')).toHaveText('5');
     if (preset === 'focus') {
       await expect(hud.locator('.hud-pace-label')).toHaveText('vs BEST');
       await expect(page.getByTestId('hud-error-bar')).toBeVisible();
@@ -113,7 +117,6 @@ test('same chart in three presets, live speed and cover edits, manual cinema fal
     await page.keyboard.press('KeyQ');
     await expect(page.getByTestId('play-screen')).toHaveCount(0);
     await clock(0);
-    await page.evaluate(() => { delete document.body.dataset.measurement; });
   }
   await play(page);
   await expect(hud).toHaveAttribute('data-mode', 'play', { timeout: 30_000 });
