@@ -57,6 +57,7 @@ export class PhraseMemory {
   private readonly traces: SectionTrace[];
   private readonly fallback: SectionTrace;
   private readonly holds: Float64Array;
+  private holdUntil = -Infinity;
   private firstHand: Hand = 0;
   private readonly motif: Motif = { seed: 0, slots: new Float32Array(16), dominantStem: null };
   private dirty = true;
@@ -96,31 +97,39 @@ export class PhraseMemory {
     const trace = this.traces[this.index(ms)] ?? this.fallback;
     trace.previous = this.reference(trace)?.slots ?? null;
     trace.firstHand = this.firstHand;
-    trace.holdUntil = Math.max(...this.holds);
+    trace.holdUntil = this.holdUntil;
     return trace;
   }
 
   /** Record the judgement stream in session order, independent of when frames are rendered.
    * Untimed FX misses are scored MAX 1% by the engine. They are not played inputs. */
   judge(n: Note, event: Pick<JudgeEvent, 'kind' | 'percent' | 'isBreak' | 'errorMs' | 'timeMs'>): void {
-    const trace = this.traces[this.index(n.t)] ?? this.fallback;
+    const i = this.index(n.t);
+    const trace = this.traces[i] ?? this.fallback;
     trace.total += event.isBreak ? 0 : event.percent;
-    trace.accuracy = trace.total / (100 * ++trace.judged);
+    trace.judged++;
+    trace.accuracy = trace.total / (100 * trace.judged);
     this.dirty = true;
     if (event.kind === 'tail') {
       if (this.holds[n.lane] === n.endT) {
         this.mark(trace, n, Math.min(n.endT, event.timeMs));
         this.holds[n.lane] = -Infinity;
+        this.holdUntil = Math.max(...this.holds);
       }
     } else if (!event.isBreak && event.errorMs !== null) {
-      this.hit(n, event.kind === 'head' ? n.t : n.endT);
+      this.addHead(i, trace, n, n.t);
     }
   }
 
-  /** A live hold starts as a tap. Its tail extends that same mark by the duration actually held. */
-  hit(n: Note, performedEnd = n.endT): void {
+  /** A complete hit supplied without a separate tail judgement. */
+  hit(n: Note): void {
     const i = this.index(n.t);
-    const trace = this.traces[i] ?? this.fallback;
+    this.addHead(i, this.traces[i] ?? this.fallback, n, n.endT);
+    this.dirty = true;
+  }
+
+  /** A live hold starts as a tap. Its tail extends that same mark by the duration actually held. */
+  private addHead(i: number, trace: SectionTrace, n: Note, performedEnd: number): void {
     const group = trace.group;
     if (group && (!this.traces[group.anchor].filled || i < group.anchor)) group.anchor = i;
     this.mark(trace, n, performedEnd);
@@ -132,8 +141,10 @@ export class PhraseMemory {
       const count = ++trace.counts[n.src];
       if (!trace.dominantStem || count > trace.counts[trace.dominantStem]) trace.dominantStem = n.src;
     }
-    if (n.endT > n.t) this.holds[n.lane] = n.endT;
-    this.dirty = true;
+    if (n.endT > n.t) {
+      this.holds[n.lane] = n.endT;
+      this.holdUntil = Math.max(this.holdUntil, n.endT);
+    }
   }
 
   private mark(trace: SectionTrace, n: Note, end: number): void {
@@ -146,26 +157,23 @@ export class PhraseMemory {
     trace.slots[index] = Math.max(trace.slots[index], Math.min(1, 0.5 + 0.25 * length));
   }
 
+  /** Prefer a performed chorus/drop, then ordinary sections, then an outro. Within each
+   * category take the last performed reprise or, lacking one, the most complete pattern. */
+  private compare(a: SectionTrace, b: SectionTrace): number {
+    if (a.peak !== b.peak) return a.peak ? 1 : -1;
+    if (a.outro !== b.outro) return a.outro ? -1 : 1;
+    const repeat = !!this.reference(a)?.filled;
+    if (repeat !== !!this.reference(b)?.filled) return repeat ? 1 : -1;
+    if (repeat) return a.lastMs - b.lastMs;
+    return a.filled - b.filled || (a.accuracy ?? 0) - (b.accuracy ?? 0) || a.lastMs - b.lastMs;
+  }
+
   /** Shared by the closing stage and result card. No scan or allocation on unchanged frames. */
   finale(): Motif | undefined {
     if (!this.dirty) return this.hasMotif ? this.motif : undefined;
-    let best: SectionTrace | undefined;
-    let bestRank = -1;
-    for (const trace of [...this.traces, this.fallback]) {
-      if (!trace.filled) continue;
-      const repeat = !!this.reference(trace)?.filled;
-      const rank = trace.outro ? 0 : trace.peak ? (repeat ? 4 : 3) : repeat ? 2 : 1;
-      if (rank < bestRank) continue;
-      if (best && rank === bestRank) {
-        if (rank === 4 || rank === 2) {
-          if (trace.lastMs < best.lastMs) continue;
-        } else {
-          const diff = trace.filled - best.filled || (trace.accuracy ?? 0) - (best.accuracy ?? 0) || trace.lastMs - best.lastMs;
-          if (diff < 0) continue;
-        }
-      }
-      bestRank = rank;
-      best = trace;
+    let best = this.fallback.filled ? this.fallback : undefined;
+    for (const trace of this.traces) {
+      if (trace.filled && (!best || this.compare(trace, best) > 0)) best = trace;
     }
     this.dirty = false;
     this.hasMotif = !!best;
@@ -186,6 +194,7 @@ export class PhraseMemory {
 
   reset(): void {
     this.holds.fill(-Infinity);
+    this.holdUntil = -Infinity;
     this.firstHand = 0;
     this.dirty = true;
     this.motif.slots.fill(0);
