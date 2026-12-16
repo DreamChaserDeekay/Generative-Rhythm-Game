@@ -9,6 +9,7 @@ fit_lane_lora.py. Its evaluate and verify_lane_lora.py apply without changes.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 from collections import Counter
@@ -18,6 +19,26 @@ import numpy as np
 import torch
 from fit_lane_lora import batch, evaluate_adapter, read_index, scores, write_adapter
 from torch.nn import functional as F
+
+
+def nested_training_set(index, anchor, count):
+    """For ablations only. Add train IDs by a fixed hash order, keeping val/test unchanged."""
+    train = {r["uid"]: r for r in index if r["split"] == "train"}
+    first = [r for r in anchor if r["split"] == "train"]
+    if not first or not len(first) <= count <= len(train):
+        raise ValueError("Training chart count must cover the original set and fit in the new one")
+    split_by_title = {r["sid"]: r["split"] for r in anchor}
+    if any(split_by_title.get(r["sid"], r["split"]) != r["split"] for r in index):
+        raise ValueError("Previous songs must stay in their original partition")
+    keep = set()
+    for r in first:
+        match = train.get(r["uid"])
+        if match is None or any(match[key] != r[key] for key in ("sid", "k", "game")):
+            raise ValueError("Previous training chart missing or in a different group")
+        keep.add(r["uid"])
+    rest = sorted(train.keys() - keep, key=lambda uid: hashlib.sha256(uid.encode()).digest())
+    keep.update(rest[: count - len(keep)])
+    return [r for r in index if r["split"] != "train" or r["uid"] in keep]
 
 
 def training_set(index, k, width):
@@ -196,6 +217,12 @@ def run(args):
     index = read_index(src)
     if not index or (args.count is not None and len(index) != args.count):
         raise ValueError(f"Unexpected number of feature files: {len(index)}")
+    if (args.anchor_features is None) != (args.train_charts is None):
+        raise ValueError("Use --anchor-features and --train-charts together")
+    if args.anchor_features is not None:
+        if any(dst.glob("*K/adapter_model.safetensors")):
+            raise ValueError("Use a fresh output directory for each training-size control")
+        index = nested_training_set(index, read_index(args.anchor_features / args.model), args.train_charts)
     report = {
         "model": args.model,
         "total": len(index),
@@ -205,6 +232,8 @@ def run(args):
         "keys": {},
         "solver": "centred-lbfgs",
     }
+    if args.train_charts is not None:
+        report["trainingSizeControl"] = args.train_charts
     with np.load(src / "base.npz", allow_pickle=False) as base:
         if str(base["model"]) != args.model:
             raise ValueError("Mismatched model")
@@ -240,4 +269,6 @@ if __name__ == "__main__":
     ap.add_argument("--threads", type=int, default=3)
     ap.add_argument("--iterations", type=int, default=36)
     ap.add_argument("--count", type=int)
+    ap.add_argument("--anchor-features", type=Path, help="Retain these old training IDs in a size control")
+    ap.add_argument("--train-charts", type=int, help="Number of training charts in a size control")
     run(ap.parse_args())

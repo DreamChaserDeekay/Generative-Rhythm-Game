@@ -10,7 +10,14 @@ import torch
 from compare_lane_packs import group_report, previous_splits
 from extract_lane_states import packed_count, validate_partition, windows
 from fit_lane_lora import batch, evaluate_adapter, read_index, write_adapter
-from fit_lane_pack import coordinates, fit, objective, training_set, weights
+from fit_lane_pack import (
+    coordinates,
+    fit,
+    nested_training_set,
+    objective,
+    training_set,
+    weights,
+)
 from torch.nn import functional as F
 
 
@@ -107,6 +114,25 @@ class SolverChecks(unittest.TestCase):
         # No activations at all in the test record. Even fitting all candidates must succeed.
         np.savez(self.root / "blind.npz", id="blind", sid="never", game="b", split="test", k=4, windows=1)
         self.index = read_index(self.root)
+
+    def test_size_controls_keep_reference_ids_and_all_validation_and_test_records(self):
+        anchor = [r for r in self.index if r["uid"] in ("0", "2", "7")]
+        sizes = [nested_training_set(self.index, anchor, size) for size in (2, 4, 6)]
+        fixed = [r for r in self.index if r["split"] != "train"]
+        for control in sizes:
+            self.assertEqual([r for r in control if r["split"] != "train"], fixed)
+        train = [{r["uid"] for r in rows if r["split"] == "train"} for rows in sizes]
+        self.assertEqual(train[0], {"0", "2"})
+        self.assertEqual(len(train[1]), 4)
+        self.assertTrue(train[0] < train[1] < train[2])
+        self.assertEqual(sizes[-1], self.index)
+        self.assertEqual(nested_training_set(self.index[::-1], anchor, 4), sizes[1][::-1])
+        with self.assertRaisesRegex(ValueError, "missing"):
+            nested_training_set(self.index, [dict(anchor[0], uid="blind")], 4)
+        with self.assertRaisesRegex(ValueError, "count"):
+            nested_training_set(self.index, anchor, 1)
+        with self.assertRaisesRegex(ValueError, "original partition"):
+            nested_training_set(self.index, [*anchor, {"sid": "4", "split": "test"}], 4)
 
     def test_reference_covariance_and_weights(self):
         train = training_set(self.index, 4, 16)
