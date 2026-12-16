@@ -279,6 +279,43 @@ test('CPU mapper opt-in selects mini without installing, and fast mode can be ro
   expect(errors).toEqual([]);
 });
 
+test('installed lane weights switch separately from acceleration and survive reopening the tab', async ({ page }) => {
+  const errors = trackErrors(page);
+  const settings = {
+    model: 'v32-mini', precision: 'auto', allowCpu: true, accelerate: true, patternWeights: true,
+    starsScale: 1, holdNoteRatio: null, temperature: null, hitsounds: true, lookback: .5, lookahead: .4, parallel: false,
+  };
+  const status = () => ({
+    enabled: true, state: 'ready', model: settings.model, gpus: [], home: '/tmp/e2e-mapper', settings,
+    patternKeys: settings.model === 'v32-mini' ? [4, 5, 6, 8] : [],
+  });
+  const patches: Record<string, unknown>[] = [];
+  await page.route((url) => url.pathname === '/api/mapper', (r) => r.fulfill({ json: status() }));
+  await page.route((url) => url.pathname === '/api/mapper/settings', (r) => {
+    const patch = r.request().postDataJSON();
+    patches.push(patch);
+    Object.assign(settings, patch);
+    return r.fulfill({ json: status() });
+  });
+  await openSettings(page);
+  await settingsTab(page, 'mapper');
+  const flip = page.getByTestId('mapper-pattern-weights-flip');
+  await flip.click();
+  await expect.poll(() => settings.patternWeights).toBe(false);
+  await settingsTab(page, 'play');
+  await settingsTab(page, 'mapper');
+  await flip.click();
+  await expect.poll(() => settings.patternWeights).toBe(true);
+  expect(patches).toEqual([{ patternWeights: false }, { patternWeights: true }]);
+  expect(settings.accelerate).toBe(true);
+  settings.model = 'v32';
+  await settingsTab(page, 'play');
+  await settingsTab(page, 'mapper');
+  await expect(page.getByTestId('mapper-settings')).toBeVisible();
+  await expect(flip).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('모두 초기화 takes a second press within 3 s, keeps the favourites, and can be undone', async ({ page }) => {
   const errors = trackErrors(page);
   await startWith(page, { hiSpeed: 6.5, inputOffsetMs: 12, favorites: ['00000000000000aa'], songOffsets: { '00000000000000aa': 7 } });

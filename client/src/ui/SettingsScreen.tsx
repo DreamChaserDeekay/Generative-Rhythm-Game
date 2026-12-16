@@ -1803,7 +1803,7 @@ function MapperPanel({
         </p>
       )}
       {status.settings && status.state !== 'unsupported' && (
-        <MapperSettingsRows settings={status.settings} autoPrecision={autoPrecision(status)} onHelp={onHelp} onDefault={onDefault} onSaved={setStatus} onError={setError} />
+        <MapperSettingsRows settings={status.settings} patternKeys={status.patternKeys} autoPrecision={autoPrecision(status)} onHelp={onHelp} onDefault={onDefault} onSaved={setStatus} onError={setError} />
       )}
     </div>
   );
@@ -1824,6 +1824,7 @@ export function autoPrecision(status: MapperStatus): string | null {
  */
 function MapperSettingsRows({
   settings,
+  patternKeys,
   autoPrecision: auto,
   onHelp,
   onDefault,
@@ -1831,6 +1832,7 @@ function MapperSettingsRows({
   onError,
 }: {
   settings: MapperSettings;
+  patternKeys?: number[];
   autoPrecision: string | null;
   onHelp: (help: string) => void;
   onDefault: (text: string | null) => void;
@@ -1935,6 +1937,17 @@ function MapperSettingsRows({
           defaultValue={MAPPER_DEFAULTS.accelerate}
           onChange={(v) => change('accelerate', v)}
           help={`난이도 재시도를 줄입니다. 지원되는 디코더에서는 음원 분석을 재사용하고 CPU로 여러 토큰을 한 번에 검증합니다. 같은 시드에서도 배치가 달라질 수 있습니다.${remade}`}
+        />
+      )}
+      {!!patternKeys?.length && typeof shown.patternWeights === 'boolean' && (
+        <Toggle
+          {...row}
+          label="건반 배치 학습값"
+          testId="mapper-pattern-weights"
+          value={shown.patternWeights}
+          defaultValue={MAPPER_DEFAULTS.patternWeights}
+          onChange={(v) => change('patternWeights', v)}
+          help={`이 모델의 ${patternKeys.map((k) => k + '키').join('·')}에 설치된 건반 배치 가중치를 씁니다. FX 모드도 같은 키 수를 따릅니다. 끄면 기본 배치 모델로 돌아갑니다.${remade}`}
         />
       )}
       <Toggle

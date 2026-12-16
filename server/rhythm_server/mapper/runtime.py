@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..config import REPO_ROOT, load_config
+from .lora import adapters
 
 log = logging.getLogger("rhythm_server.mapper")
 
@@ -59,6 +60,7 @@ USER_SETTINGS: dict[str, Any] = {
     "model": ("v32", "v32-mini"),
     "allowCpu": bool,
     "accelerate": bool,
+    "patternWeights": bool,
     "precision": ("auto", "fp32", "fp16"),
     "starsScale": (0.5, 2.0, False),
     "holdNoteRatio": (0.0, 1.0, True),
@@ -364,6 +366,9 @@ class Runtime:
         gpus = self.gpus()
         state = self.state()
         out: dict[str, Any] = {"enabled": True, "model": cfg.get("model", "v32"), "gpus": gpus, "home": str(self.root)}
+        if (self.root / "lora" / "lanes").is_dir():
+            available = adapters({**cfg, "patternWeights": True}, self.root)
+            out["patternKeys"] = [k for k, entry in available.items() if entry.get("laneHead")]
         with self._lock:
             installing = self._thread is not None and self._thread.is_alive()
             progress, error = self._progress, self._error

@@ -346,6 +346,8 @@ describe('what the chart info says about how an AI chart was made', () => {
   it('names the model, the precision (with the encoder when it differs) and the seconds', () => {
     const meta = (generator: Record<string, unknown>) => ({ chartId: 'c', level: 9, noteCount: 1, generator }) as unknown as ServerChart['meta'];
     expect(aiMakingLabel(meta({ name: 'grg', seed: 1 }))).toBeNull();
+    expect(aiMakingLabel(meta({ name: 'mapperatorinator', model: 'v32-mini', lora: { tag: 'local' }, seconds: 18 }))).toBe('v32-mini + LoRA · 18초');
+    expect(aiMakingLabel(meta({ name: 'mapperatorinator', model: 'v32-mini', lora: {} }))).toBe('v32-mini');
     expect(aiMakingLabel(meta({ name: 'mapperatorinator', model: 'v32', precision: 'fp32', seconds: 83.4 }))).toBe('v32 · fp32 · 83초');
     // fp16 runs the encoder in fp32 (worker.encoder_fp32); the label tells such a chart from an older fp16 one
     expect(aiMakingLabel(meta({ name: 'mapperatorinator', model: 'v32', precision: 'fp16', encoder: 'fp32', seconds: 20.6 }))).toBe('v32 · fp16(인코더 fp32) · 21초');

@@ -223,17 +223,39 @@ def _local_checkpoint(repo: str, auto_select: bool) -> str:
 
 
 def _half_star_classes(args, model, tokenizer) -> bool:
-    """Only the discrete, unmodified v32 difficulty input can skip a retry."""
+    """Lane-only adapters also leave the discrete difficulty input unchanged."""
     train = getattr(args, "train", None)
     return bool(
         getattr(args, "model_path", None) in _BACKBONES
-        and not getattr(args, "lora_path", None)
+        and (not getattr(args, "lora_path", None) or getattr(args, "grg_lane_head", False))
         and getattr(getattr(train, "data", None), "add_diff_token", False)
         and not getattr(getattr(train, "model", None), "do_difficulty_embed", True)
         and not getattr(model, "do_difficulty_embed", True)
         and getattr(tokenizer, "num_diff_classes", None) == 24
         and getattr(tokenizer, "max_difficulty", None) == 12
     )
+
+
+def _check_lane_checkpoint(args, metadata, checkpoint, subfolder) -> None:
+    """A PEFT shape match alone cannot distinguish two revisions of the same checkpoint."""
+    import hashlib
+    from safetensors import safe_open
+
+    spec = (metadata or {}).get("grg") or {}
+    expected = spec.get("baseHeadSha256")
+    if (spec.get("keys") != args.keycount or spec.get("type") != "lane-head-v1"
+            or args.model_path != f"OliBomby/Mapperatorinator-{spec.get('model')}" or not expected):
+        raise ValueError("건반 배치 학습값의 키 수나 대상 모델이 다릅니다.")
+    file = Path(checkpoint) / (subfolder or "") / "model.safetensors"
+    if not file.is_file():
+        from transformers.utils import cached_file
+
+        file = Path(cached_file(checkpoint, "model.safetensors", subfolder=subfolder or ""))
+    # Read just the output projection at cold load, before any fp16 conversion or PEFT merge.
+    with safe_open(str(file), framework="np") as weights:
+        head = weights.get_tensor("transformer.proj_out.weight")
+        if hashlib.sha256(head.astype("<f4", copy=False).tobytes()).hexdigest() != expected:
+            raise ValueError("건반 배치 학습에 쓴 모델과 현재 모델의 버전이 다릅니다. 채보 생성 설정에서 건반 배치 학습값을 끌 수 있습니다.")
 
 
 def _files_signature(folder: Path) -> tuple:
@@ -346,6 +368,7 @@ class Generator:
         # what the adapter is (lora.py's tag: its weights and settings); the folder's files are
         # checked here as well, so an adapter replaced under the same name is never the old one
         args.lora_tag = str(req.get("loraTag") or "") if args.lora_path else ""
+        args.grg_lane_head = bool(args.lora_path and req.get("laneHead"))
         args.title = req.get("title") or "Generative Rhythm"
         args.artist = req.get("artist") or ""
         args.creator = "Mapperatorinator"
@@ -370,10 +393,11 @@ class Generator:
         key = (args.model_path, args.gamemode, args.precision, args.device, args.attn_implementation, auto_select, adapter)
         if key not in self.models:
             source = args.model_path
-            if getattr(args, "grg_accelerate", False) and args.gamemode == 3 and not lora_path:
+            if args.gamemode == 3 and (getattr(args, "grg_lane_head", False)
+                                       or (getattr(args, "grg_accelerate", False) and not lora_path)):
                 source = _local_checkpoint(source, auto_select)
             if lora_path:
-                self._lora_fits(args, auto_select)
+                self._lora_fits(args, auto_select, source)
             # another model, precision or adapter (the settings or the key mode changed, or the
             # adapter's files did): the old ones leave the GPU first (the timing pass's base model,
             # auto_select False, stays)
@@ -398,7 +422,7 @@ class Generator:
             self.models[key] = (model, tokenizer)
         return self.models[key]
 
-    def _lora_fits(self, args, auto_select: bool) -> None:
+    def _lora_fits(self, args, auto_select: bool, source: str) -> None:
         """Mapperatorinator skips, with a printed line only, an adapter whose metadata names other
         checkpoint subfolders (mapperatorinator_lora_metadata.json: one trained on gamemode=0 for the
         gamemode=3 model): the chart would be the base model's under the adapter's name. And PEFT
@@ -406,11 +430,13 @@ class Generator:
         folder = Path(args.lora_path)
         if not (folder / "adapter_config.json").is_file() or not (folder / "adapter_model.safetensors").is_file():
             raise ValueError(f"LoRA 어댑터 폴더가 아닙니다 (adapter_config.json, adapter_model.safetensors): {folder}")
-        ckpt, subfolder = self.inference.resolve_model_checkpoint_path(args.model_path, gamemode=args.gamemode, auto_select_gamemode_model=auto_select)
-        fits, _ = self.inference.resolve_compatible_lora_path(
+        ckpt, subfolder = self.inference.resolve_model_checkpoint_path(source, gamemode=args.gamemode, auto_select_gamemode_model=auto_select)
+        fits, metadata = self.inference.resolve_compatible_lora_path(
             args.lora_path, ckpt_subfolder=self.inference.get_model_checkpoint_subfolder(ckpt, subfolder), verbose=False)
         if not fits:
             raise ValueError(f"LoRA 어댑터가 이 모델({args.model_path} gamemode={args.gamemode})의 것이 아닙니다: {folder}")
+        if getattr(args, "grg_lane_head", False):
+            _check_lane_checkpoint(args, metadata, ckpt, subfolder)
 
     def generate(self, req: dict) -> dict:
         t0 = time.time()

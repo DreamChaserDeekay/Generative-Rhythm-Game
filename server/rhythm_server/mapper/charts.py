@@ -78,7 +78,11 @@ def stars_for(level: float, table: list[list[float]]) -> float:
 
 
 def calibrated_anchors(cfg: dict[str, Any], key_mode: str) -> list[list[float]]:
-    if not cfg.get("accelerate") or cfg.get("parallel") or lora_of(key_mode, cfg) or conditions_of(key_mode, cfg):
+    # A lane-head adapter only changes the column logits. Preserve the base model's
+    # difficulty calibration, including for +FX. General-purpose LoRAs may change density.
+    adapter = lora_of(key_mode, cfg)
+    if (not cfg.get("accelerate") or cfg.get("parallel") or (adapter and not adapter.get("laneHead"))
+            or conditions_of(key_mode, cfg)):
         return []
     mode = f"{len(columns(key_mode))}K"
     return (cfg.get("acceleratedStars") or {}).get(cfg.get("model", "v32"), {}).get(mode, [])
@@ -708,6 +712,11 @@ def request_for(
     instead (a try of fit.py); `end_ms`: where the music ends when the song ends in a silence (the
     model stops there)."""
     extra: dict[str, Any] = {}
+    adapter = lora_of(key_mode, cfg)
+    if adapter:
+        extra.update(lora=adapter["path"], loraTag=adapter["tag"])
+        if adapter.get("laneHead"):
+            extra["laneHead"] = True
     if cfg.get("accelerate"):
         extra["accelerate"] = True
         mus = musicality_payload(cfg)
@@ -732,6 +741,4 @@ def request_for(
         "precision": cfg.get("precision", "auto"), "device": "cpu" if cfg.get("_cpu") else "auto",
         "title": meta.get("title"), "artist": meta.get("artist"),
         **conditions_of(key_mode, cfg),
-        # the adapter's tag too: the worker loads it again when the folder now holds another (lora.py)
-        **({"lora": lora_of(key_mode, cfg)["path"], "loraTag": lora_of(key_mode, cfg)["tag"]} if lora_of(key_mode, cfg) else {}),
     }

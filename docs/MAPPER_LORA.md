@@ -1,5 +1,7 @@
 # Mapperatorinator 5 · 6 · 8키 채보: LoRA 학습 준비 (2026-11-18, `claude/mapper-lora`)
 
+> **2026년 12월 16일 후속 실험** · [건반 배치 LoRA 학습과 적용](MAPPER_PATTERN_WEIGHTS.md)에서 CPU로 학습한 4·5·6·8키 가중치, 평가 결과와 설치 방법을 확인할 수 있다.
+
 요청: 백로그의 "mapperatorinator 5, 6, 8키 채보 학습". 이 문서는 학습 **전까지**의 준비다: 지금 무엇이 나쁜지의 숫자, 학습 없이 되는지, 데이터, 학습 절차와 Windows에서 되는지의 증명, 앱 연결, 사용자가 돌릴 것. 긴 학습은 돌리지 않았다(클라우드 세션과 GitHub 러너에는 GPU가 없다).
 
 - 클라우드 세션에서는 Mapperatorinator를 설치하거나 실행하지 않았다. 소스는 고정 커밋 `5884d1b`를 읽기만 했고, 실행은 GitHub Actions 러너에서만 했다.

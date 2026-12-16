@@ -13,6 +13,9 @@ read as JSON: lora_alpha changes the merged weights as much as the file does). I
 than the base model's, and than another adapter's. Without an adapter the ids are what they were.
 The worker keys its loaded models by the same tag, so an adapter replaced in its folder is loaded
 again (worker.py).
+
+Optional lane-head packs live separately under lora/lanes/<model>/<N>K/. They compete neither
+with a named adapter nor with a legacy per-key adapter. See docs/MAPPER_PATTERN_WEIGHTS.md.
 """
 
 from __future__ import annotations
@@ -24,10 +27,10 @@ from typing import Any
 
 CONFIG, WEIGHTS = "adapter_config.json", "adapter_model.safetensors"
 # the tags hashed already: (config path, size, mtime, weights path, size, mtime) -> tag
-_TAGS: dict[tuple[str, int, int, str, int, int], str] = {}
+_TAGS: dict[tuple[str, int, int, str, int, int], tuple[str, str]] = {}
 
 
-def _tag(folder: Path, settings: dict[str, Any]) -> str:
+def _tag(folder: Path, settings: dict[str, Any]) -> tuple[str, str]:
     """The adapter's identity: its weights' bytes and its settings (key order and spacing aside)."""
     config, weights = (folder / CONFIG).stat(), (folder / WEIGHTS).stat()
     key = (str(folder / CONFIG), config.st_size, config.st_mtime_ns, str(folder / WEIGHTS), weights.st_size, weights.st_mtime_ns)
@@ -36,12 +39,13 @@ def _tag(folder: Path, settings: dict[str, Any]) -> str:
         with open(folder / WEIGHTS, "rb") as f:
             for block in iter(lambda: f.read(1 << 20), b""):
                 digest.update(block)
+        file_hash = digest.hexdigest()
         digest.update(b"\0" + json.dumps(settings, sort_keys=True, separators=(",", ":")).encode("utf-8"))
-        _TAGS[key] = digest.hexdigest()[:12]
+        _TAGS[key] = (digest.hexdigest()[:12], file_hash)
     return _TAGS[key]
 
 
-def adapter(folder: Path) -> dict[str, Any] | None:
+def adapter(folder: Path, *, expected_sha256: str | None = None) -> dict[str, Any] | None:
     """What a folder's adapter is ({"path", "tag", "r", "alpha"}), None when it holds none. Only
     safetensors weights count: PEFT would unpickle an adapter_model.bin."""
     if not (folder / CONFIG).is_file() or not (folder / WEIGHTS).is_file():
@@ -50,10 +54,37 @@ def adapter(folder: Path) -> dict[str, Any] | None:
         settings = json.loads((folder / CONFIG).read_text(encoding="utf-8"))
         if not isinstance(settings, dict):
             return None
-        tag = _tag(folder, settings)
+        tag, file_hash = _tag(folder, settings)
+        if expected_sha256 is not None and file_hash != expected_sha256:
+            return None
     except (OSError, ValueError):
         return None
     return {"path": str(folder), "tag": tag, "r": settings.get("r"), "alpha": settings.get("lora_alpha")}
+
+
+def _lane_head(base: Path, model: str, keys: int) -> dict[str, Any] | None:
+    """Only accept local pattern packs for the exact model and keyboard being used."""
+    if model not in ("v32", "v32-mini") or keys not in (4, 5, 6, 8):
+        return None
+    folder = base / "lanes" / model / f"{keys}K"
+    if not (folder / CONFIG).is_file():
+        return None
+    try:
+        metadata = json.loads((folder / "mapperatorinator_lora_metadata.json").read_text(encoding="utf-8"))
+        spec = metadata["grg"]
+        settings = json.loads((folder / CONFIG).read_text(encoding="utf-8"))
+        if (metadata["ckpt_subfolders"] != ["gamemode=3"] or spec["type"] != "lane-head-v1"
+                or spec["model"] != model or spec["keys"] != keys
+                or settings["peft_type"] != "LORA" or settings["target_modules"] != ["transformer.proj_out"]
+                or settings["base_model_name_or_path"] != f"OliBomby/Mapperatorinator-{model}"
+                or settings["bias"] != "none" or settings["r"] != settings["lora_alpha"]):
+            return None
+        one = adapter(folder, expected_sha256=str(spec["adapterSha256"]))
+        if one:
+            return {**one, "laneHead": True}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
 
 
 def adapters(cfg: dict[str, Any], root: Path) -> dict[int, dict[str, Any]]:
@@ -69,6 +100,8 @@ def adapters(cfg: dict[str, Any], root: Path) -> dict[int, dict[str, Any]]:
         name = named.get(f"{keys}K")
         folder = (base / str(name) if not Path(str(name)).is_absolute() else Path(str(name))) if name else base / f"{keys}K"
         one = adapter(folder)
+        if one is None and not name and cfg.get("patternWeights", True):
+            one = _lane_head(base, str(cfg.get("model", "v32")), keys)
         if one is not None:
             found[keys] = one
     return found

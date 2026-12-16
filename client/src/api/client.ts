@@ -184,6 +184,8 @@ export interface MapperStatus {
     torch?: string;
     model?: string;
   };
+  /** Key counts with a checked lane adapter for the selected model. */
+  patternKeys?: number[];
   /** The last chart Mapperatorinator failed on (its request was answered with the error; asking again tries again). */
   lastError?: { chart: string; error: string; at: number } | null;
   /** The settings screen's settings (kept in the runtime folder). */
@@ -197,6 +199,7 @@ export interface MapperSettings {
   /** Optional for servers predating CPU setup and the GRG accelerator. */
   allowCpu?: boolean;
   accelerate?: boolean;
+  patternWeights?: boolean;
   precision: 'auto' | 'fp32' | 'fp16';
   /** The star rating asked for, times this (1: the level table's). */
   starsScale: number;

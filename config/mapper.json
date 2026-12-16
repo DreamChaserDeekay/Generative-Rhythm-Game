@@ -4,6 +4,7 @@
   "requireNvidia": true,
   "allowCpu": false,
   "accelerate": true,
+  "patternWeights": true,
   "precision": "auto",
   "hitsounds": true,
   "lookback": 0.5,
