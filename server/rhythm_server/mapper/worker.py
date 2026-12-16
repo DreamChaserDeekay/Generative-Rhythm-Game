@@ -179,11 +179,61 @@ def encoder_fp32(model) -> None:
     model.get_encoder = get_encoder
 
 
-def download(repo: str) -> dict:
-    from huggingface_hub import snapshot_download
+# The timing and mania passes use different weight files. Transformers
+# also constructs default configs during model loading, including the base
+# Whisper config when loading v32. Only the tiny config files are
+# needed from OpenAI's repositories.
+_BACKBONES = {
+    "OliBomby/Mapperatorinator-v32-mini": ("openai/whisper-base",),
+    "OliBomby/Mapperatorinator-v32": ("openai/whisper-base", "openai/whisper-small"),
+}
 
-    path = snapshot_download(repo, allow_patterns=["gamemode=3/*", "*.json"])
+
+def download(repo: str) -> dict:
+    from huggingface_hub import hf_hub_download, snapshot_download
+
+    patterns = ["gamemode=3/*", "*.json"]
+    if repo in _BACKBONES:
+        patterns.append("model.safetensors")
+    path = snapshot_download(repo, allow_patterns=patterns)
+    for name in _BACKBONES.get(repo, ()):
+        hf_hub_download(name, "config.json")
     return {"path": path}
+
+
+def _local_checkpoint(repo: str, auto_select: bool) -> str:
+    """Use a complete installed snapshot without per-file network probes.
+
+    A missing file keeps the regular Hub flow. Preserve the repo id for
+    custom models and allow explicit refresh during installation.
+    """
+    if repo not in _BACKBONES:
+        return repo
+    from huggingface_hub import try_to_load_from_cache
+
+    subdir = "gamemode=3/" if auto_select else ""
+    cached = try_to_load_from_cache(repo, subdir + "model.safetensors")
+    if not isinstance(cached, str):
+        return repo
+    folder = Path(cached).parent
+    if not all((folder / f).is_file() for f in
+               ("config.json", "generation_config.json", "tokenizer.json", "model.safetensors")):
+        return repo
+    return str(folder.parent if auto_select else folder)
+
+
+def _half_star_classes(args, model, tokenizer) -> bool:
+    """Only the discrete, unmodified v32 difficulty input can skip a retry."""
+    train = getattr(args, "train", None)
+    return bool(
+        getattr(args, "model_path", None) in _BACKBONES
+        and not getattr(args, "lora_path", None)
+        and getattr(getattr(train, "data", None), "add_diff_token", False)
+        and not getattr(getattr(train, "model", None), "do_difficulty_embed", True)
+        and not getattr(model, "do_difficulty_embed", True)
+        and getattr(tokenizer, "num_diff_classes", None) == 24
+        and getattr(tokenizer, "max_difficulty", None) == 12
+    )
 
 
 def _files_signature(folder: Path) -> tuple:
@@ -239,6 +289,17 @@ class Generator:
         args.difficulty = float(req["difficulty"])
         args.seed = int(req["seed"]) % (2**31)
         args.hold_note_ratio = req.get("holdNoteRatio")
+        if req.get("accelerate") and hasattr(args, "grg_accelerate"):
+            args.grg_accelerate = True
+            args.grg_stats = {}
+            if req.get("cues") and hasattr(args, "mania_melody"):
+                from grg.repeats import melody_points, verified_repeats
+
+                args.mania_melody = melody_points(req["cues"]) if req.get("useMelody", True) else []
+                if args.hold_note_ratio is None and req.get("useRepeats", True):
+                    args.mania_repeat_spans = verified_repeats(req["cues"], fragments=True)
+                    args.mania_density = float(req.get("density") or 0.)
+                args.grg_stats.update(melody=len(args.mania_melody), repeats=len(args.mania_repeat_spans))
         # hitsound and volume tokens are two of a mania note's five: off, the decode is that much
         # shorter (the app plays its own keysounds; the model then maps as for an unhitsounded map)
         args.hitsounded = bool(req.get("hitsounds", True))
@@ -308,6 +369,9 @@ class Generator:
         adapter = (lora_path, getattr(args, "lora_tag", ""), _files_signature(Path(lora_path))) if lora_path else None
         key = (args.model_path, args.gamemode, args.precision, args.device, args.attn_implementation, auto_select, adapter)
         if key not in self.models:
+            source = args.model_path
+            if getattr(args, "grg_accelerate", False) and args.gamemode == 3 and not lora_path:
+                source = _local_checkpoint(source, auto_select)
             if lora_path:
                 self._lora_fits(args, auto_select)
             # another model, precision or adapter (the settings or the key mode changed, or the
@@ -325,7 +389,7 @@ class Generator:
             except Exception:
                 pass
             model, tokenizer = self.inference.load_model_with_server(
-                args.model_path, args.train, args.device, max_batch_size=args.max_batch_size, use_server=False,
+                source, args.train, args.device, max_batch_size=args.max_batch_size, use_server=False,
                 precision=args.precision, attn_implementation=args.attn_implementation, lora_path=lora_path,
                 gamemode=args.gamemode, auto_select_gamemode_model=auto_select, fast_decoder_loop=args.fast_decoder_loop,
             )
@@ -351,6 +415,13 @@ class Generator:
     def generate(self, req: dict) -> dict:
         t0 = time.time()
         args = self.args_for(req)
+        if str(args.device) == "cpu" and not (os.getenv("OMP_NUM_THREADS") or os.getenv("MKL_NUM_THREADS")):
+            # Decoder steps are tiny, bandwidth-bound products. Avoid waking
+            # every logical core for every token. Respect explicit overrides.
+            import torch
+
+            if torch.get_num_threads() > 6:
+                torch.set_num_threads(6)
         self.inference.setup_inference_environment(args.seed)
         model, tokenizer = self._model(args, args.auto_select_gamemode_model)
         timing_model = timing_tokenizer = None
@@ -369,6 +440,10 @@ class Generator:
         except Exception:
             pass
         answer = {"osu": str(path), "seconds": round(time.time() - t0, 2), "device": args.device, "precision": args.precision}
+        if getattr(args, "grg_accelerate", False):
+            answer["acceleration"] = args.grg_stats
+            if _half_star_classes(args, model, tokenizer):
+                answer["acceleration"]["difficultyStep"] = 0.5
         if id(model) in _ENCODERS32:
             answer["encoder"] = "fp32"
         if args.lora_path:

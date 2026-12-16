@@ -176,19 +176,26 @@ def evaluate(notes: list[dict[str, Any]], analysis: dict[str, Any], key_mode: st
     holds = [n for n in key_notes if n.get("type") == "hold"]
     taps = [n for n in key_notes if n.get("type") != "hold"]
 
-    def sound(n: dict[str, Any]) -> float | None:
-        o = onsets.near(float(n["t"]), MATCH_MS)
-        if o is None:
-            return None
-        end = o.get("sustainEnd")
-        return max(0.0, float(end) - float(o["t"])) if end is not None else 0.0
+    def sounds(notes):
+        for n in notes:
+            o = onsets.near(float(n["t"]), MATCH_MS)
+            if o is not None:
+                end = o.get("sustainEnd")
+                yield max(0.0, float(end) - float(o["t"])) if end is not None else None
 
-    hold_sounds = [s for s in map(sound, holds) if s is not None]
-    tap_sounds = [s for s in map(sound, taps) if s is not None]
+    # The original metric counts a matched onset without a detected tail
+    # as short. Keep it comparable, but expose that group separately from
+    # sounds whose duration was actually estimated. Ignore unmatched hits.
+    hold_sounds = list(sounds(holds))
+    tap_sounds = list(sounds(taps))
+    unknown = hold_sounds.count(None)
+    measured_short = sum(s is not None and s < SHORT_SOUND_MS for s in hold_sounds)
     out["holds"] = {
         "holds": len(holds), "holdShare": _share(len(holds), len(key_notes)),
-        "onShortSound": _share(sum(s < SHORT_SOUND_MS for s in hold_sounds), len(hold_sounds)),
-        "tapsOnLongSound": _share(sum(s >= LONG_SOUND_MS for s in tap_sounds), len(tap_sounds)),
+        "matched": len(hold_sounds), "unknownSustain": unknown, "measuredShort": measured_short,
+        "onMeasuredShortSound": _share(measured_short, len(hold_sounds) - unknown),
+        "onShortSound": _share(measured_short + unknown, len(hold_sounds)),
+        "tapsOnLongSound": _share(sum(s is not None and s >= LONG_SOUND_MS for s in tap_sounds), len(tap_sounds)),
     }
 
     rows = []
@@ -235,7 +242,9 @@ def headline(report: dict[str, Any]) -> dict[str, Any]:
         "repeatNotesRatio": r["repeat"]["notesRatio"],
         "leftShare": r["hands"]["leftShare"],
         "jacksPer100": r["jacks"]["per100"],
+        "holdShare": r["holds"]["holdShare"],
         "holdsOnShortSound": r["holds"]["onShortSound"],
+        "holdsOnMeasuredShortSound": r["holds"]["onMeasuredShortSound"],
         "tapsOnLongSound": r["holds"]["tapsOnLongSound"],
         "densityVsEnergy": r["density"]["energyCorrelation"],
         "laneMinOverEven": r["lanes"]["minOverEven"],

@@ -42,9 +42,11 @@ from ..difficulty.tiers import resolve_tier
 from .fit import thinned
 from .fx import fx_notes
 from .musicality import optimize_musicality, settings_payload as musicality_payload
+from .density_prior import DENSITY, TEMPO_EXPONENT
 
 # the request and conversion's form; part of every chart id (a new one makes charts anew)
 MAPPER_VERSION = "3"
+ACCELERATION_VERSION = 1
 # a note within this of an analysed onset follows that onset's stem (keysounds)
 SRC_TOLERANCE_MS = 45.0
 # holds shorter than this are taps
@@ -75,13 +77,24 @@ def stars_for(level: float, table: list[list[float]]) -> float:
     return pts[-1][1]
 
 
+def calibrated_anchors(cfg: dict[str, Any], key_mode: str) -> list[list[float]]:
+    if not cfg.get("accelerate") or cfg.get("parallel") or lora_of(key_mode, cfg) or conditions_of(key_mode, cfg):
+        return []
+    mode = f"{len(columns(key_mode))}K"
+    return (cfg.get("acceleratedStars") or {}).get(cfg.get("model", "v32"), {}).get(mode, [])
+
+
 def stars_table(cfg: dict[str, Any], key_mode: str | None = None) -> list[list[float]]:
     """The level -> star rating table of a key mode's charts: starsForLevelByMode of its key count
     (4K+FX and 6K+FX are made as 4K and 6K), else starsForLevel."""
     if key_mode is not None:
+        mode = f"{len(columns(key_mode))}K"
         by_mode = cfg.get("starsForLevelByMode") or {}
-        table = by_mode.get(f"{len(columns(key_mode))}K")
+        table = by_mode.get(mode)
         if table:
+            anchors = calibrated_anchors(cfg, key_mode)
+            if anchors:
+                return [[level, stars] for level, stars in sorted({**dict(table), **dict(anchors)}.items())]
             return table
     return cfg["starsForLevel"]
 
@@ -108,8 +121,19 @@ CHART_SETTINGS = (
 )
 
 
+def density_tag(mode: str | None = None) -> str:
+    """A retrained curve changes the repeat guidance, including for +FX."""
+    keys = f"{len(columns(mode))}K" if mode else None
+    inputs = (DENSITY[keys], TEMPO_EXPONENT[keys]) if keys else (DENSITY, TEMPO_EXPONENT)
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:12]
+
+
 def settings_tag(cfg: dict[str, Any]) -> str:
     payload = {k: cfg.get(k) for k in CHART_SETTINGS}
+    if cfg.get("accelerate"):
+        payload["accelerate"] = ACCELERATION_VERSION
+        payload["density"] = density_tag()
+        payload["acceleratedStars"] = (cfg.get("acceleratedStars") or {}).get(cfg.get("model", "v32"))
     # the adapters and conditions in use make other charts too (absent, the tag is what it was)
     if cfg.get("_lora"):
         payload["lora"] = {str(k): v["tag"] for k, v in sorted(cfg["_lora"].items())}
@@ -169,6 +193,9 @@ def chart_id(analysis: dict[str, Any], key_mode: str, difficulty: str, level: in
         "camera": cfg.get("cameraFrom", "notes"),
     }
     # an adapter's or a condition's charts are other charts; without either the id is what it was
+    if cfg.get("accelerate"):
+        payload["accelerate"] = ACCELERATION_VERSION
+        payload["density"] = density_tag(key_mode)
     lora, conditions = lora_of(key_mode, cfg), conditions_of(key_mode, cfg)
     if lora:
         payload["lora"] = lora["tag"]
@@ -395,17 +422,22 @@ def notes_from_osu(text: str, lanes: list[int]) -> list[dict[str, Any]]:
         if len(f) < 4:
             continue
         x, t, kind = float(f[0]), float(f[2]), int(f[3])
+        # A supplied beat grid can start just before sample zero. A negative
+        # bin would abort difficulty estimation after the entire decode.
+        if not math.isfinite(t) or not math.isfinite(x):
+            continue
+        head = max(0.0, t)
         column = min(keys - 1, max(0, int(math.floor(x * keys / OSU_WIDTH))))
         if column >= len(lanes):
             continue
         lane = lanes[column]
         if kind & 128 and len(f) > 5:
             end = float(f[5].split(":")[0])
-            if end - t >= MIN_HOLD_MS:
-                notes.append({"t": t, "lane": lane, "type": "hold", "endT": end})
+            if math.isfinite(end) and end - head >= MIN_HOLD_MS:
+                notes.append({"t": head, "lane": lane, "type": "hold", "endT": end})
                 continue
-        if kind & (1 | 128):
-            notes.append({"t": t, "lane": lane, "type": "tap"})
+        if t >= -50 and kind & (1 | 128):
+            notes.append({"t": head, "lane": lane, "type": "tap"})
     notes, _ = drop_conflicts(notes)
     return notes
 
@@ -566,6 +598,8 @@ def make_chart(
     est = estimate(notes, key_mode, len(lanes), span, params.min_jack_ms, params.level_table, params.level_factor)
     mus_tag = musicality_payload(cfg)
     gen_version = f"mapperatorinator-{cfg.get('model', 'v32')}-{MAPPER_VERSION}" + (f"+m{mus_tag['version']}" if mus_tag else "")
+    if cfg.get("accelerate"):
+        gen_version += f"+a{ACCELERATION_VERSION}"
     return {
         "formatVersion": 1,
         "meta": {
@@ -602,6 +636,8 @@ def make_chart(
                 "targetLevel": level,
                 "stars": stars if stars is not None else stars_of(aim_of(key_mode, difficulty, target_level), cfg, key_mode),
                 "keycount": len(columns(key_mode)),
+                **({"acceleration": {**info["acceleration"], "densityTag": density_tag(key_mode)}}
+                   if info.get("acceleration") else {}),
                 # how the chart was kept in its tier's range (fit.py): the tries (stars, level, rating)
                 # and the notes taken out of the last
                 **({"fit": fit} if fit else {}),
@@ -651,14 +687,42 @@ def make_chart(
     }
 
 
+def audio_cues(analysis: dict[str, Any]) -> dict[str, Any]:
+    """Send only the local audio features used by the fork, never a reference chart."""
+    waveform = analysis.get("waveform") or {}
+    return {
+        "durationMs": analysis.get("durationMs"),
+        "bpm": (analysis.get("tempo") or {}).get("bpm"),
+        "sections": analysis.get("sections") or [],
+        "waveform": {k: waveform[k] for k in ("peaks", "frameMs") if k in waveform},
+        "onsets": [{k: o[k] for k in ("t", "pitch", "melody", "harmonic", "source") if k in o}
+                   for o in analysis.get("onsets", []) if "t" in o],
+    }
+
+
 def request_for(
     key_mode: str, level: float, seed: int, cfg: dict[str, Any], audio: Path, out: Path, beatmap: Path | None, meta: dict[str, Any],
-    end_ms: float | None = None, stars: float | None = None,
+    end_ms: float | None = None, stars: float | None = None, cues: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """`level`: the rating aimed at (its star rating: stars_of); `stars`: a star rating to ask for
     instead (a try of fit.py); `end_ms`: where the music ends when the song ends in a silence (the
     model stops there)."""
+    extra: dict[str, Any] = {}
+    if cfg.get("accelerate"):
+        extra["accelerate"] = True
+        mus = musicality_payload(cfg)
+        if cues and not cfg.get("parallel") and mus:
+            extra["useMelody"] = mus["melodyWeight"] > 0
+            extra["useRepeats"] = mus["repeatWeight"] > 0 and cfg.get("holdNoteRatio") is None
+            if extra["useMelody"] or extra["useRepeats"]:
+                extra["cues"] = cues
+            mode = f"{len(columns(key_mode))}K"
+            density = DENSITY[mode]
+            bpm = float(cues.get("bpm") or 145)
+            ratio = max(.5, min(2., bpm / 145)) if math.isfinite(bpm) and bpm > 0 else 1.
+            extra["density"] = density[min(len(density), max(1, round(level))) - 1] * ratio ** TEMPO_EXPONENT[mode]
     return {
+        **extra,
         "endTime": None if end_ms is None else int(round(end_ms + float((cfg.get("silence") or {}).get("endPadMs", 200.0)))),
         "audio": str(audio), "out": str(out), "beatmap": str(beatmap) if beatmap else None, "model": cfg.get("model", "v32"),
         "keycount": len(columns(key_mode)), "difficulty": stars if stars is not None else stars_of(level, cfg, key_mode), "seed": int(seed),

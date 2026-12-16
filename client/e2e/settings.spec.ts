@@ -241,6 +241,44 @@ test('채보 생성기 on a PC without an NVIDIA GPU says so and has no rows; Q 
   expect(errors).toEqual([]);
 });
 
+test('CPU mapper opt-in selects mini without installing, and fast mode can be rolled back', async ({ page }) => {
+  const errors = trackErrors(page);
+  const settings = {
+    model: 'v32', precision: 'auto', allowCpu: false, accelerate: true,
+    starsScale: 1, holdNoteRatio: null, temperature: null, hitsounds: true, lookback: .5, lookahead: .4, parallel: false,
+  };
+  const status = () => ({
+    enabled: true, state: settings.allowCpu ? 'missing' : 'unsupported',
+    model: settings.model, gpus: [], home: '/tmp/e2e-mapper', settings,
+  });
+  let installs = 0;
+  await page.route((url) => url.pathname === '/api/mapper', (r) => r.fulfill({ json: status() }));
+  await page.route((url) => url.pathname === '/api/mapper/settings', (r) => {
+    Object.assign(settings, r.request().postDataJSON());
+    return r.fulfill({ json: status() });
+  });
+  await page.route((url) => url.pathname === '/api/mapper/install', (r) => {
+    installs++;
+    return r.abort();
+  });
+  await openSettings(page);
+  await settingsTab(page, 'mapper');
+  await page.getByTestId('mapper-enable-cpu').click();
+  await expect(page.getByTestId('mapper-install')).toHaveText('CPU용 설치');
+  await expect(page.getByTestId('mapper-status').getByRole('cell', { name: 'CPU', exact: true })).toBeVisible();
+  expect(settings.model).toBe('v32-mini');
+  expect(settings.allowCpu).toBe(true);
+  await page.getByTestId('mapper-accelerate-flip').click();
+  await expect.poll(() => settings.accelerate).toBe(false);
+  await settingsTab(page, 'play');
+  await settingsTab(page, 'mapper');
+  await expect(page.getByTestId('mapper-install')).toHaveText('CPU용 설치');
+  await page.getByTestId('mapper-accelerate-flip').click();
+  await expect.poll(() => settings.accelerate).toBe(true);
+  expect(installs).toBe(0);
+  expect(errors).toEqual([]);
+});
+
 test('모두 초기화 takes a second press within 3 s, keeps the favourites, and can be undone', async ({ page }) => {
   const errors = trackErrors(page);
   await startWith(page, { hiSpeed: 6.5, inputOffsetMs: 12, favorites: ['00000000000000aa'], songOffsets: { '00000000000000aa': 7 } });

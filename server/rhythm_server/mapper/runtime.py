@@ -57,6 +57,8 @@ NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 # also allowed where the second item says so)
 USER_SETTINGS: dict[str, Any] = {
     "model": ("v32", "v32-mini"),
+    "allowCpu": bool,
+    "accelerate": bool,
     "precision": ("auto", "fp32", "fp16"),
     "starsScale": (0.5, 2.0, False),
     "holdNoteRatio": (0.0, 1.0, True),
@@ -145,6 +147,10 @@ def mapper_config() -> dict[str, Any]:
         cfg.update(allowCpu=True, requireNvidia=False)
     if os.environ.get("GRG_MAPPER_MODEL"):
         cfg["model"] = os.environ["GRG_MAPPER_MODEL"]
+    if os.environ.get("GRG_MAPPER_ACCELERATE") in ("0", "1"):
+        cfg["accelerate"] = os.environ["GRG_MAPPER_ACCELERATE"] == "1"
+    if dev_source() is None and cfg.get("runtime") and source_spec(cfg).get("commit") == ORIGINAL_COMMIT:
+        cfg["accelerate"] = False  # complete upstream rollback, including the original chart ids
     return cfg
 
 
@@ -173,11 +179,17 @@ _dev_fingerprint: tuple[float, str, str] | None = None
 
 
 def source_spec(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The Mapperatorinator source in use ({"repo", "commit", "zip"}): runtime.source (the GRG fork),
-    or runtime.upstreamSource with GRG_MAPPER_SOURCE=upstream (back to the original without a new build)."""
+    """Select the explicit rollback, an exact local preview or the public pin.
+
+    A preview is usable only when bundled. Never request an unpublished
+    commit from GitHub, even when opening a fresh checkout of the game.
+    """
     rt = (cfg or mapper_config())["runtime"]
     if os.environ.get("GRG_MAPPER_SOURCE", "").strip().lower() == "upstream" and rt.get("upstreamSource"):
         return dict(rt["upstreamSource"])
+    preview = rt.get("localSourceCommit")
+    if preview and bundled_source("mapperatorinator", preview) is not None:
+        return {"repo": rt["source"]["repo"], "commit": preview}
     return dict(rt["source"])
 
 
@@ -360,7 +372,7 @@ class Runtime:
         elif state is not None:
             out.update(state="ready", runtime=state)
         elif not gpus and cfg.get("requireNvidia", True) and not cfg.get("allowCpu", False):
-            out.update(state="unsupported", reason="NVIDIA GPU가 없어 AI 채보(Mapperatorinator)를 만들 수 없습니다.")
+            out.update(state="unsupported", reason="NVIDIA GPU가 없습니다. CPU 사용을 선택하면 이 PC에서도 채보를 만들 수 있습니다.")
         elif error:
             out.update(state="failed", error=error)
         else:
@@ -521,6 +533,8 @@ class Runtime:
             if local is not None:
                 shutil.copytree(local, tmp / "src", ignore=shutil.ignore_patterns(".git", "__pycache__"))
             else:
+                if not spec.get("zip"):
+                    raise RuntimeError("로컬 채보 생성기 소스를 찾을 수 없습니다. 소스를 다시 준비한 뒤 재시도해 주세요.")
                 with zipfile.ZipFile(io.BytesIO(_download(spec["zip"]))) as z:
                     z.extractall(tmp)
                 top = next(p for p in tmp.iterdir() if p.is_dir())

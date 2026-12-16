@@ -1740,8 +1740,28 @@ function MapperPanel({
   const gpu = status.runtime?.gpu ?? status.gpus[0]?.name ?? null;
   const progress = status.progress ? `${status.progress.step} (${Math.round(status.progress.fraction * 100)}%)` : null;
   const canInstall = status.state === 'missing' || status.state === 'failed' || status.state === 'ready';
+  const cpu = status.runtime?.device === 'cpu' || (!gpu && status.settings?.allowCpu === true);
+  const enableCpu = () => {
+    setError(null);
+    api.mapperSettings({ allowCpu: true, model: 'v32-mini', precision: 'auto', accelerate: true })
+      .then(setStatus)
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  };
   return (
     <div data-testid="mapper-status">
+      {status.state === 'unsupported' && status.settings?.allowCpu === false && actionSlot &&
+        createPortal(
+          <button
+            type="button"
+            className="small"
+            data-testid="mapper-enable-cpu"
+            onFocus={() => onHelp('v32-mini와 빠른 생성, 자동 정밀도를 선택합니다. CPU용 설치를 누르면 다운로드를 시작합니다.')}
+            onClick={enableCpu}
+          >
+            CPU로 사용 · v32-mini
+          </button>,
+          actionSlot,
+        )}
       {canInstall &&
         actionSlot &&
         createPortal(
@@ -1749,22 +1769,23 @@ function MapperPanel({
             type="button"
             className="small"
             data-testid="mapper-install"
-            onFocus={() => onHelp('PyTorch CUDA와 모델(약 4GB)을 내려받아 설치합니다. 설치한 뒤에는 다시 설치할 수 있습니다.')}
+            onFocus={() => onHelp(cpu ? 'CPU용 PyTorch와 모델을 내려받아 설치합니다.' : 'PyTorch CUDA와 모델(약 4GB)을 내려받아 설치합니다. 설치한 뒤에는 다시 설치할 수 있습니다.')}
             onClick={install}
           >
-            {status.state === 'ready' ? '다시 설치' : status.state === 'failed' ? '다시 시도' : '설치 (약 4GB 내려받기)'}
+            {status.state === 'ready' ? '다시 설치' : status.state === 'failed' ? '다시 시도' : cpu ? 'CPU용 설치' : '설치 (약 4GB 내려받기)'}
           </button>,
           actionSlot,
         )}
       <p className="settings-note">
-        채보는 Mapperatorinator(osu! 랭크 맵으로 학습한 AI)가 만듭니다. NVIDIA GPU가 있는 PC에서 한 번 설치하면(PyTorch CUDA와 모델, 약 4GB) 채보를 열
-        때마다 GPU로 만듭니다(곡 길이에 따라 1–3분).
+        {cpu ? 'CPU로 채보를 생성합니다. 긴 곡에는 몇 분이 걸릴 수 있습니다. CPU에서는 v32-mini와 자동 정밀도를 권장합니다.'
+          : !gpu && status.settings?.allowCpu === false ? '‘CPU로 사용’을 누르면 v32-mini와 빠른 생성이 선택됩니다. ‘CPU용 설치’를 누르면 다운로드를 시작합니다.'
+          : 'Mapperatorinator가 곡에 맞춰 채보를 만듭니다. 생성 시간은 곡 길이와 난이도, PC 성능에 따라 달라집니다.'}
       </p>
       <table className="backend-table pairs">
         <tbody>
           <tr>
-            <td>GPU</td>
-            <td>{gpu ? `${gpu}${status.runtime?.device === 'cpu' ? ' (CPU로 실행)' : ''}` : '찾지 못함'}</td>
+            <td>실행 장치</td>
+            <td>{cpu ? 'CPU' : (gpu ?? '찾지 못함')}</td>
           </tr>
           <tr>
             <td>모델</td>
@@ -1905,6 +1926,17 @@ function MapperSettingsRows({
         onChange={(v) => change('temperature', v)}
         help={`모델이 노트를 고를 때의 무작위성(temperature)입니다. 높이면 패턴이 다양해지고 낮추면 무난해집니다. 자동은 모델 기본값(v32: 0.9)입니다.${remade}`}
       />
+      {typeof shown.accelerate === 'boolean' && (
+        <Toggle
+          {...row}
+          label="빠른 생성"
+          testId="mapper-accelerate"
+          value={shown.accelerate}
+          defaultValue={MAPPER_DEFAULTS.accelerate}
+          onChange={(v) => change('accelerate', v)}
+          help={`난이도 재시도를 줄입니다. 지원되는 디코더에서는 음원 분석을 재사용하고 CPU로 여러 토큰을 한 번에 검증합니다. 같은 시드에서도 배치가 달라질 수 있습니다.${remade}`}
+        />
+      )}
       <Toggle
         {...row}
         label="히트사운드 생성"
@@ -1912,7 +1944,7 @@ function MapperSettingsRows({
         value={shown.hitsounds}
         defaultValue={MAPPER_DEFAULTS.hitsounds}
         onChange={(v) => change('hitsounds', v)}
-        help={`모델이 노트마다 히트사운드 · 볼륨 토큰도 만듭니다(노트 하나의 토큰 5개 중 2개). 앱은 히트사운드를 쓰지 않으므로 끄면 그만큼 빨라집니다. 대신 모델이 '히트사운드 없는 맵'처럼 채보를 만들어 패턴이 조금 달라질 수 있습니다.${remade}`}
+        help={`모델이 히트사운드와 볼륨을 함께 예측합니다. 끄면 생성되는 패턴이 달라지며 곡에 따라 생성 시간이 늘 수도 있습니다.${remade}`}
       />
       <NumberOption
         {...row}

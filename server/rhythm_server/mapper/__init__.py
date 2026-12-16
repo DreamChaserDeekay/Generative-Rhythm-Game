@@ -131,6 +131,7 @@ class Mapper:
             # the song's charts made before (other tiers): where they landed (`song_fit`)
             prior = [(float(s), float(r)) for s, r in (song_fit() if song_fit is not None and rule.get("enabled", True) else [])]
             first_stars = fit.first_stars(prior, aim, charts.stars_of(aim, cfg, key_mode), rule, charts.stars_table(cfg, key_mode))
+            cues = charts.audio_cues(analysis) if cfg.get("accelerate") else None
 
             def make(on_timing: dict[str, Any] | None, name: str, stars: float = first_stars) -> dict[str, Any]:
                 beatmap = None
@@ -139,7 +140,7 @@ class Mapper:
                     beatmap.write_text(charts.timing_osu(on_timing, keycount, wav.name, meta.get("title", ""), meta.get("artist", "")), encoding="utf-8")
                 out = tmp / name
                 out.mkdir()
-                return self.service.generate(charts.request_for(key_mode, aim, seed, cfg, wav, out, beatmap, meta, end, stars), timeout)
+                return self.service.generate(charts.request_for(key_mode, aim, seed, cfg, wav, out, beatmap, meta, end, stars, cues), timeout)
 
             answer = make(timing, "out")
             osu_text = Path(answer["osu"]).read_text(encoding="utf-8-sig")
@@ -164,7 +165,7 @@ class Mapper:
                 )
                 return self._fitted(
                     chart, osu_text, answer, first_stars, make, analysis, key_mode, difficulty, level, seed, cid, cfg, meta, target_level,
-                    timing, quiet, fixed, steadied, len(prior),
+                    timing, quiet, fixed, steadied, len(prior), moves,
                 )
             except ValueError as e:
                 raise MapperError(str(e)) from e
@@ -175,7 +176,7 @@ class Mapper:
         self, chart: dict[str, Any], osu_text: str, answer: dict[str, Any], stars: float, make: Callable[..., dict[str, Any]],
         analysis: dict[str, Any], key_mode: str, difficulty: str, level: int, seed: int, cid: str, cfg: dict[str, Any], meta: dict[str, Any],
         target_level: int | None, timing: dict[str, Any] | None, quiet: list[tuple[float, float]], fixed: list[dict[str, Any]],
-        steadied: dict[str, Any] | None, prior: int = 0,
+        steadied: dict[str, Any] | None, prior: int = 0, first_moves: Any = None,
     ) -> dict[str, Any]:
         """The chart with its level in its tier's range (fit.py): made again at the star rating the
         tries so far point to while it is not, at most levelFit.attempts charts in all, on the
@@ -196,13 +197,43 @@ class Mapper:
             # on the timing the first chart has (the song's, or the one it found: still the song's first)
             return charts.make_chart(
                 analysis, key_mode, difficulty, level, seed, cid, cfg, meta, text, ans, target_level, timing, quiet,
-                found_timing=None if timing is not None else base, timing_fixed=fixed or None, timing_steady=steadied, moves=None,
+                found_timing=None if timing is not None else base, timing_fixed=fixed or None, timing_steady=steadied,
+                moves=first_moves if ans is answer else None,
                 stars=at, max_level=max_level,
             )
 
+        accepted = None
+        # With no supplied beatmap, the first call also predicts timing.
+        # A fixed-timing retry can legitimately differ even at the same class.
+        first_fixed = 0 if timing is not None or fixed else 1
+        duplicate_classes = 0
         while window.side(int(made[-1][0]["meta"]["level"])) != 0 and len(made) < int(rule["attempts"]):
-            nxt = fit.next_stars(tries, goal, rule, charts.stars_table(cfg, key_mode))
-            if any(abs(nxt - s) < 0.005 for s, _ in tries):
+            current, text, ans, at = made[-1]
+            if cfg.get("accelerate") and window.hi < current["meta"]["level"] <= window.hi + 2:
+                # A small overshoot can often be fixed with just a few chord
+                # doubles. Keep every attack and hold or do the normal retry.
+                try:
+                    candidate = again(text, ans, at, max_level=window.hi)
+                except ValueError:
+                    # Trimming can invalidate the structure of an FX/hold
+                    # assignment. It must never prevent a normal model retry.
+                    candidate = None
+                if (candidate is not None and window.holds(candidate["meta"]["level"])
+                        and fit.light_trim(current["notes"], candidate["notes"])):
+                    accepted = candidate
+                    break
+            mini = cfg.get("model") == "v32-mini" and bool(charts.calibrated_anchors(cfg, key_mode))
+            nxt = fit.retry_stars(tries, goal, rule, charts.stars_table(cfg, key_mode),
+                                  mini_keys=len(charts.columns(key_mode)) if mini else None)
+            comparable = tries
+            if cfg.get("accelerate") and (ans.get("acceleration") or {}).get("difficultyStep") == .5:
+                comparable = tries[first_fixed:]
+                distinct = fit.distinct_stars(nxt, comparable, goal, rule)
+                duplicate_classes += int(distinct != nxt)
+                if distinct is None:
+                    break
+                nxt = distinct
+            if any(abs(nxt - s) < 0.005 for s, _ in comparable):
                 break  # the stars are at their bound: another try would make the same chart
             log.info("chart %s level %s is outside %s-%s: made again at %.2f stars", cid, made[-1][0]["meta"]["level"], window.lo, window.hi, nxt)
             ans = make(base, f"try{len(made)}", nxt)
@@ -213,8 +244,14 @@ class Mapper:
             tries.append((nxt, float(c["meta"]["rating"])))
             record.append({"stars": nxt, "level": int(c["meta"]["level"]), "rating": float(c["meta"]["rating"])})
         info = {"window": [window.lo, window.hi], "aim": goal, "tries": record, **({"prior": prior} if prior else {})}
+        if duplicate_classes:
+            info["avoidedDuplicateClasses"] = duplicate_classes
         inside = [m for m in made if window.holds(int(m[0]["meta"]["level"]))]
-        if inside:
+        if accepted is not None:
+            out = accepted
+            # Keep fit history paired with the actual model requests alone.
+            info["earlyTrim"] = True
+        elif inside:
             out = inside[-1][0]
         else:
             over = [m for m in made if int(m[0]["meta"]["level"]) > window.hi]
@@ -243,6 +280,8 @@ class Mapper:
         cond = charts.conditions_of(key_mode, cfg)
         mus = charts.musicality_payload(cfg)
         mus_tag = f"m{mus['version']}" if mus else ""
+        if cfg.get("accelerate"):
+            mus_tag += f"+a{charts.ACCELERATION_VERSION}-{charts.density_tag(key_mode)}"
         key = f"{cfg.get('model', 'v32')}|{key_mode}|{lora['tag'] if lora else ''}|{json.dumps(cond, sort_keys=True) if cond else ''}|{mus_tag}"
         # another source lands elsewhere too (none for the original: the key is what it was)
         return key + f"|{charts.source_tag(cfg)}" if cfg.get("_source") else key

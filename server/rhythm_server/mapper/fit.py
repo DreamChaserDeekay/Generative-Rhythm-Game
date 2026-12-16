@@ -145,6 +145,54 @@ def next_stars(tries: list[tuple[float, float]], goal: float, fit: dict[str, Any
     return round(max(float(fit["minStars"]), min(float(fit["maxStars"]), out)), 2)
 
 
+def distinct_stars(proposed: float, seen: list[tuple[float, float]], goal: float,
+                   rule: dict[str, Any]) -> float | None:
+    """Avoid asking the discrete v32 tokenizer for the same input twice.
+
+    Only consider attempts with identical timing conditioning. If the next
+    request repeats a class, try the nearest new class toward the target.
+    Keep the normal step bounds and never jump over an existing bracket.
+    """
+    def token(stars: float) -> int:
+        return max(0, min(23, int(stars * 24 / 12)))
+
+    used = {token(stars) for stars, _ in seen}
+    if token(proposed) not in used:
+        return proposed
+    stars = seen[-1][0]
+    step = float(rule["maxStep"])
+    lo = max(float(rule["minStars"]), stars / step)
+    hi = min(float(rule["maxStars"]), stars * step)
+    # Requests are rounded to two decimals, as in next_stars. An undershoot
+    # at 2.56 can try 3.00, and an overshoot at 2.56 can try 2.49.
+    below = max((token(s) for s, rating in seen if rating < goal), default=-1)
+    above = min((token(s) for s, rating in seen if rating >= goal), default=24)
+    if below + 1 >= above:
+        return None
+    lo = max((below + 1) / 2, math.ceil(100 * lo - 1e-8) / 100)
+    hi = math.floor(100 * hi + 1e-8) / 100
+    if above < 24:
+        hi = min(hi, above / 2 - .01)
+    return max(lo, min(proposed, hi)) if lo <= hi else None
+
+
+def retry_stars(tries: list[tuple[float, float]], goal: float, rule: dict[str, Any],
+                table: list[list[float]], *, mini_keys: int | None = None) -> float:
+    """Respect the response of v32-mini near its two calibrated anchors.
+
+    With one observation, projecting a HARD shortfall onto the much
+    flatter v32 EXPERT/ELITE curve can double the next request. Median
+    within-song log slopes on 8 paired NORMAL/HARD trials were 1.99,
+    1.36 and 1.58 for 4K, 5K and 6K. 8K was too variable to fit. After
+    the second observation defer to the song's own slope.
+    """
+    k = {4: 2.0, 5: 1.4, 6: 1.6}.get(mini_keys)
+    if len(tries) == 1 and 8.5 <= goal <= 13 and k is not None:
+        if rule["minSlope"] <= k <= rule["maxSlope"]:
+            return next_stars(tries, goal, {**rule, "slope": k})
+    return next_stars(tries, goal, rule, table)
+
+
 def first_stars(prior: list[tuple[float, float]], goal: float, table_stars: float, fit: dict[str, Any], table: list[list[float]] | None = None) -> float:
     """The star rating a chart is first asked at: the table's, or where the song's charts made
     before (`prior`: their (stars, rating), of the same model and key mode) put the rating aimed at
@@ -155,6 +203,23 @@ def first_stars(prior: list[tuple[float, float]], goal: float, table_stars: floa
 
 
 # ---------- taking notes out ----------
+
+def light_trim(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> bool:
+    """A low-cost alternative to another decode for minor tier overshoots.
+
+    Removing extra notes in chords is permissible within a 10% budget. FX
+    placement may change lanes, so compare instants and hold intervals.
+    """
+    if not 0 < len(before) - len(after) <= .10 * len(before):
+        return False
+    if {n["t"] for n in before} != {n["t"] for n in after}:
+        return False
+
+    def holds(notes):
+        return sorted((n["t"], n["endT"]) for n in notes if n.get("type") == "hold")
+
+    return holds(before) == holds(after)
+
 
 def _beat_weight(beat: float) -> float:
     """How strong a note's place in the beat is: on a half note 3.5, a beat 3, an eighth 2, a

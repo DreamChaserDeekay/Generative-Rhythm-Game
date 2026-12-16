@@ -3,6 +3,7 @@
   "model": "v32",
   "requireNvidia": true,
   "allowCpu": false,
+  "accelerate": true,
   "precision": "auto",
   "hitsounds": true,
   "lookback": 0.5,
@@ -70,6 +71,15 @@
     "6K": [[1.0, 0.8], [3.5, 1.61], [8.5, 2.55], [13.0, 3.16], [17.0, 4.52], [20.0, 6.7], [21.0, 7.5]],
     "8K": [[1.0, 0.8], [3.5, 1.65], [8.5, 2.51], [13.0, 3.46], [17.0, 4.43], [20.0, 6.09], [21.0, 8.39]]
   },
+  "_acceleratedStars": "v32-mini, calibrated around NORMAL and HARD on 8 songs with 4 additional 5K/8K NORMAL checks. Other rating anchors still come from starsForLevelByMode. Leave acceleration off to use the original v32 curves for both checkpoints.",
+  "acceleratedStars": {
+    "v32-mini": {
+      "4K": [[8.5, 1.97], [13.0, 2.56]],
+      "5K": [[13.0, 2.63]],
+      "6K": [[8.5, 2.27], [13.0, 2.83]],
+      "8K": [[8.5, 2.10], [13.0, 3.29]]
+    }
+  },
   "levelFit": {
     "_comment": "A chart's level must be in its tier's range (server/rhythm_server/mapper/fit.py): one outside it is made again, at most `attempts` charts in all, at the stars a secant in log stars and log rating gives (slope until two tries give theirs, kept within minSlope..maxSlope; a step moves the stars by maxStep at most; stars within minStars..maxStars); the last still too high is thinned (the weakest notes out), all too low leave the song without the tier.",
     "attempts": 4,
@@ -81,6 +91,7 @@
     "maxStars": 10.0
   },
   "runtime": {
+    "localSourceCommit": "a86990579c4e4fdad8484e8716868d26fc88f04f",
     "python": "3.11",
     "uv": {
       "version": "0.11.32",

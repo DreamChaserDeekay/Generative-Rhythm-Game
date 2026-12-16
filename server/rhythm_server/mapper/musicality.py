@@ -1017,6 +1017,14 @@ def optimize_musicality(
                             dp = cue.pitch - prev.prev_mel_pitch
                             dl = mel_col - prev.prev_mel_col
                             w_pair = min(cue.pitch_conf, prev.prev_mel_conf) * w_mel
+                            # Accentuate a single lead within an octave. Keep
+                            # the original weight for chords, remembered
+                            # motifs, intervening unpitched hits and big
+                            # changes of register (often another voice).
+                            if (cfg.get("accelerate") and mem_slot is None and len(cols) == 1
+                                    and prev.prev_single_col is not None and prev.prev_mel_t == prev.prev_t
+                                    and abs(dp) <= 12):
+                                w_pair *= 1.9
                             if abs(dp) >= 0.75:
                                 at_edge = (dp > 0 and prev.prev_mel_col == n_cols - 1) or (
                                     dp < 0 and prev.prev_mel_col == 0

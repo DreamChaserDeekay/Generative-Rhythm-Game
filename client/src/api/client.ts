@@ -194,6 +194,9 @@ export interface MapperSettings {
   /** Retired: always true (sending it changes nothing). */
   enabled: boolean;
   model: 'v32' | 'v32-mini';
+  /** Optional for servers predating CPU setup and the GRG accelerator. */
+  allowCpu?: boolean;
+  accelerate?: boolean;
   precision: 'auto' | 'fp32' | 'fp16';
   /** The star rating asked for, times this (1: the level table's). */
   starsScale: number;
@@ -202,7 +205,7 @@ export interface MapperSettings {
   temperature: number | null;
   /** Retired: always false, the timing is the model's (sending it changes nothing). */
   useAppTiming: boolean;
-  /** Hitsound tokens (two of a note's five): off is faster. */
+  /** Whether the model conditions the chart on hitsound and volume tokens. */
   hitsounds: boolean;
   /** How much of a 16.4 s window is the previous notes (context) and a look ahead; the window advances by the rest. */
   lookback: number;

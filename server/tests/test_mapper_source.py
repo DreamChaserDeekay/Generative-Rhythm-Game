@@ -120,6 +120,9 @@ def test_the_original_source_has_no_graph_cache_to_clear(monkeypatch) -> None:
 def test_the_fork_is_the_source_and_the_original_is_one_variable_away(monkeypatch) -> None:
     monkeypatch.delenv("GRG_MAPPER_SOURCE", raising=False)
     monkeypatch.delenv("GRG_MAPPER_SRC", raising=False)
+    # Exercise the downloadable pin even on a developer's checkout with
+    # a bundled preview (the latter is covered in test_mapper_acceleration).
+    monkeypatch.setattr(rt, "bundled_source", lambda name, commit=None: None)
     cfg = rt.mapper_config()
     fork = rt.source_spec(cfg)
     assert fork["repo"] == "DreamChaserDeekay/Mapperatorinator-GRG" and fork["commit"] != rt.ORIGINAL_COMMIT

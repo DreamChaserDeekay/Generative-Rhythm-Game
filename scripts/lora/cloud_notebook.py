@@ -7,15 +7,20 @@
 
 # %% 1. Mapperatorinator's source at the commit the app uses, and what it needs
 KEYS = 8  # the key count to train: 5, 6 or 8
-COMMIT = "5884d1bcb57494f09fe3d74f3a6b58ca0d2960aa"  # config/mapper.json runtime.source.commit
+# Only the public fork pin is available to a newly created cloud notebook.
+SOURCE = "https://github.com/DreamChaserDeekay/Mapperatorinator-GRG"
+COMMIT = "1d23d7092e40a15e044e08e761cf8db3fe0dd20f"  # config/mapper.json runtime.source.commit
 import os, subprocess, sys
 HOME = "/kaggle/working/mapper" if os.path.isdir("/kaggle/working") else "/content/mapper"
 os.makedirs(HOME, exist_ok=True)
 os.environ["GRG_MAPPER_HOME"] = HOME
 run = lambda *cmd: subprocess.run(cmd, check=True)
 if not os.path.isdir(f"{HOME}/src"):
-    run("git", "clone", "https://github.com/OliBomby/Mapperatorinator", f"{HOME}/src")
-    run("git", "-C", f"{HOME}/src", "checkout", COMMIT)
+    run("git", "clone", "--depth", "1", SOURCE, f"{HOME}/src")
+head = subprocess.check_output(["git", "-C", f"{HOME}/src", "rev-parse", "HEAD"], text=True).strip()
+if head != COMMIT:
+    run("git", "-C", f"{HOME}/src", "fetch", "--depth", "1", SOURCE, COMMIT)
+    run("git", "-C", f"{HOME}/src", "checkout", "--detach", COMMIT)
 # the versions of config/mapper.json runtime.packages (the notebook's own PyTorch is kept)
 run(sys.executable, "-m", "pip", "install", "-q", "accelerate==1.12.0", "transformers==4.57.3", "hydra-core==1.3.2", "peft==0.18.1",
     "pydub==0.25.1", "einops==0.8.1", "nnAudio==0.3.4", "rosu-pp-py==3.1.0", "wandb==0.24.2", "soundfile", "av", "pyarrow", "pandas",

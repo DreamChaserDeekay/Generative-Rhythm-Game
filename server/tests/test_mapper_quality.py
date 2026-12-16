@@ -67,6 +67,18 @@ def test_hands_jacks_holds_and_lanes() -> None:
     assert set(headline(r)) >= {"melodyDirection", "repeatIdentical", "leftShare", "jacksPer100"}
 
 
+def test_hold_duration_separates_unknown_and_missing_onsets_from_short_sounds() -> None:
+    onsets = [_onset(0), _onset(500, sustain=110), _onset(1000, sustain=120)]
+    notes = [dict(t=t, lane=0, type="hold", endT=t + 250) for t in (0, 500, 1000, 1500)]
+    r = evaluate(notes, {"onsets": onsets}, "4K")
+    h = r["holds"]
+    assert (h["holds"], h["matched"], h["unknownSustain"], h["measuredShort"]) == (4, 3, 1, 1)
+    assert h["onShortSound"] == 0.6667  # existing metric still includes the unknown
+    assert headline(r)["holdsOnMeasuredShortSound"] == .5
+    unknown = evaluate(notes, {"onsets": onsets[:1]}, "4K")["holds"]
+    assert unknown["onShortSound"] == 1. and unknown["onMeasuredShortSound"] is None
+
+
 def test_side_lanes_count_only_for_timing() -> None:
     notes = [{"t": 0, "lane": 0, "type": "tap"}, _tap(100, 1), _tap(200, 4)]  # 4K+FX: 0 and 5 are FX
     r = evaluate(notes, {"onsets": [], "sections": []}, "4K+FX")
