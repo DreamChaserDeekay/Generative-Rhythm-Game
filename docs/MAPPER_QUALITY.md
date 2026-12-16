@@ -2,6 +2,8 @@
 
 같은 곡의 채보를 설정 · 어댑터 · 소스별로 견주는 숫자를 만듭니다. 플레이어 선호에 맞춘 것이 아니어서 총점은 두지 않고, 각 항목이 무엇을 세는지만 정합니다. 한 채보의 좋고 나쁨을 판정하는 용도가 아니라, 같은 곡 · 같은 시드에서 무엇이 달라졌는지 보는 용도입니다.
 
+[박자·멜로디 보정 비교](MAPPER_AUDIO_FOLLOW.md)에서는 기존 채보 하나와 그 음원으로 `--ab audioFollow`를 실행합니다. `--html`을 추가하면 보정 전후를 같은 재생 위치에서 번갈아 들을 수 있습니다.
+
 ## 1. 무엇을 세는가 (`server/rhythm_server/mapper/quality.py`)
 
 채보의 노트와 곡 분석(`analysis.json`의 온셋 `pitch` · `melody` · `harmonic` · `sustainEnd`, 구간 `group` · `confidence` · `energy`)만 읽습니다. 4K+FX · 6K+FX의 FX 레인은 `timing`을 빼고 모두 제외합니다.

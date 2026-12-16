@@ -126,6 +126,61 @@ def test_first_retry_respects_response_and_user_bounds():
     assert fit.retry_stars(tries, 13., rule, table, mini_keys=4) == fit.next_stars(tries, 13., rule, table)
 
 
+def test_weak_mini_response_does_not_double_the_third_request():
+    cfg = dict(runtime.mapper_config(), model="v32-mini", accelerate=True)
+    rule = fit.settings(cfg)
+    table = charts.stars_table(cfg, "4K+FX")
+    tries = [(2.56, 8.30), (3.20, 8.47)]
+    assert fit.next_stars(tries, 13., rule, table) == 6.40
+    assert fit.retry_stars(tries, 13., rule, table, mini_keys=4) == 5.15
+    assert fit.retry_stars(tries, 13., rule, table) == 6.40
+    assert fit.retry_stars(tries, 13., rule, table, mini_keys=8) == 6.40
+    assert fit.retry_stars(tries, 13., dict(rule, maxStep=1.1), table, mini_keys=4) == 3.52
+    tries.append((5.15, 18.2))
+    assert fit.retry_stars(tries, 13., rule, table, mini_keys=4) == fit.next_stars(tries, 13., rule, table)
+
+
+def _sparse(level=8, holds=24):
+    return dict(timing={"tempoMap": []}, meta=dict(level=level, rating=level + .2, generator={}),
+                notes=[{"type": "hold" if i < holds else "tap"} for i in range(36)])
+
+
+def _sustains(long=12):
+    return {"onsets": [{"t": i * 125, "sustainEnd": i * 125 + 300 if i < long else None}
+                       for i in range(40)]}
+
+
+def test_tap_trial_requires_two_misses_and_measured_sustain_disagreement():
+    pair = [_sparse(), _sparse(9)]
+    assert fit.try_taps(pair, _sustains(), 11)
+    assert not fit.try_taps(pair[:1], _sustains(), 11)
+    assert not fit.try_taps(pair + [_sparse()], _sustains(), 11)
+    assert not fit.try_taps(pair, _sustains(), 9)
+    assert not fit.try_taps([_sparse(holds=17), _sparse()], _sustains(), 11)
+    for analysis in [{}, _sustains(0), _sustains(20), {"onsets": [{"t": 1}] * 100 + _sustains()["onsets"]}]:
+        assert not fit.try_taps(pair, analysis, 11)
+
+
+@pytest.mark.parametrize("enabled,ratio,expected", [(True, None, True), (False, None, False),
+                                                    (True, 0., False), (True, .45, False)])
+def test_tap_trial_reuses_one_retry_and_respects_explicit_ratio(monkeypatch, tmp_path, enabled, ratio, expected):
+    path = tmp_path / "retry.osu"
+    path.write_text("placeholder", encoding="utf-8")
+    answer = dict(seconds=1., osu=str(path))
+    make = Mock(return_value=answer)
+    first = _sparse()
+    monkeypatch.setattr(charts, "make_chart", Mock(side_effect=[_sparse(9), _sparse(10), _sparse(11)]))
+    monkeypatch.setattr(fit, "retry_stars", Mock(side_effect=[3.2, 5.15, 6.2]))
+    cfg = dict(runtime.mapper_config(), accelerate=True, model="v32-mini", audioFollow=enabled,
+               holdNoteRatio=ratio, levelFit=dict(enabled=True, attempts=4))
+    chart, _ = Mapper()._fitted(first, "", answer, 2.56, make, _sustains(), "4K+FX", "HARD", 13, 222, "c",
+                             cfg, {}, None, first["timing"], [], [], None)
+    assert [c.kwargs for c in make.call_args_list] == [{}, {"taps": True} if expected else {}, {}]
+    tries = chart["meta"]["generator"]["fit"]["tries"]
+    assert [t.get("tapTrial", False) for t in tries] == [False, False, expected, False]
+    assert cfg["holdNoteRatio"] == ratio
+
+
 def test_worker_only_confirms_unmodified_token_only_v32():
     from types import SimpleNamespace
     from rhythm_server.mapper import worker
@@ -168,8 +223,9 @@ def test_fitter_distinguishes_supplied_and_predicted_timing(monkeypatch, tmp_pat
     monkeypatch.setattr(charts, "make_chart", lambda *args, **kwargs: dict(
         meta=dict(level=8, rating=8.1, generator={}), notes=[]))
     cfg = dict(runtime.mapper_config(), accelerate=fast, levelFit=dict(enabled=True, attempts=3))
-    got = Mapper()._fitted(first, "", answer, 2., make, {}, "4K", "NORMAL", 8, 7, "c", cfg, {},
+    got, source = Mapper()._fitted(first, "", answer, 2., make, {}, "4K", "NORMAL", 8, 7, "c", cfg, {},
                            None, timing if fixed else None, [], [], None)
+    assert source == "sample"
     make.assert_called_once_with(timing, "try1", expected)
     assert got["meta"]["generator"]["fit"].get("avoidedDuplicateClasses", 0) == int(fixed and fast)
 
@@ -232,9 +288,10 @@ def test_light_trim_avoids_an_entire_retry_and_keeps_the_measured_attempt(monkey
     make_chart = Mock(return_value=trimmed)
     monkeypatch.setattr(charts, "make_chart", make_chart)
     make, moves = Mock(), object()
-    got = Mapper()._fitted(first, "osu", {"seconds": 10}, 2.75, make, {}, "4K", "HARD", 12, 7,
+    got, source = Mapper()._fitted(first, "osu", {"seconds": 10}, 2.75, make, {}, "4K", "HARD", 12, 7,
                            "c", {"accelerate": True}, {}, None, None, [], [], None, first_moves=moves)
     gen = got["meta"]["generator"]
+    assert source == "osu"
     assert gen["fit"]["earlyTrim"] and gen["seconds"] == 10
     assert gen["fit"]["tries"] == [dict(level=15, rating=15.1, stars=2.75)]
     assert make_chart.call_args.kwargs["moves"] is moves
@@ -250,12 +307,32 @@ def test_invalid_early_trim_continues_with_normal_retry(monkeypatch, tmp_path):
     path = tmp_path / "retry.osu"
     path.write_text("second", encoding="utf-8")
     make = Mock(return_value={"osu": str(path), "seconds": 12})
-    got = Mapper()._fitted(first, "first", {"seconds": 10}, 2.75, make, {}, "4K", "HARD", 12, 7,
+    got, source = Mapper()._fitted(first, "first", {"seconds": 10}, 2.75, make, {}, "4K", "HARD", 12, 7,
                            "c", dict(runtime.mapper_config(), accelerate=True), {}, None, None, [], [], None)
+    assert source == "second"
     assert got is valid and make.call_count == 1
     gen = got["meta"]["generator"]
     assert gen["seconds"] == 22 and "earlyTrim" not in gen["fit"]
     assert [r["level"] for r in gen["fit"]["tries"]] == [15, 12]
+
+
+def test_camera_accents_follow_the_selected_source_when_stars_repeat(tmp_path, monkeypatch):
+    first = _sparse(17)
+    second = _sparse(18)
+    trimmed = _sparse(14)
+    path = tmp_path / "retry.osu"
+    path.write_text("second accents", encoding="utf-8")
+    make = Mock(return_value={"osu": str(path), "seconds": 1})
+    convert = Mock(side_effect=[second, trimmed])
+    monkeypatch.setattr(charts, "make_chart", convert)
+    monkeypatch.setattr(fit, "retry_stars", lambda *args, **kwargs: 2.75)
+    cfg = dict(runtime.mapper_config(), accelerate=True, levelFit=dict(enabled=True, attempts=2))
+    answer = {"seconds": 1, "acceleration": {"difficultyStep": .5}}
+    got, source = Mapper()._fitted(first, "first accents", answer, 2.75, make, {}, "4K", "HARD",
+                                   13, 7, "c", cfg, {}, None, None, [], [], None)
+    assert got is trimmed and source == "first accents"
+    make.assert_called_once_with(first["timing"], "try1", 2.75)
+    assert [c.args[8] for c in convert.call_args_list] == ["second accents", "first accents"]
 
 
 def test_preview_is_local_only_and_allows_explicit_rollback(tmp_path, monkeypatch):

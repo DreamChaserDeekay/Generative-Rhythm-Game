@@ -5,6 +5,7 @@
   "allowCpu": false,
   "accelerate": true,
   "patternWeights": true,
+  "audioFollow": false,
   "precision": "auto",
   "hitsounds": true,
   "lookback": 0.5,

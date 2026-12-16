@@ -200,6 +200,7 @@ export interface MapperSettings {
   allowCpu?: boolean;
   accelerate?: boolean;
   patternWeights?: boolean;
+  audioFollow?: boolean;
   precision: 'auto' | 'fp32' | 'fp16';
   /** The star rating asked for, times this (1: the level table's). */
   starsScale: number;

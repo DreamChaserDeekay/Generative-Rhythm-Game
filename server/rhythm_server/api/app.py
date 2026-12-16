@@ -46,7 +46,7 @@ from .library import BGA_EXTENSIONS, Library, SongNotFound
 from ..mapper import Mapper, MapperError
 from ..mapper.fit import TierAbsent
 from ..skins import Packs
-from ..mapper.charts import MAPPER_VERSION, settings_tag, song_bpm
+from ..mapper.charts import MAPPER_VERSION, settings_tag, shared_timing, song_bpm
 from ..mapper.steady import STEADY_VERSION, hold_ticks, retimed_chart, same_timing, settled_timing
 from ..mapper.runtime import public_settings, save_settings
 from ..mapper.queue import OPENED, MapperQueue
@@ -258,7 +258,7 @@ def create_app(
                         generator = (chart or {}).get("meta", {}).get("generator") or {}
                         if (
                             chart is None or chart["meta"].get("source") or generator.get("name") != "mapperatorinator"
-                            or generator.get("model") != kept.get("model") or same_timing(chart["timing"], kept["timing"])
+                            or generator.get("model") != kept.get("model") or same_timing(shared_timing(chart), kept["timing"])
                         ):
                             continue
                         new = retimed_chart(chart, kept["timing"])
@@ -676,15 +676,21 @@ def create_app(
                     library.save_chart(chart, sid)
                     generator = chart["meta"]["generator"]
                     tries = (generator.get("fit") or {}).get("tries") or [{"stars": generator.get("stars"), "rating": chart["meta"].get("rating")}]
-                    library.add_mapper_fit_tries(sid, fit_key, [[t["stars"], t["rating"]] for t in tries if t.get("stars") and t.get("rating")])
+                    # A tap-only retry uses a different prompt. Do not treat its
+                    # rating as an observation of the normal star response curve.
+                    library.add_mapper_fit_tries(sid, fit_key, [
+                        [t["stars"], t["rating"]] for t in tries
+                        if t.get("stars") and t.get("rating") and not t.get("tapTrial")
+                    ])
                     model_timing = mapper.model_timings.pop(chart["meta"]["chartId"], None)
                     if generator.get("timing") == "model" or generator.get("timingFixed") or generator.get("timingSteady"):
                         # the song's first chart: its timing is the song's from now on (the other
                         # tiers are made on it), and the song list's BPM; or a song's timing kept
                         # from before, with the tempos it lost the beat on taken out, or steadied
                         steady = STEADY_VERSION if mapper.config().get("timingSteady", True) else None
-                        library.save_mapper_timing(sid, model, chart["timing"], steady, model_timing)
-                        library.update_song(sid, **song_bpm_fields(chart["timing"], chart["meta"]["durationMs"]))
+                        timing = shared_timing(chart)
+                        library.save_mapper_timing(sid, model, timing, steady, model_timing)
+                        library.update_song(sid, **song_bpm_fields(timing, chart["meta"]["durationMs"]))
                 elif isinstance(e, TierAbsent):
                     # the song is too calm for the tier: kept, so it is not made again (the tier is absent)
                     library.save_absent(j_cid, e.detail)

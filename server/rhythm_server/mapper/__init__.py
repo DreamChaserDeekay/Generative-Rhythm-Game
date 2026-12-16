@@ -135,14 +135,17 @@ class Mapper:
             first_stars = fit.first_stars(prior, aim, charts.stars_of(aim, cfg, key_mode), rule, charts.stars_table(cfg, key_mode))
             cues = charts.audio_cues(analysis) if cfg.get("accelerate") else None
 
-            def make(on_timing: dict[str, Any] | None, name: str, stars: float = first_stars) -> dict[str, Any]:
+            def make(on_timing: dict[str, Any] | None, name: str, stars: float = first_stars,
+                     *, taps: bool = False) -> dict[str, Any]:
                 beatmap = None
                 if on_timing is not None:
                     beatmap = tmp / f"{name}-timing.osu"
                     beatmap.write_text(charts.timing_osu(on_timing, keycount, wav.name, meta.get("title", ""), meta.get("artist", "")), encoding="utf-8")
                 out = tmp / name
                 out.mkdir()
-                return self.service.generate(charts.request_for(key_mode, aim, seed, cfg, wav, out, beatmap, meta, end, stars, cues), timeout)
+                options = {**cfg, "holdNoteRatio": 0.} if taps else cfg
+                request = charts.request_for(key_mode, aim, seed, options, wav, out, beatmap, meta, end, stars, cues)
+                return self.service.generate(request, timeout)
 
             answer = make(timing, "out")
             osu_text = Path(answer["osu"]).read_text(encoding="utf-8-sig")
@@ -165,10 +168,12 @@ class Mapper:
                     analysis, key_mode, difficulty, level, seed, cid, cfg, meta, osu_text, answer, target_level, timing, quiet,
                     found_timing=found, timing_fixed=fixed or None, timing_steady=steadied, moves=moves, stars=first_stars,
                 )
-                result = self._fitted(
+                result, chosen_osu = self._fitted(
                     chart, osu_text, answer, first_stars, make, analysis, key_mode, difficulty, level, seed, cid, cfg, meta, target_level,
                     timing, quiet, fixed, steadied, len(prior), moves,
                 )
+                if cfg.get("audioFollow"):
+                    charts.follow_audio(result, analysis, cfg, pcm, sr, quiet, chosen_osu, moves)
                 # Keep worker seconds for profiling. The player also waits for
                 # WAV preparation, cold process startup, retries and lane fitting.
                 result["meta"]["generator"]["wallSeconds"] = round(perf_counter() - started, 3)
@@ -183,14 +188,17 @@ class Mapper:
         analysis: dict[str, Any], key_mode: str, difficulty: str, level: int, seed: int, cid: str, cfg: dict[str, Any], meta: dict[str, Any],
         target_level: int | None, timing: dict[str, Any] | None, quiet: list[tuple[float, float]], fixed: list[dict[str, Any]],
         steadied: dict[str, Any] | None, prior: int = 0, first_moves: Any = None,
-    ) -> dict[str, Any]:
-        """The chart with its level in its tier's range (fit.py): made again at the star rating the
+    ) -> tuple[dict[str, Any], str]:
+        """Return the selected chart paired with its exact source for camera accents.
+        Two requests at the same star rating can use different timing contexts.
+
+        The chart with its level in its tier's range (fit.py): made again at the star rating the
         tries so far point to while it is not, at most levelFit.attempts charts in all, on the
         timing the first was made on; the last too high, it is the one of them least over that is
         thinned; all too low, the song has no chart of the tier (fit.TierAbsent)."""
         rule = fit.settings(cfg)
         if not rule.get("enabled", True):
-            return chart
+            return chart, osu_text
         window = fit.window_for(difficulty, target_level)
         goal = fit.aim(window, target_level)
         base = chart["timing"]
@@ -226,7 +234,7 @@ class Mapper:
                     candidate = None
                 if (candidate is not None and window.holds(candidate["meta"]["level"])
                         and fit.light_trim(current["notes"], candidate["notes"])):
-                    accepted = candidate
+                    accepted = candidate, text
                     break
             mini = cfg.get("model") == "v32-mini" and bool(charts.calibrated_anchors(cfg, key_mode))
             nxt = fit.retry_stars(tries, goal, rule, charts.stars_table(cfg, key_mode),
@@ -242,23 +250,26 @@ class Mapper:
             if any(abs(nxt - s) < 0.005 for s, _ in comparable):
                 break  # the stars are at their bound: another try would make the same chart
             log.info("chart %s level %s is outside %s-%s: made again at %.2f stars", cid, made[-1][0]["meta"]["level"], window.lo, window.hi, nxt)
-            ans = make(base, f"try{len(made)}", nxt)
+            taps = (mini and cfg.get("audioFollow") and cfg.get("holdNoteRatio") is None
+                    and len(made) == 2 and fit.try_taps([m[0] for m in made], analysis, window.lo))
+            ans = make(base, f"try{len(made)}", nxt, **({"taps": True} if taps else {}))
             seconds += float(ans.get("seconds") or 0.0)
             text = Path(ans["osu"]).read_text(encoding="utf-8-sig")
             c = again(text, ans, nxt)
             made.append((c, text, ans, nxt))
             tries.append((nxt, float(c["meta"]["rating"])))
-            record.append({"stars": nxt, "level": int(c["meta"]["level"]), "rating": float(c["meta"]["rating"])})
+            record.append({"stars": nxt, "level": int(c["meta"]["level"]), "rating": float(c["meta"]["rating"]),
+                           **({"tapTrial": True} if taps else {})})
         info = {"window": [window.lo, window.hi], "aim": goal, "tries": record, **({"prior": prior} if prior else {})}
         if duplicate_classes:
             info["avoidedDuplicateClasses"] = duplicate_classes
         inside = [m for m in made if window.holds(int(m[0]["meta"]["level"]))]
         if accepted is not None:
-            out = accepted
+            out, chosen_osu = accepted
             # Keep fit history paired with the actual model requests alone.
             info["earlyTrim"] = True
         elif inside:
-            out = inside[-1][0]
+            out, chosen_osu = inside[-1][:2]
         else:
             over = [m for m in made if int(m[0]["meta"]["level"]) > window.hi]
             if not over:
@@ -269,14 +280,15 @@ class Mapper:
                      "settings": charts.settings_tag(cfg), "stars": charts.stars_table(cfg, key_mode), "levelFit": rule, **info},
                 )
             least = min(over, key=lambda m: float(m[0]["meta"]["rating"]))
-            out = again(least[1], least[2], least[3], max_level=window.hi)
+            chosen_osu = least[1]
+            out = again(chosen_osu, least[2], least[3], max_level=window.hi)
         gen = out["meta"]["generator"]
         if not window.holds(int(out["meta"]["level"])):
             log.warning("chart %s: level %s is still outside %s-%s after thinning", cid, out["meta"]["level"], window.lo, window.hi)
         if len(made) > 1 or "thinned" in gen or prior:
             gen["fit"] = info
         gen["seconds"] = round(seconds, 2)
-        return out
+        return out, chosen_osu
 
     def fit_key(self, key_mode: str) -> str:
         """Under what a song keeps where its charts landed (Library.mapper_fit_tries): the model, the
@@ -288,6 +300,8 @@ class Mapper:
         mus_tag = f"m{mus['version']}" if mus else ""
         if cfg.get("accelerate"):
             mus_tag += f"+a{charts.ACCELERATION_VERSION}-{charts.density_tag(key_mode)}"
+        if cfg.get("audioFollow"):
+            mus_tag += f"+f{charts.AUDIO_FOLLOW_VERSION}"
         key = f"{cfg.get('model', 'v32')}|{key_mode}|{lora['tag'] if lora else ''}|{json.dumps(cond, sort_keys=True) if cond else ''}|{mus_tag}"
         # another source lands elsewhere too (none for the original: the key is what it was)
         return key + f"|{charts.source_tag(cfg)}" if cfg.get("_source") else key

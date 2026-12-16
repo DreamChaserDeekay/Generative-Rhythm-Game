@@ -1950,6 +1950,17 @@ function MapperSettingsRows({
           help={`이 모델의 ${patternKeys.map((k) => k + '키').join('·')}에 설치된 건반 배치 가중치를 씁니다. FX 모드도 같은 키 수를 따릅니다. 끄면 기본 배치 모델로 돌아갑니다.${remade}`}
         />
       )}
+      {typeof shown.audioFollow === 'boolean' && (
+        <Toggle
+          {...row}
+          label="박자·멜로디 보정"
+          testId="mapper-audio-follow"
+          value={shown.audioFollow}
+          defaultValue={MAPPER_DEFAULTS.audioFollow}
+          onChange={(v) => change('audioFollow', v)}
+          help={`박자를 음원에 맞추고 멜로디가 오르내리는 방향에 따라 일부 건반을 바꿉니다. 가까운 단타를 동시치기로 합쳐도 노트 수와 레벨은 유지합니다.${remade}`}
+        />
+      )}
       <Toggle
         {...row}
         label="히트사운드 생성"

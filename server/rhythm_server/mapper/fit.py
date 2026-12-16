@@ -184,13 +184,43 @@ def retry_stars(tries: list[tuple[float, float]], goal: float, rule: dict[str, A
     flatter v32 EXPERT/ELITE curve can double the next request. Median
     within-song log slopes on 8 paired NORMAL/HARD trials were 1.99,
     1.36 and 1.58 for 4K, 5K and 6K. 8K was too variable to fit. After
-    the second observation defer to the song's own slope.
+    the second observation use the song's own slope if reliable. For
+    repeated undershoots with a noisy slope, bound v32's extrapolation
+    by the configured fallback slope. The mini anchors do not describe
+    the response of the high-star tail.
     """
     k = {4: 2.0, 5: 1.4, 6: 1.6}.get(mini_keys)
     if len(tries) == 1 and 8.5 <= goal <= 13 and k is not None:
         if rule["minSlope"] <= k <= rule["maxSlope"]:
             return next_stars(tries, goal, {**rule, "slope": k})
-    return next_stars(tries, goal, rule, table)
+    proposed = next_stars(tries, goal, rule, table)
+    if k is not None and 8.5 <= goal <= 13 and len(tries) >= 2 and all(r < goal for _, r in tries):
+        return min(proposed, next_stars(tries, goal, rule))
+    return proposed
+
+
+def try_taps(charts: list[dict[str, Any]], analysis: dict[str, Any], minimum_level: int) -> bool:
+    """Try a tap-oriented decode once when two sparse charts overuse holds.
+
+    A measured sustain *fraction* is not a hold instruction. On mini, even
+    a low positive hint can turn almost the entire chart into holds. Ask for
+    a contrasting candidate only when both decodes and the audio agree on
+    a mismatch. Never cut existing holds or extend the number of retries.
+    """
+    if len(charts) != 2:
+        return False
+    for c in charts:
+        notes = c["notes"]
+        if (c["meta"]["level"] >= minimum_level or len(notes) < 32
+                or sum(n["type"] == "hold" for n in notes) < .60 * len(notes)):
+            return False
+    onsets = analysis.get("onsets") or []
+    # The analyzer emits null for short sounds. Older analyses may lack
+    # the field entirely. An unmeasured track must keep auto conditioning.
+    lengths = [o["sustainEnd"] - o["t"] if o["sustainEnd"] is not None else 0
+               for o in onsets if "sustainEnd" in o]
+    return (len(lengths) >= max(32, .5 * len(onsets)) and sum(d > 0 for d in lengths) >= 8
+            and sum(d >= 250 for d in lengths) <= .4 * len(lengths))
 
 
 def first_stars(prior: list[tuple[float, float]], goal: float, table_stars: float, fit: dict[str, Any], table: list[list[float]] | None = None) -> float:

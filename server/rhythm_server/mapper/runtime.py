@@ -61,6 +61,7 @@ USER_SETTINGS: dict[str, Any] = {
     "allowCpu": bool,
     "accelerate": bool,
     "patternWeights": bool,
+    "audioFollow": bool,
     "precision": ("auto", "fp32", "fp16"),
     "starsScale": (0.5, 2.0, False),
     "holdNoteRatio": (0.0, 1.0, True),

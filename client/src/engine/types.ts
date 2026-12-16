@@ -149,6 +149,7 @@ export interface ChartMeta {
     params: Record<string, unknown>;
     /** An adapter actually merged for this chart, independent of today's settings. */
     lora?: { tag: string; r?: number | null; alpha?: number | null };
+    audioFollow?: { version: number; moved: number; joined: number; relaned: number; phaseMs?: number };
   };
 }
 

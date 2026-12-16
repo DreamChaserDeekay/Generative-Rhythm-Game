@@ -454,6 +454,11 @@ class Generator:
         if self.inference.should_load_separate_timing_model(args):
             timing_model, timing_tokenizer = self._model(args, False, lora=False)
         generation_config, beatmap_config = self.inference.get_config(args)
+        # PEFT initializes temporary layers on a cache miss. Their random draws
+        # must not change the first sampled token of an otherwise identical chart.
+        from accelerate.utils import set_seed
+
+        set_seed(args.seed)
         _, path = self.inference.generate(
             args, generation_config=generation_config, beatmap_config=beatmap_config, model=model, tokenizer=tokenizer,
             timing_model=timing_model, timing_tokenizer=timing_tokenizer, verbose=False,

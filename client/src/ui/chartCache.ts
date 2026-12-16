@@ -116,7 +116,9 @@ export function aiMakingLabel(meta: ServerChart['meta']): string | null {
   // the model's own timing is the exception worth naming: the chart's BPM is then the model's, not the app's
   const timing = ai.timing === 'model' ? '모델 박자' : null;
   const model = ai.model && meta.generator?.lora?.tag ? `${ai.model} + LoRA` : ai.model;
-  return [model, precision, timing, ai.seconds !== null ? `${Math.round(ai.seconds)}초` : null].filter((x) => x !== null).join(' · ');
+  const follow = meta.generator?.audioFollow;
+  const alignment = follow ? (follow.moved || follow.relaned || follow.phaseMs ? '음원 보정' : '원안 유지') : null;
+  return [model, precision, timing, alignment, ai.seconds !== null ? `${Math.round(ai.seconds)}초` : null].filter((x) => x !== null).join(' · ');
 }
 
 export function briefOf(meta: ServerChart['meta']): ChartBrief {
