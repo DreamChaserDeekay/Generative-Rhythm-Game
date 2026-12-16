@@ -478,15 +478,20 @@ def test_a_first_chart_whose_timing_lost_the_beat_is_made_again_without_it(tmp_p
         kept = mapper.generate(_analysis(), "4K", "HARD", None, 1, meta, wav)
         assert "timingFixed" not in kept["meta"]["generator"] and [p["bpm"] for p in kept["timing"]["tempoMap"]] == [128.0, 3.0]
         monkeypatch.setattr(Mapper, "config", config)
+        # Worker timings omit setup and postprocessing. Count elapsed time once across retries.
+        clock = iter((2.0, 22.125, 23.0, 23.7))
+        monkeypatch.setattr("rhythm_server.mapper.perf_counter", lambda: next(clock))
         chart = mapper.generate(_analysis(), "4K", "HARD", None, 1, meta, wav)
         gen = chart["meta"]["generator"]
         assert gen["timing"] == "model" and [(d["why"], d["ms"]) for d in gen["timingFixed"]] == [("bounds", 20000.0)]
         assert [p["bpm"] for p in chart["timing"]["tempoMap"]] == [128.0]
         assert gen["seconds"] == pytest.approx(0.2)  # made twice: again on the timing without the lost beat
+        assert gen["wallSeconds"] == 20.125
         # a song's timing kept from before this check, with the lost beat, is checked as its next chart is made
         lost = timing_from_reds([(100.0, 468.75, 4), (20000.0, 20000.0, 4)])
         again = mapper.generate(_analysis(), "4K", "NORMAL", None, 1, meta, wav, lambda: lost)
         assert again["meta"]["generator"]["timing"] == "song" and again["meta"]["generator"]["timingFixed"]
+        assert again["meta"]["generator"]["wallSeconds"] == 0.7
         assert [p["bpm"] for p in again["timing"]["tempoMap"]] == [128.0] and again["meta"]["generator"]["seconds"] == pytest.approx(0.1)
     finally:
         mapper.close()

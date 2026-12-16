@@ -13,6 +13,7 @@ import logging
 import shutil
 import tempfile
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Callable
 
 from ..chart.keysounds import default_seed
@@ -81,6 +82,7 @@ class Mapper:
         settled is settled before the chart is made on it (from the model's own when that was kept).
         The chart says what was done (generator.timingSteady, timingFixed) and the song keeps the
         timing; the model's own is in `model_timings` under the chart's id for the song to keep too."""
+        started = perf_counter()
         from .. import audio_io
         import soundfile as sf
 
@@ -163,10 +165,14 @@ class Mapper:
                     analysis, key_mode, difficulty, level, seed, cid, cfg, meta, osu_text, answer, target_level, timing, quiet,
                     found_timing=found, timing_fixed=fixed or None, timing_steady=steadied, moves=moves, stars=first_stars,
                 )
-                return self._fitted(
+                result = self._fitted(
                     chart, osu_text, answer, first_stars, make, analysis, key_mode, difficulty, level, seed, cid, cfg, meta, target_level,
                     timing, quiet, fixed, steadied, len(prior), moves,
                 )
+                # Keep worker seconds for profiling. The player also waits for
+                # WAV preparation, cold process startup, retries and lane fitting.
+                result["meta"]["generator"]["wallSeconds"] = round(perf_counter() - started, 3)
+                return result
             except ValueError as e:
                 raise MapperError(str(e)) from e
         finally:

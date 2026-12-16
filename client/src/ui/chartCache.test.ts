@@ -335,6 +335,14 @@ describe('a tier a song does not have', () => {
 });
 
 describe('what the chart info says about how an AI chart was made', () => {
+  it('shows generation time including cold start and keeps the worker time fallback', () => {
+    const meta = (wallSeconds: number) => ({
+      generator: { name: 'mapperatorinator', model: 'v32-mini', seconds: 12, wallSeconds },
+    }) as unknown as ServerChart['meta'];
+    expect(aiMakingLabel(meta(45.87))).toBe('v32-mini · 46초');
+    expect(aiMakingLabel(meta(NaN))).toBe('v32-mini · 12초');
+  });
+
   it('names the model, the precision (with the encoder when it differs) and the seconds', () => {
     const meta = (generator: Record<string, unknown>) => ({ chartId: 'c', level: 9, noteCount: 1, generator }) as unknown as ServerChart['meta'];
     expect(aiMakingLabel(meta({ name: 'grg', seed: 1 }))).toBeNull();

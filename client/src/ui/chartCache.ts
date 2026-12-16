@@ -91,11 +91,14 @@ export function aiMaking(
   device: string | null;
 } | null {
   const g = meta.generator as
-    | { name?: string; model?: string; seconds?: number; precision?: string; encoder?: string; timing?: 'app' | 'model'; device?: string }
+    | { name?: string; model?: string; seconds?: number; wallSeconds?: number; precision?: string; encoder?: string; timing?: 'app' | 'model'; device?: string }
     | undefined;
   if (g?.name !== 'mapperatorinator') return null;
   return {
-    seconds: typeof g.seconds === 'number' ? g.seconds : null,
+    // Older saved charts only recorded the time spent inside the worker.
+    seconds: typeof g.wallSeconds === 'number' && Number.isFinite(g.wallSeconds) && g.wallSeconds >= 0
+      ? g.wallSeconds
+      : typeof g.seconds === 'number' ? g.seconds : null,
     model: g.model ?? null,
     precision: g.precision ?? null,
     // the encoder's precision when it differs from the rest (fp16 runs the encoder in fp32)
@@ -164,7 +167,7 @@ export class ChartStore {
    * new pattern), by chart key. Kept here, not in the song select: the server goes on making them
    * while another screen is up, and the plate still says so when the song select is back.
    */
-  private readonly asked = new Set<string>();
+  private readonly asked = new Map<string, number>();
 
   constructor(private readonly fetchers: Fetchers) {}
 
@@ -179,7 +182,7 @@ export class ChartStore {
   /** Marks a chart asked for (on) or back (off). */
   markMaking(key: string, on: boolean): void {
     if (on === this.asked.has(key)) return;
-    if (on) this.asked.add(key);
+    if (on) this.asked.set(key, performance.now());
     else this.asked.delete(key);
     this.changed();
   }
@@ -187,6 +190,11 @@ export class ChartStore {
   /** The player asked for this chart and it is not back yet. */
   isMaking(key: string): boolean {
     return this.asked.has(key);
+  }
+
+  /** Local request time includes queueing and survives a visit to another screen. */
+  makingSince(key: string): number | null {
+    return this.asked.get(key) ?? null;
   }
 
   /** Some chart asked for is not back yet. */

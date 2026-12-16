@@ -148,12 +148,23 @@ test('a chart being made still says so on its plate after the settings and after
   // Enter on a chart not made yet asks for it and stays
   await page.getByTestId('hint-enter').click();
   await expect(normal.locator('.diff-state')).toHaveText('생성 중');
+  // The elapsed timer belongs to the request, not to the song-select screen.
+  const elapsed = page.getByTestId('generation-elapsed');
+  await expect(elapsed).toContainText(/\d+:[0-5]\d/);
+  const readTime = async () => {
+    const [m, s] = (await elapsed.innerText()).split(' ')[0].split(':').map(Number);
+    return 60 * m + s;
+  };
+  await expect.poll(readTime).toBeGreaterThan(0);
+  const before = await readTime();
   // the settings and back
   await page.keyboard.press('F10');
   await expect(page.getByTestId('settings-screen')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('song-list')).toBeVisible();
   await expect(normal.locator('.diff-state')).toHaveText('생성 중');
+  await expect(elapsed).toBeVisible();
+  expect(await readTime()).toBeGreaterThanOrEqual(before);
   // a play (the sync test on autoplay), its result, and back
   await tool(page, 'sync-auto');
   await expect(page.getByTestId('result-screen')).toHaveAttribute('data-settled', 'true', { timeout: 90_000 });
@@ -164,6 +175,7 @@ test('a chart being made still says so on its plate after the settings and after
   // made: the plate shows its level and says nothing more
   release();
   await expect(normal.locator('.diff-state')).toHaveCount(0, { timeout: 20_000 });
+  await expect(elapsed).toHaveCount(0);
   await expect(page.getByTestId('chart-level')).toHaveText('8');
   expect(errors).toEqual([]);
 });
