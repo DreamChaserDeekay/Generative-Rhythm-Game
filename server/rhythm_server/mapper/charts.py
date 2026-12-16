@@ -41,6 +41,7 @@ from ..chart.tempo import TempoMap
 from ..difficulty.tiers import resolve_tier
 from .fit import thinned
 from .fx import fx_notes
+from .musicality import optimize_musicality, settings_payload as musicality_payload
 
 # the request and conversion's form; part of every chart id (a new one makes charts anew)
 MAPPER_VERSION = "3"
@@ -115,6 +116,9 @@ def settings_tag(cfg: dict[str, Any]) -> str:
     conditions = {k: v for k, v in (cfg.get("conditions") or {}).items() if not k.startswith("_") and v}
     if conditions:
         payload["conditions"] = conditions
+    mus = musicality_payload(cfg)
+    if mus:
+        payload["musicality"] = mus
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:8]
 
 
@@ -159,6 +163,9 @@ def chart_id(analysis: dict[str, Any], key_mode: str, difficulty: str, level: in
         payload["lora"] = lora["tag"]
     if conditions:
         payload["conditions"] = conditions
+    mus = musicality_payload(cfg)
+    if mus:
+        payload["musicality"] = mus
     return "c" + hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:20]
 
 
@@ -513,6 +520,11 @@ def make_chart(
         raise ValueError("Mapperatorinator가 만든 채보에 노트가 없습니다")
     attach_sources(notes, analysis.get("onsets", []))
     notes = normalize_notes(notes, tempo)
+    sections = chart_sections(analysis, tempo)
+    notes, musicality_report = optimize_musicality(notes, analysis, sections, key_mode, difficulty, tempo, cfg)
+    pre_fx_problems = structural_problems(notes, len(lanes))
+    if pre_fx_problems:
+        raise ValueError("채보 구조 오류 (FX 전): " + "; ".join(pre_fx_problems[:5]))
     hands = lane_hands(key_mode)
 
     def placed(ns: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
@@ -538,7 +550,8 @@ def make_chart(
     last = max(n.get("endT", n["t"]) for n in notes)
     span = max(duration, last + 1.0)
     est = estimate(notes, key_mode, len(lanes), span, params.min_jack_ms, params.level_table, params.level_factor)
-    sections = chart_sections(analysis, tempo)
+    mus_tag = musicality_payload(cfg)
+    gen_version = f"mapperatorinator-{cfg.get('model', 'v32')}-{MAPPER_VERSION}" + (f"+m{mus_tag['version']}" if mus_tag else "")
     return {
         "formatVersion": 1,
         "meta": {
@@ -563,10 +576,10 @@ def make_chart(
             "patterns": pattern_summary(notes, key_mode),
             "keysound": keysound_meta(notes),
             "repeatConsistency": None,
-            "consistency": chart_consistency(notes, analysis.get("sections", []), key_mode, tempo.beats_per_bar),
+            "consistency": chart_consistency(notes, sections, key_mode, tempo.beats_per_bar),
             "generator": {
                 "name": "mapperatorinator",
-                "version": f"mapperatorinator-{cfg.get('model', 'v32')}-{MAPPER_VERSION}",
+                "version": gen_version,
                 "model": cfg.get("model", "v32"),
                 "analyzer": f"{analysis['analyzer']['name']}-{analysis['analyzer']['version']}",
                 "seed": seed,
@@ -596,6 +609,8 @@ def make_chart(
                 # the key notes moved to the FX lanes (fx.fx_notes): their share of the note instants
                 # and the tier's, taps and holds, left and right
                 **({"fx": fx} if fx else {}),
+                # music-aware lane optimization & repeat memory (musicality.optimize_musicality)
+                **({"musicality": musicality_report} if musicality_report else {}),
                 # notes the model put in a silence of the song (or past its end), dropped
                 "silentDropped": silent,
                 "seconds": info.get("seconds"),

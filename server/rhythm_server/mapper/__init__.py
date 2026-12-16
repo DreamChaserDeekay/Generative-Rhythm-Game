@@ -226,11 +226,13 @@ class Mapper:
 
     def fit_key(self, key_mode: str) -> str:
         """Under what a song keeps where its charts landed (Library.mapper_fit_tries): the model, the
-        key mode and the adapter and conditions of its key count (each lands elsewhere)."""
+        key mode and the adapter, conditions and musicality version of its key count (each lands elsewhere)."""
         cfg = self.config()
         lora = charts.lora_of(key_mode, cfg)
         cond = charts.conditions_of(key_mode, cfg)
-        return f"{cfg.get('model', 'v32')}|{key_mode}|{lora['tag'] if lora else ''}|{json.dumps(cond, sort_keys=True) if cond else ''}"
+        mus = charts.musicality_payload(cfg)
+        mus_tag = f"m{mus['version']}" if mus else ""
+        return f"{cfg.get('model', 'v32')}|{key_mode}|{lora['tag'] if lora else ''}|{json.dumps(cond, sort_keys=True) if cond else ''}|{mus_tag}"
 
     def close(self) -> None:
         self.service.close()

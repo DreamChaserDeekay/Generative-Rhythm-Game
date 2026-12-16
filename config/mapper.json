@@ -23,6 +23,14 @@
     "minHoldBeats": 1.0,
     "minGapMs": 450
   },
+  "musicality": {
+    "_comment": "Music-aware lane placement, repeat melody memory, and ergonomics (server/rhythm_server/mapper/musicality.py). Preserves exact note timings and hold durations while aligning melody contour with lane movement, reusing core motif lanes across repeated sections, and balancing L/R ergonomics across 4K/5K/6K/8K. Included in the chart id; enabled false keeps raw model lanes.",
+    "enabled": true,
+    "version": 1,
+    "melodyWeight": 1.0,
+    "repeatWeight": 1.0,
+    "ergonomicWeight": 1.0
+  },
   "silence": {
     "_comment": "Silences of the song's audio (server/rhythm_server/mapper/silence.py): a stretch of minMs or more under the song's loud level by belowLoudDb (or under floorDb dBFS), measured in frames of frameMs. Mapperatorinator is asked to stop at the music's end plus endPadMs when the song ends in one, and a note more than marginMs into a silence is dropped (a hold reaching into one ends there).",
     "frameMs": 50,
