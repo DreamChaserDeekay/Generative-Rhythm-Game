@@ -215,7 +215,8 @@ def run(args):
             data = training_set(index, k, w.shape[1])
             val = batch(index, k, "val")
             a, b, info = fit(k, w, data, val, args.iterations)
-            info.update(trainExamples=len(data["y"]), learnedParameters=a.numel() + b.numel())
+            # B is a fixed contrast basis times the selected scalar. Only A is fitted.
+            info.update(trainExamples=len(data["y"]), learnedParameters=a.numel(), basisEntries=b.numel())
             del data
             folder = dst / f"{k}K"
             write_adapter(folder, base, k, a, b, args.model)

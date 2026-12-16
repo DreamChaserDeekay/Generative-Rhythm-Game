@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from compare_lane_packs import group_report, previous_splits
 from extract_lane_states import packed_count, validate_partition, windows
 from fit_lane_lora import batch, evaluate_adapter, read_index, write_adapter
 from fit_lane_pack import coordinates, fit, objective, training_set, weights
@@ -49,6 +50,34 @@ class PhraseChecks(unittest.TestCase):
                 (root / "b.json").write_text(json.dumps(b))
                 with self.assertRaisesRegex(ValueError, "Shared song"):
                     validate_partition(list(root.glob("*.json")), root / "out")
+
+
+class ComparisonChecks(unittest.TestCase):
+    def test_rejects_previous_training_and_validation_titles(self):
+        old = [{"sid": s, "split": split} for s, split in zip("abc", ("train", "val", "test"))]
+        for sid in ("a", "b"):
+            with self.assertRaisesRegex(ValueError, "training/selection"):
+                previous_splits(old, [{"sid": sid, "uid": "entirely-new"}])
+        prior = previous_splits(old, [{"sid": "c"}, {"sid": "new"}])
+        self.assertEqual(prior["c"], "test")
+        self.assertNotIn("new", prior)
+
+    def test_bootstrap_draws_whole_songs_and_preserves_pairing(self):
+        # A tiny song improved and a much larger one regressed. Resampling
+        # individual notes would not span the two per-song extremes.
+        titles = {
+            "short": np.array([2, 1, 1, 2, 2, 2, 1]),
+            "long": np.array([200, 140, 150, 140, 120, 120, 124]),
+        }
+        stats = group_report(titles, 3)
+        self.assertEqual(stats["heads"], 202)
+        self.assertEqual(stats["current"]["hits"], 142)
+        self.assertAlmostEqual(stats["current"]["top1"], 142 / 202)
+        self.assertAlmostEqual(stats["current"]["songMeanTop1"], 0.85)
+        self.assertEqual(stats["vsPrevious"]["top1Points95"], [-5.0, 50.0])
+        self.assertEqual(stats["vsPrevious"]["titlesMoreHits"], 1)
+        self.assertEqual(stats["vsPrevious"]["titlesFewerHits"], 1)
+        self.assertEqual(stats, group_report(dict(reversed(list(titles.items()))), 3))
 
 
 class SolverChecks(unittest.TestCase):

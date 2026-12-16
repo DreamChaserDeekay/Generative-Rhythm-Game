@@ -240,7 +240,7 @@ class Extractor:
         ids = torch.cat([prompt, tok], dim=1)
         assert ids.size(1) < p.tgt_seq_len
         if self.debug:
-            print("prompt", prompt.shape, "events", str(events[:8]), "types", Counter(x[2] for x in targets))
+            print("prompt", prompt.shape, "events", len(events), "types", Counter(x[2] for x in targets))
         kwargs = p._get_model_cond_kwargs(gc)
         if p.do_song_position_embed:
             kwargs["song_position"] = torch.tensor([[0.0, self.ms / length]])
