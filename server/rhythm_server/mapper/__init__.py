@@ -20,7 +20,7 @@ from ..formats.osu import parse_osu
 from . import charts, fit
 from .lora import adapters
 from .steady import STEADY_VERSION, settled_timing
-from .runtime import Runtime, mapper_config
+from .runtime import Runtime, mapper_config, source_identity
 from .service import MapperError, MapperService
 from .silence import music_end, quiet_spans
 
@@ -47,6 +47,11 @@ class Mapper:
         cfg["_cpu"] = state.get("device") == "cpu"
         # the LoRA adapter of each key count that has one (lora.py)
         cfg["_lora"] = adapters(cfg, self.runtime.root)
+        # Mapperatorinator's source (the GRG fork, the original, or a development checkout): part
+        # of the chart ids unless it is the original the ids were made with (runtime.source_identity)
+        source = source_identity(cfg)
+        if source is not None:
+            cfg["_source"] = source
         return cfg
 
     def plan(self, analysis: dict[str, Any], key_mode: str, difficulty: str, target_level: int | None, seed: int | None) -> tuple[int, int, str]:
@@ -98,6 +103,12 @@ class Mapper:
         elif timing is not None:
             timing, fixed, steadied, _ = settled_timing(timing, onsets, duration, check, steady)
         keycount = len(charts.columns(key_mode))
+        # the pinned source in the runtime (a new build may pin another commit than it was set up with)
+        try:
+            if self.runtime.ensure_source():
+                self.service.restart()
+        except Exception as e:
+            raise MapperError(f"Mapperatorinator 소스를 바꾸지 못했습니다: {e} (setup.log)") from e
         if charts.lora_of(key_mode, cfg):
             # PEFT, which merges the adapter: a runtime set up before adapters has none
             try:
@@ -232,7 +243,9 @@ class Mapper:
         cond = charts.conditions_of(key_mode, cfg)
         mus = charts.musicality_payload(cfg)
         mus_tag = f"m{mus['version']}" if mus else ""
-        return f"{cfg.get('model', 'v32')}|{key_mode}|{lora['tag'] if lora else ''}|{json.dumps(cond, sort_keys=True) if cond else ''}|{mus_tag}"
+        key = f"{cfg.get('model', 'v32')}|{key_mode}|{lora['tag'] if lora else ''}|{json.dumps(cond, sort_keys=True) if cond else ''}|{mus_tag}"
+        # another source lands elsewhere too (none for the original: the key is what it was)
+        return key + f"|{charts.source_tag(cfg)}" if cfg.get("_source") else key
 
     def close(self) -> None:
         self.service.close()

@@ -119,7 +119,18 @@ def settings_tag(cfg: dict[str, Any]) -> str:
     mus = musicality_payload(cfg)
     if mus:
         payload["musicality"] = mus
+    if cfg.get("_source"):
+        payload["source"] = cfg["_source"]
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:8]
+
+
+def source_tag(cfg: dict[str, Any]) -> str:
+    """The source of the charts in short (runtime.source_identity: Mapper.config puts it in the config
+    as `_source`): "<commit's 12 digits>", "dev-<fingerprint>", "" for the original."""
+    source = cfg.get("_source") or {}
+    if source.get("dev"):
+        return f"dev-{source['dev']}"
+    return str(source.get("commit") or "")[:12]
 
 
 def lora_of(key_mode: str, cfg: dict[str, Any]) -> dict[str, Any] | None:
@@ -166,6 +177,9 @@ def chart_id(analysis: dict[str, Any], key_mode: str, difficulty: str, level: in
     mus = musicality_payload(cfg)
     if mus:
         payload["musicality"] = mus
+    # charts of another Mapperatorinator source are other charts (the original's keep their ids)
+    if cfg.get("_source"):
+        payload["source"] = cfg["_source"]
     return "c" + hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:20]
 
 
@@ -593,8 +607,12 @@ def make_chart(
                 **({"fit": fit} if fit else {}),
                 **({"thinned": thinned_from} if thinned_from else {}),
                 # the LoRA adapter merged into the model for the notes (lora.py): its tag (of the
-                # weights file) and rank; absent for the base model
-                **({"lora": {"tag": lora_of(key_mode, cfg)["tag"], "r": lora_of(key_mode, cfg).get("r")}} if info.get("lora") and lora_of(key_mode, cfg) else {}),
+                # weights and the adapter's settings), rank and alpha; absent for the base model
+                **({"lora": {"tag": lora_of(key_mode, cfg)["tag"], "r": lora_of(key_mode, cfg).get("r"), "alpha": lora_of(key_mode, cfg).get("alpha")}}
+                   if info.get("lora") and lora_of(key_mode, cfg) else {}),
+                # Mapperatorinator's source when it is not the original (the GRG fork's commit, or a
+                # development checkout's fingerprint)
+                **({"source": cfg["_source"]} if cfg.get("_source") else {}),
                 # the model's other conditions it was made with (mapper.json conditions)
                 **({"conditions": conditions_of(key_mode, cfg)} if conditions_of(key_mode, cfg) else {}),
                 # "song": the timing of the song's first chart, given; "model": found for this chart
@@ -650,5 +668,6 @@ def request_for(
         "precision": cfg.get("precision", "auto"), "device": "cpu" if cfg.get("_cpu") else "auto",
         "title": meta.get("title"), "artist": meta.get("artist"),
         **conditions_of(key_mode, cfg),
-        **({"lora": lora_of(key_mode, cfg)["path"]} if lora_of(key_mode, cfg) else {}),
+        # the adapter's tag too: the worker loads it again when the folder now holds another (lora.py)
+        **({"lora": lora_of(key_mode, cfg)["path"], "loraTag": lora_of(key_mode, cfg)["tag"]} if lora_of(key_mode, cfg) else {}),
     }

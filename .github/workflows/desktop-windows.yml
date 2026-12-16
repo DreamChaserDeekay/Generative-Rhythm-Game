@@ -54,19 +54,22 @@ jobs:
           npm ci
           npm run build
 
-      # Mapperatorinator's source and slider's (its .osu parser) at the commits config/mapper.json
-      # pins, bundled so the app sets its runtime up without GitHub (docs/MAPPERATORINATOR.md)
+      # Mapperatorinator's source (the GRG fork config/mapper.json names) and slider's (its .osu
+      # parser) at the commits it pins, bundled so the app sets its runtime up without GitHub
+      # (docs/MAPPERATORINATOR.md). .grg-commit says which commit the bundled copy is: the app
+      # takes it only for that commit (GRG_MAPPER_SOURCE=upstream downloads the original instead).
       - name: Fetch Mapperatorinator's source
         run: |
           # (Windows Python ends the line with \r\n: the \r goes, or git takes it as part of the commit)
-          read -r src slider < <(python -c "import json; r = json.load(open('config/mapper.json'))['runtime']; print(r['source']['commit'], r['slider']['commit'])" | tr -d '\r')
-          for spec in "mapperatorinator OliBomby/Mapperatorinator $src" "slider OliBomby/slider $slider"; do
+          read -r repo src slider < <(python -c "import json; r = json.load(open('config/mapper.json'))['runtime']; print(r['source']['repo'], r['source']['commit'], r['slider']['commit'])" | tr -d '\r')
+          for spec in "mapperatorinator $repo $src" "slider OliBomby/slider $slider"; do
             set -- $spec
             git init -q "packaging/vendor/$1"
             git -C "packaging/vendor/$1" fetch -q --depth 1 "https://github.com/$2.git" "$3"
             git -C "packaging/vendor/$1" checkout -q FETCH_HEAD
           done
           rm -rf packaging/vendor/mapperatorinator/.git packaging/vendor/slider/.git
+          printf '%s' "$src" > packaging/vendor/mapperatorinator/.grg-commit
           du -sh packaging/vendor/*
 
       - name: Bundle the analysis server (PyInstaller)

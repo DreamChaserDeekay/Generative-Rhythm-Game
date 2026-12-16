@@ -50,9 +50,11 @@ class FakeRuntime(Runtime):
 
 
 def set_up(home: Path) -> None:
-    """Makes the runtime folder count as set up."""
+    """Makes the runtime folder count as set up, with the source config/mapper.json pins in it."""
+    commit = rt.source_spec()["commit"]
     (home / "src").mkdir(parents=True, exist_ok=True)
-    (home / "state.json").write_text(json.dumps({"tag": rt.RUNTIME_TAG, "device": "cuda"}), encoding="utf-8")
+    (home / "src" / ".grg-commit").write_text(commit, encoding="utf-8")
+    (home / "state.json").write_text(json.dumps({"tag": rt.RUNTIME_TAG, "device": "cuda", "source": commit}), encoding="utf-8")
 
 
 def osu(keys: int, objects: list[str], red: str = "100,500,4,1,0,60,1,0") -> str:

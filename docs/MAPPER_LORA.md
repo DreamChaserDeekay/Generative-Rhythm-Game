@@ -277,7 +277,7 @@ Mapperatorinator의 가중치(`OliBomby/Mapperatorinator-v32`)는 카드에 `lic
 
 - **어댑터를 놓는 곳**: 실행 환경 폴더의 `lora/<N>K/`(`%LOCALAPPDATA%\Generative Rhythm\mapper\lora\8K\`). 그 폴더에 `adapter_config.json`과 `adapter_model.safetensors`가 있으면 그 키 수의 채보가 그 어댑터로 만들어진다. 4K+FX · 6K+FX는 4K · 6K로 만들므로 4K · 6K의 어댑터를 쓴다.
 - **설정**(`config/mapper.json`의 `lora`): `enabled`(false면 모든 키 수가 기본 모델), `adapters`(`{"8K": "8K-v2"}`처럼 키 수에 다른 폴더를 지정. `lora/` 아래의 이름이거나 절대 경로). 설정 화면에는 넣지 않았다.
-- **채보에 남는 것**: `meta.generator.lora = {"tag", "r"}`. `tag`는 가중치 파일(`adapter_model.safetensors`) sha256의 앞 12자리다. 워커가 실제로 합쳤다고 답한 채보에만 붙는다.
+- **채보에 남는 것**: `meta.generator.lora = {"tag", "r", "alpha"}`. `tag`는 가중치 파일(`adapter_model.safetensors`)과 `adapter_config.json`(JSON으로 읽어 키 순서 · 공백과 무관하게)을 함께 넣은 sha256의 앞 12자리다(2026-12-16, 처음에는 가중치 파일만이었다: `lora_alpha`만 바꾼 어댑터가 같은 채보 ID가 됐다). 워커가 실제로 합쳤다고 답한 채보에만 붙는다. 워커는 모델을 이 태그와 두 파일의 크기 · 수정 시각으로 구분해, 같은 폴더의 어댑터를 바꾸면 다시 올린다(`docs/MAPPERATORINATOR.md` "GRG 포크로 실행").
 - **채보 ID**: 어댑터가 있는 키 수의 채보는 ID 계산에 `lora: <tag>`가 더 들어간다. 그래서
   - 어댑터로 만든 채보와 기본 모델의 채보가 다른 채보다(둘 다 저장된 채 남는다).
   - 어댑터를 다시 학습해 파일이 바뀌면 또 다른 채보다.

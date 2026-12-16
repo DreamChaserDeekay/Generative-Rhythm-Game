@@ -187,7 +187,8 @@
 | `server/rhythm_server/mapper/charts.py` | 요청·타이밍 `.osu`·변환·차트 ID·곡의 BPM |
 | `server/rhythm_server/mapper/steady.py` | 정박 곡의 박자를 템포 하나로(구역 나누기, BPM 반올림, 마디 자리, 노트 옮기기) |
 | `server/rhythm_server/mapper/fx.py` | 4K+FX · 6K+FX의 FX 노트(건반 노트를 FX 레인으로 옮기는 규칙) |
-| `server/rhythm_server/mapper/lora.py` | 키 수별 LoRA 어댑터(실행 환경 폴더의 `lora/<N>K`)와 채보 ID에 들어가는 태그. `docs/MAPPER_LORA.md` |
+| `server/rhythm_server/mapper/lora.py` | 키 수별 LoRA 어댑터(실행 환경 폴더의 `lora/<N>K`)와 채보 ID에 들어가는 태그(가중치와 `adapter_config.json`). `docs/MAPPER_LORA.md` |
+| `server/rhythm_server/mapper/quality.py`, `scripts/mapper_quality.py` | 같은 곡의 채보를 견주는 품질 숫자와 A/B 스크립트. `docs/MAPPER_QUALITY.md` |
 | `server/rhythm_server/mapper/queue.py` | 채보를 하나씩, 연 채보 먼저 |
 | `server/rhythm_server/chart/` | 채보가 공통으로 쓰는 것: 템포 맵, 레인, 키음 표시, 카메라 연출(`effects.py` 구간 기반, `camera_notes.py` 노트 기반) |
 | `server/rhythm_server/difficulty/` | 레벨 측정(`estimator.py`), 티어의 레벨 범위(`tiers.py`), 패턴 요약 |
@@ -730,3 +731,22 @@ develop c2a128d가 위의 두 가지를 고쳤다: 7K+1S에서 v32의 마지막 
 ### 가중치(LoRA)에 대한 판단
 
 필요 없다고 본다. 구간을 못 지키는 것은 (1) 별점과 레벨의 평균 대응(표로 고침), (2) 곡 · 시드에 따른 흩어짐(다시 만들기로 잡힘), (3) 모델이 별점을 더 올려도 더 촘촘히 만들지 않는 조용한 곡의 ELITE뿐이다. (3)은 LoRA로 "소리가 없는 곳에도 노트를 채우라"고 가르치는 일이 되어, 평가지가 지적한 "소리 없는 자리 채우기"를 늘리는 쪽이다. 그런 곡은 ELITE가 없는 것으로 두는 편이 맞다(사용자가 정한 것).
+
+## GRG 포크로 실행 (2026-12-16, `feat/mapper-integration`)
+
+요청: Mapperatorinator 자체를 고쳐 쓰려고 포크 [DreamChaserDeekay/Mapperatorinator-GRG](https://github.com/DreamChaserDeekay/Mapperatorinator-GRG)를 만들었다(MIT, 원본 이력 위에 디코더 변경. 원본에서의 차이는 포크의 `grg/README.md`). 앱은 이제 포크의 고정 커밋을 돈다.
+
+- **고정하는 곳.** `config/mapper.json`의 `runtime.source`(`repo` · `commit` · `zip`). 지금은 포크 `grg/decoder-v1`의 `1d23d70`(원본 `5884d1b` + 원본의 CFG 방향 수정 `6e75eae` + 디코더 속도 변경). 원본은 `runtime.upstreamSource`에 남는다.
+- **빌드.** `desktop-windows.yml`이 `runtime.source.repo`에서 그 커밋을 받아 동봉하고, 동봉한 사본에 `.grg-commit`(커밋)을 적는다. 앱은 동봉본이 고정 커밋과 같을 때만 쓰고, 아니면 `zip`에서 받는다.
+- **이미 설치한 실행 환경.** 설치 때만 소스를 넣던 것을, 채보를 만들기 전에 `src/.grg-commit`과 `state.json`의 `source`를 고정 커밋과 견주게 했다(`Runtime.ensure_source`). 다르면 `src/`만 고정 커밋으로 바꾸고(PyTorch · 패키지 · 모델은 그대로) 작업 프로세스를 다시 띄운다. 바꾼 기록은 `setup.log`에 남는다.
+- **되돌리기.** 환경 변수 `GRG_MAPPER_SOURCE=upstream`이면 원본 커밋을 쓴다(위와 같은 방식으로 `src/`가 바뀐다). 빌드를 다시 하지 않고 원본으로 돌아가는 비상구다.
+- **채보 ID.** 원본 커밋의 채보는 ID가 예전과 같다(ID에 소스가 들어가지 않는다). 포크나 개발용 체크아웃의 채보는 ID에 소스(`{"repo", "commit"}` 또는 `{"dev": 지문}`)가 들어가 다른 채보다. 곡 선택 화면의 표식(`settings_tag`)과 레벨 맞춤 기록의 키(`fit_key`)도 같다. 채보의 `meta.generator.source`에 소스가 남는다. 이미 만든 채보와 기록은 지우지 않는다(옛 ID로 남는다).
+- **개발용 체크아웃.** `GRG_MAPPER_SRC=<포크 체크아웃>`이면 작업 프로세스가 그 폴더를 복사하지 않고 그대로 돈다(예전에는 설치 때 복사했다). 그 폴더의 `.py` · `.yaml` · `.json` 파일(경로 · 크기 · 수정 시각)의 지문이 채보 ID에 들어가고, 지문이 바뀌면 다음 채보 전에 작업 프로세스를 다시 띄운다. `.git`과 `__pycache__`는 지문에서 뺀다.
+- **어댑터 캐시.** 작업 프로세스는 모델을 어댑터 폴더 경로만으로 다시 쓰고 있었다. 같은 폴더에서 가중치를 바꾸거나 `adapter_config.json`의 `lora_alpha`만 바꾸면 예전 모델로 만든 채보가 새 어댑터의 이름으로 저장될 수 있었다. 이제 어댑터의 태그(가중치와 설정의 sha256)와 두 파일의 크기 · 수정 시각까지 키로 쓴다. 모델을 내릴 때는 포크의 `compiled_decode.clear_decoder_cache(model)`로 CUDA 그래프 캐시가 쥔 참조도 놓는다(원본에는 없어서 건너뛴다).
+- **아직 원본을 받는 곳.** LoRA 학습 노트북(`scripts/lora/cloud_notebook.py`)은 원본을 clone한다. 학습은 디코더 변경과 무관하지만, 포크에서 학습 코드를 고치게 되면 함께 바꾼다.
+
+### 확인한 것
+
+- 테스트 `server/tests/test_mapper_source.py`(9개): 어댑터 태그가 설정을 담는지, 작업 프로세스가 태그 · 파일 변경에 모델을 다시 올리고 앞의 그래프를 놓는지, 원본 ID 유지, 설치된 실행 환경의 소스 교체, 동봉본이 다른 커밋이면 받지 않는지, 개발용 체크아웃의 지문과 재시작.
+- 이 PC(i5-13500, CPU, `v32-mini`)에서 앱의 `Mapper`로 반복 후렴 시험곡(66.6초)의 4K HARD · 6K HARD · 4K NORMAL을 처음부터 끝까지 만들었다. 세 채보 모두 포크에서 만들어졌고(`meta.generator.source`), 레벨 맞춤은 모두 두 번째 생성에서 구간 안에 들었다(첫 생성은 레벨 17 · 18 · 11로 높았다: 별점 표가 v32에 맞춰져 있어 `v32-mini`에서는 넘친다).
+

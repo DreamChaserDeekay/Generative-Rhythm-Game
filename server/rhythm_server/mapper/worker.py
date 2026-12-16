@@ -186,6 +186,31 @@ def download(repo: str) -> dict:
     return {"path": path}
 
 
+def _files_signature(folder: Path) -> tuple:
+    """The adapter's two files as they are (size and modification time): a replaced file differs."""
+    out = []
+    for name in ("adapter_config.json", "adapter_model.safetensors"):
+        try:
+            st = (folder / name).stat()
+            out.append((name, st.st_size, st.st_mtime_ns))
+        except OSError:
+            out.append((name, -1, -1))
+    return tuple(out)
+
+
+def _release_graphs(model) -> None:
+    """The decoder graphs the GRG fork keeps per model (compiled_decode.clear_decoder_cache) let go
+    of the model before it is dropped; the original source has no such cache."""
+    try:
+        from osuT5.osuT5.inference.compiled_decode import clear_decoder_cache
+    except Exception:
+        return
+    try:
+        clear_decoder_cache(model)
+    except Exception:
+        traceback.print_exc()
+
+
 class Generator:
     def __init__(self, src: Path):
         from hydra import compose, initialize_config_dir
@@ -257,6 +282,9 @@ class Generator:
         # a LoRA adapter's folder (PEFT: adapter_config.json, adapter_model.safetensors), merged into
         # the model as it loads
         args.lora_path = str(req["lora"]) if req.get("lora") else None
+        # what the adapter is (lora.py's tag: its weights and settings); the folder's files are
+        # checked here as well, so an adapter replaced under the same name is never the old one
+        args.lora_tag = str(req.get("loraTag") or "") if args.lora_path else ""
         args.title = req.get("title") or "Generative Rhythm"
         args.artist = req.get("artist") or ""
         args.creator = "Mapperatorinator"
@@ -276,14 +304,19 @@ class Generator:
 
     def _model(self, args, auto_select: bool, lora: bool = True):
         lora_path = (args.lora_path or None) if lora else None
-        key = (args.model_path, args.gamemode, args.precision, args.device, args.attn_implementation, auto_select, lora_path)
+        # the adapter by its folder, its tag and its files as they are now (None for the base model)
+        adapter = (lora_path, getattr(args, "lora_tag", ""), _files_signature(Path(lora_path))) if lora_path else None
+        key = (args.model_path, args.gamemode, args.precision, args.device, args.attn_implementation, auto_select, adapter)
         if key not in self.models:
             if lora_path:
                 self._lora_fits(args, auto_select)
-            # another model, precision or adapter (the settings or the key mode changed): the old ones
-            # leave the GPU first (the timing pass's base model, auto_select False, stays)
-            for old in [k for k in self.models if k[:5] != key[:5] or (k[5] == auto_select and k[6] != lora_path)]:
-                _ENCODERS32.pop(id(self.models.pop(old)[0]), None)
+            # another model, precision or adapter (the settings or the key mode changed, or the
+            # adapter's files did): the old ones leave the GPU first (the timing pass's base model,
+            # auto_select False, stays)
+            for old in [k for k in self.models if k[:5] != key[:5] or (k[5] == auto_select and k[6] != adapter)]:
+                model = self.models.pop(old)[0]
+                _ENCODERS32.pop(id(model), None)
+                _release_graphs(model)
             try:
                 import torch
 

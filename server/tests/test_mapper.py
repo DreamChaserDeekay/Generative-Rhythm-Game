@@ -928,7 +928,9 @@ def test_a_key_counts_lora_adapter_makes_other_charts_that_say_so(mapped: TestCl
     assert mapper.config()["_lora"] == {}
     # an adapter for 6K in the runtime folder: 6K and 6K+FX (made as 6K) are other charts, 4K and 8K are not
     folder = _adapter(fake_mapper_runtime / "lora" / "6K")
-    assert lora.adapter(folder) == {"path": str(folder), "tag": hashlib.sha256(b"weights").hexdigest()[:12], "r": 64}
+    # its tag: the weights and the adapter's settings (lora.py)
+    settings = b"\0" + json.dumps({"peft_type": "LORA", "r": 64}, sort_keys=True, separators=(",", ":")).encode()
+    assert lora.adapter(folder) == {"path": str(folder), "tag": hashlib.sha256(b"weights" + settings).hexdigest()[:12], "r": 64, "alpha": None}
     with_lora = {m: mapped.post(f"/api/songs/{sid}/charts", json={"keyMode": m, "difficulty": "HARD", "brief": True}).json()["meta"]["chartId"] for m in base}
     assert {m for m in base if with_lora[m] != base[m]} == {"6K", "6K+FX"}
     assert mapped.get("/api/health").json()["generator"] != tag  # the song select drops its old briefs
@@ -936,7 +938,7 @@ def test_a_key_counts_lora_adapter_makes_other_charts_that_say_so(mapped: TestCl
     assert charts.request_for("6K", 6, 1, cfg, Path("a.wav"), Path("out"), None, {})["lora"] == str(folder)
     assert "lora" not in charts.request_for("8K", 6, 1, cfg, Path("a.wav"), Path("out"), None, {})
     chart = mapped.post(f"/api/songs/{sid}/charts", json={"keyMode": "6K", "difficulty": "HARD"}).json()["chart"]
-    assert chart["meta"]["chartId"] == with_lora["6K"] and chart["meta"]["generator"]["lora"] == {"tag": lora.adapter(folder)["tag"], "r": 64}
+    assert chart["meta"]["chartId"] == with_lora["6K"] and chart["meta"]["generator"]["lora"] == {"tag": lora.adapter(folder)["tag"], "r": 64, "alpha": None}
     assert installed  # PEFT was asked for before the worker
     # other weights are another adapter: other charts again
     (folder / "adapter_model.safetensors").write_bytes(b"trained longer")

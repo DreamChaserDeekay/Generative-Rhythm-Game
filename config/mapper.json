@@ -1,5 +1,5 @@
 {
-  "_comment": "Mapperatorinator (OliBomby/Mapperatorinator, MIT; weights OliBomby/Mapperatorinator-v32, MIT) makes the charts (docs/MAPPERATORINATOR.md). It runs in its own Python, set up on first use under the runtime folder: uv (from PyPI), Python 3.11, PyTorch with CUDA and Mapperatorinator's inference packages, its source (bundled with the app, else from GitHub at the pinned commit) and the weights (Hugging Face).",
+  "_comment": "Mapperatorinator (OliBomby/Mapperatorinator, MIT, run from our fork DreamChaserDeekay/Mapperatorinator-GRG; weights OliBomby/Mapperatorinator-v32, MIT) makes the charts (docs/MAPPERATORINATOR.md). It runs in its own Python, set up on first use under the runtime folder: uv (from PyPI), Python 3.11, PyTorch with CUDA and Mapperatorinator's inference packages, its source (bundled with the app, else from GitHub at the pinned commit) and the weights (Hugging Face).",
   "model": "v32",
   "requireNvidia": true,
   "allowCpu": false,
@@ -97,7 +97,14 @@
       "wandb==0.24.2", "rich==14.2.0", "rosu-pp-py==3.1.0", "nnAudio==0.3.4", "scipy", "tqdm", "packaging", "safetensors"
     ],
     "lora": ["peft==0.18.1"],
+    "_source": "source: the GRG fork the app runs (DreamChaserDeekay/Mapperatorinator-GRG, MIT, the original's history with our decoder changes; docs/MAPPERATORINATOR.md). upstreamSource: the original commit the app pinned before, used instead with GRG_MAPPER_SOURCE=upstream (its charts keep their old ids). A runtime set up with another commit takes this one before its next chart; the build bundles this one (.github/workflows/desktop-windows.yml).",
     "source": {
+      "repo": "DreamChaserDeekay/Mapperatorinator-GRG",
+      "commit": "1d23d7092e40a15e044e08e761cf8db3fe0dd20f",
+      "zip": "https://github.com/DreamChaserDeekay/Mapperatorinator-GRG/archive/1d23d7092e40a15e044e08e761cf8db3fe0dd20f.zip"
+    },
+    "upstreamSource": {
+      "repo": "OliBomby/Mapperatorinator",
       "commit": "5884d1bcb57494f09fe3d74f3a6b58ca0d2960aa",
       "zip": "https://github.com/OliBomby/Mapperatorinator/archive/5884d1bcb57494f09fe3d74f3a6b58ca0d2960aa.zip"
     },

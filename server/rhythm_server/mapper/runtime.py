@@ -8,12 +8,19 @@ installer holds. So the app keeps a second environment of its own in the runtime
     uv/            uv itself, from its PyPI wheel (sha256 checked)
     python/        a Python 3.11 uv installs
     venv/          PyTorch with CUDA (or the CPU build when allowed) and Mapperatorinator's packages
-    src/           Mapperatorinator's source at the pinned commit (bundled with the app, else GitHub)
+    src/           Mapperatorinator's source at the pinned commit (bundled with the app, else GitHub):
+                   the GRG fork (runtime.source), or the original (runtime.upstreamSource) with
+                   GRG_MAPPER_SOURCE=upstream. A runtime whose source is another commit than the one
+                   pinned now gets the pinned one before its next chart (ensure_source).
     hf/            the weights (Hugging Face cache)
     state.json     what was installed, written last: the runtime is ready once it is there
     setup.log, worker.log
 
 Nothing here runs Mapperatorinator in the server's process: worker.py runs in venv/.
+
+GRG_MAPPER_SRC (development): a checkout the worker runs from as it is, not a copy. Its source files
+as they are now are part of the chart ids (source_identity), and a change of them starts the worker
+again before the next chart.
 """
 
 from __future__ import annotations
@@ -157,14 +164,79 @@ def home() -> Path:
     return Path.home() / ".cache" / "generative-rhythm" / "mapper"
 
 
-def bundled_source(name: str) -> Path | None:
-    """The source a desktop build carries (packaging/vendor/<name>, copied next to the server), or
-    GRG_MAPPER_SRC for Mapperatorinator itself."""
-    if name == "mapperatorinator" and os.environ.get("GRG_MAPPER_SRC"):
-        return Path(os.environ["GRG_MAPPER_SRC"])
+#: The original Mapperatorinator's commit the app pinned before the GRG fork: charts made from it keep
+#: the ids they had (no source in the id), so going back to it finds them again.
+ORIGINAL_COMMIT = "5884d1bcb57494f09fe3d74f3a6b58ca0d2960aa"
+# a development checkout's fingerprint is read again at most this often (seconds)
+DEV_FINGERPRINT_TTL = 2.0
+_dev_fingerprint: tuple[float, str, str] | None = None
+
+
+def source_spec(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The Mapperatorinator source in use ({"repo", "commit", "zip"}): runtime.source (the GRG fork),
+    or runtime.upstreamSource with GRG_MAPPER_SOURCE=upstream (back to the original without a new build)."""
+    rt = (cfg or mapper_config())["runtime"]
+    if os.environ.get("GRG_MAPPER_SOURCE", "").strip().lower() == "upstream" and rt.get("upstreamSource"):
+        return dict(rt["upstreamSource"])
+    return dict(rt["source"])
+
+
+def dev_source() -> Path | None:
+    """GRG_MAPPER_SRC: a Mapperatorinator checkout the worker runs from in place (development)."""
+    env = os.environ.get("GRG_MAPPER_SRC")
+    return Path(env) if env else None
+
+
+def _fingerprint(folder: Path) -> str:
+    """The checkout's Python and config files as they are (path, size, modification time)."""
+    digest = hashlib.sha256()
+    for path in sorted(folder.rglob("*")):
+        if path.suffix not in (".py", ".yaml", ".json") or any(p in (".git", "__pycache__") for p in path.parts):
+            continue
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        digest.update(f"{path.relative_to(folder).as_posix()}:{st.st_size}:{st.st_mtime_ns}\n".encode())
+    return digest.hexdigest()[:12]
+
+
+def dev_fingerprint(folder: Path) -> str:
+    """_fingerprint, kept for DEV_FINGERPRINT_TTL seconds (chart ids are asked for many songs at once)."""
+    global _dev_fingerprint
+    now = time.monotonic()
+    if _dev_fingerprint is None or _dev_fingerprint[1] != str(folder) or now - _dev_fingerprint[0] > DEV_FINGERPRINT_TTL:
+        _dev_fingerprint = (now, str(folder), _fingerprint(folder))
+    return _dev_fingerprint[2]
+
+
+def source_identity(cfg: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """What the charts' source is, for their ids and meta.generator.source: None for the original
+    commit (the ids as they were), {"repo", "commit"} for another, {"dev": fingerprint} for a
+    development checkout."""
+    dev = dev_source()
+    if dev is not None:
+        return {"dev": dev_fingerprint(dev)}
+    spec = source_spec(cfg)
+    if spec["commit"] == ORIGINAL_COMMIT:
+        return None
+    return {"repo": spec.get("repo", ""), "commit": spec["commit"]}
+
+
+def bundled_source(name: str, commit: str | None = None) -> Path | None:
+    """The source a desktop build carries (packaging/vendor/<name>, copied next to the server). With
+    `commit`, only a copy of that commit (its .grg-commit, which the build writes; a copy without one
+    is taken as the commit config/mapper.json pins)."""
     for root in (Path(getattr(sys, "_MEIPASS", "")) / "vendor", REPO_ROOT / "packaging" / "vendor"):
-        if (root / name).is_dir():
-            return root / name
+        folder = root / name
+        if not folder.is_dir():
+            continue
+        if commit is not None:
+            marker = folder / ".grg-commit"
+            have = marker.read_text(encoding="utf-8").strip() if marker.is_file() else load_config("mapper")["runtime"]["source"]["commit"]
+            if have != commit:
+                continue
+        return folder
     return None
 
 
@@ -225,6 +297,11 @@ class Runtime:
     def src(self) -> Path:
         return self.root / "src"
 
+    @property
+    def worker_src(self) -> Path:
+        """Where the worker runs Mapperatorinator from: the runtime's copy, or GRG_MAPPER_SRC."""
+        return dev_source() or self.src
+
     def env(self) -> dict[str, str]:
         env = dict(os.environ)
         env.update(
@@ -243,9 +320,27 @@ class Runtime:
             state = json.loads((self.root / "state.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        if state.get("tag") != RUNTIME_TAG or not self.venv_python.is_file() or not self.src.is_dir():
+        if state.get("tag") != RUNTIME_TAG or not self.venv_python.is_file() or not self.worker_src.is_dir():
             return None
         return state
+
+    def ensure_source(self) -> bool:
+        """The pinned source in src/ (a runtime set up with another commit gets this one; nothing is
+        installed again). True when it was replaced: a running worker must be started again."""
+        state = self.state()
+        if state is None or dev_source() is not None:
+            return False
+        spec = source_spec()
+        marker = self.src / ".grg-commit"
+        have = marker.read_text(encoding="utf-8").strip() if marker.is_file() else None
+        if have == spec["commit"] and state.get("source") == spec["commit"]:
+            return False
+        with open(self.root / "setup.log", "a", encoding="utf-8") as logf:
+            logf.write(f"\n==== source {time.strftime('%Y-%m-%d %H:%M:%S')}: {have} -> {spec.get('repo', '')}@{spec['commit']}\n")
+        self._source(spec)
+        (self.root / "state.json").write_text(
+            json.dumps({**state, "source": spec["commit"], "sourceRepo": spec.get("repo", "")}, ensure_ascii=False, indent=1), encoding="utf-8")
+        return True
 
     def gpus(self) -> list[dict[str, Any]]:
         if self._gpus is None:
@@ -332,7 +427,9 @@ class Runtime:
             report("Mapperatorinator 패키지 설치", 0.55)
             self._run(pip + list(rt["packages"]) + [self._slider(rt["slider"])], logf)
             report("Mapperatorinator 소스", 0.7)
-            self._source(rt["source"])
+            spec = source_spec(cfg)
+            if dev_source() is None:
+                self._source(spec)
             report("확인", 0.75)
             info = self._worker_json(["--check"], logf, timeout=900)
             if not cpu and not info.get("cuda"):
@@ -343,7 +440,7 @@ class Runtime:
             state = {
                 "tag": RUNTIME_TAG, "device": "cuda" if info.get("cuda") else "cpu", "gpu": info.get("device"), "memoryMB": info.get("memoryMB"),
                 "capability": info.get("capability"), "bf16": info.get("bf16"), "torch": info.get("torch"), "python": info.get("python"), "model": repo,
-                "source": rt["source"]["commit"], "installedAt": time.time(),
+                "source": spec["commit"], "sourceRepo": spec.get("repo", ""), "installedAt": time.time(),
             }
             (self.root / "state.json").write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
             report("완료", 1.0)
@@ -366,7 +463,7 @@ class Runtime:
     def _model_repo(self, model: str) -> str:
         """The Hugging Face repo an inference config names (configs/inference/<model>.yaml)."""
         try:
-            for line in (self.src / "configs" / "inference" / f"{model}.yaml").read_text(encoding="utf-8").splitlines():
+            for line in (self.worker_src / "configs" / "inference" / f"{model}.yaml").read_text(encoding="utf-8").splitlines():
                 if line.strip().startswith("model_path:"):
                     return line.split(":", 1)[1].split("#", 1)[0].strip().strip("'\"")
         except OSError:
@@ -381,10 +478,10 @@ class Runtime:
             raise RuntimeError(f"{Path(cmd[0]).name} {cmd[1]} failed ({proc.returncode}); see {self.root / 'setup.log'}")
 
     def _worker_json(self, args: list[str], logf: Any, timeout: float) -> dict[str, Any]:
-        cmd = [str(self.venv_python), str(worker_script()), "--src", str(self.src), *args]
+        cmd = [str(self.venv_python), str(worker_script()), "--src", str(self.worker_src), *args]
         logf.write("$ " + " ".join(cmd) + "\n")
         logf.flush()
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=logf, env=self.env(), timeout=timeout, creationflags=NO_WINDOW, cwd=str(self.src))
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=logf, env=self.env(), timeout=timeout, creationflags=NO_WINDOW, cwd=str(self.worker_src))
         lines = [l for l in proc.stdout.decode("utf-8", "replace").splitlines() if l.strip()]
         try:
             result = json.loads(lines[-1])
@@ -420,7 +517,7 @@ class Runtime:
             return
         tmp = Path(tempfile.mkdtemp(prefix="src-", dir=self.root))
         try:
-            local = bundled_source("mapperatorinator")
+            local = bundled_source("mapperatorinator", spec["commit"])
             if local is not None:
                 shutil.copytree(local, tmp / "src", ignore=shutil.ignore_patterns(".git", "__pycache__"))
             else:
