@@ -112,16 +112,38 @@ SliderTickRate:1
     return Beatmap.parse(prefix + "\n".join(seq) + "\n")
 
 
-def windows(record, augmentation):
+def packed_count(clips, bpm):
+    """Balance short phrases across 16 s windows without cutting a chord or a hold."""
+    if not clips:
+        raise ValueError("Expected at least one phrase")
+    # 8 beats * n / 15 s, with room for the start offset. Avoid speeding up
+    # the unperturbed rhythm by more than 5% even on slower tracks.
+    limit = max(1, min(5, int(float(bpm) * 1.05 / 32)))
+    batches = (len(clips) + limit - 1) // limit
+    count = (len(clips) + batches - 1) // batches
+    # Budget for both the playable head and the release event, the timing
+    # prefix and metadata. The exact token length is also checked in teacher().
+    cost = 0
+    for i, phrase in enumerate(clips[:count]):
+        cost += len(phrase) + sum(length > 0 for _, _, length in phrase)
+        if cost > 300:
+            return max(1, i)
+    return count
+
+
+def windows(record, augmentation, *, pack=False):
     k = record["k"]
     rng = random.Random(record["id"] + "/" + str(augmentation))
     clips = record["clips"].copy()
     if augmentation:
         rng.shuffle(clips)
     while clips:
-        count = min(3 if record["bpm"] < 136 else 4, len(clips))
-        if len(clips) == count + 1 and count >= 3:
-            count -= 1
+        if pack:
+            count = packed_count(clips, record["bpm"])
+        else:
+            count = min(3 if record["bpm"] < 136 else 4, len(clips))
+            if len(clips) == count + 1 and count >= 3:
+                count -= 1
         bpm = max(32 * count, float(record["bpm"]) * (rng.uniform(0.92, 1.08) if augmentation else 1.0))
         beat = 60000 / bpm
         offset = rng.randint(200, 710)
@@ -255,10 +277,10 @@ class Extractor:
             "ref": hidden[neg].half().cpu().numpy(),
         }
 
-    def record(self, record, repeats):
+    def record(self, record, repeats, *, pack=False):
         pieces = []
         for aug in range(repeats if record["split"] == "train" else 1):
-            for notes, offset, beat, rng in windows(record, aug):
+            for notes, offset, beat, rng in windows(record, aug, pack=pack):
                 v = self.forward(record["k"], notes, offset, beat, rng)
                 pieces.append(v)
         return {k: np.concatenate([p[k] for p in pieces], axis=0) for k in pieces[0]}
@@ -317,6 +339,7 @@ def main():
     ap.add_argument("--threads", type=int, default=6)
     ap.add_argument("--repeats", type=int, default=2)
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--pack", action="store_true", help="Balance phrases by tempo and event count")
     a = ap.parse_args()
     a.phrases = a.phrases.resolve(strict=True)
     a.features = a.features.resolve()
@@ -337,9 +360,11 @@ def main():
         "model": a.model,
         "repeats": a.repeats,
     }
+    if a.pack:
+        base["layout"] = "packed-v1"
     if (folder / "base.npz").is_file():
         with np.load(folder / "base.npz") as old:
-            if not all(np.array_equal(old[k], v) for k, v in base.items()):
+            if set(old.files) != set(base) or not all(np.array_equal(old[k], v) for k, v in base.items()):
                 raise ValueError("Model or augmentation changed. Use a fresh feature directory.")
     else:
         np.savez(folder / "base.npz", **base)
@@ -354,7 +379,7 @@ def main():
                 if str(check["sig"]) == sig:
                     continue
         try:
-            features = ext.record(record, a.repeats)
+            features = ext.record(record, a.repeats, pack=a.pack)
         except Exception:
             print("failed on", source.stem, flush=True)
             raise
