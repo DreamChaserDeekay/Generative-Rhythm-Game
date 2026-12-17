@@ -21,7 +21,9 @@ All work follows two hard invariants:
 
 Existing baseline (`feat/mapper-pattern-scale` on i5-13500 CPU) already achieves 3.23–3.49× speedup via 5-token drafting and single-entry encoder caching, yet encoder + fp32 decoder + `v32` retries still account for >98% of wall time.
 
-| ID | Target & File | Bottleneck Found | Expected Speedup | Owner |
+The S1–S5 estimates below are the initial hypotheses. The [CPU report](MAPPER_CPU_SPEED.md) lists the paired results, including slower cases and rejected experiments. S6 measures only post-processing.
+
+| ID | Target & File | Bottleneck Found | Initial estimate or measured S6 result | Owner |
 |---|---|---|---|---|
 | **S1** | CPU Decoder Dynamic INT8 Quantization (`C:\grg-mapper\...\cpu_block.py`) | Every decoder `nn.Linear` runs in pure `fp32` on AVX2/VNNI CPU. Quantizing decoder linears (`qint8`, keeping `proj_out` `fp32` for logits/LoRA) targets the largest decode cost. | **1.4–2.0×** decode (A/B quality gate required) | `@codex` |
 | **S2** | Encoder Thread Split + Multi-Song/LRU Cache (`worker.py:449`, `encoder_cache.py`) | `torch.set_num_threads(6)` throttles large batched encoder passes (41–68 s, 30–40% of total wall time) on a 14-core/20-thread CPU; cache currently holds only 1 entry. | **1.25–1.5×** first encode; **-40–68 s** on cached reuse | `@codex` |
@@ -37,9 +39,10 @@ Existing baseline (`feat/mapper-pattern-scale` on i5-13500 CPU) already achieves
 1. **`@agy` (Completed in `feat/mapper-cpu-models`)**:
    - Train & commit CPU statistical models (`pattern_coefficients.py`, `quality_coefficients.py`).
    - Implement `pattern_model.py`, `quality_features.py`, `quality_model.py`, `ln_optimizer.py`, `musicality.py` v2 (with S6 speedup + genre/arc profiles), `charts.py` & `__init__.py` integration, and unit tests.
-2. **`@codex` (Next, branching off `feat/mapper-cpu-models`)**:
-   - Execute **S1–S5** in `Mapperatorinator-GRG` fork + `config/mapper.json` + server timing shortcut.
-   - Verify bit-exact or non-regressing quality on `C:\grg-ml\ez2-scale` paired audio benchmark + report wall-time delta per song.
+2. **`@codex` (`feat/mapper-cpu-speed` on `feat/mapper-cpu-models`)**
+   - S4 targets the v32 CPU 6K star curve and checks a second layout before an expensive tier retry. S2 reuses compatible backbones and encoder outputs when switching lane heads. S3 verifies timing and repeat proposals with the model.
+   - S1 dynamic INT8 increased CPU time. S5 timing bypass lost alignment on a steady track. Both experiments remain disabled.
+   - Compare with the accelerated `d99a2ff` server and its original fork. Check each song with `--strict-time` before using the total as a release signal.
 3. **`@claude` (Final QA & Integration)**:
    - Independent paired benchmark (`develop` vs `feat/mapper-cpu-models` + `@codex` speed branch) across real songs: total generation time, melody/repeat/jack/LN metrics, `qualityModel` score, pytest + Vitest + build + secret scan, then merge & release upon approval.
 
