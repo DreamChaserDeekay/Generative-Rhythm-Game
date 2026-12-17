@@ -20,6 +20,7 @@ from ..chart.keysounds import default_seed
 from ..formats.osu import parse_osu
 from . import charts, fit
 from .lora import adapters
+from .quality_model import prefer_candidate
 from .steady import STEADY_VERSION, settled_timing
 from .runtime import Runtime, mapper_config, source_identity
 from .service import MapperError, MapperService
@@ -269,7 +270,16 @@ class Mapper:
             # Keep fit history paired with the actual model requests alone.
             info["earlyTrim"] = True
         elif inside:
-            out, chosen_osu = inside[-1][:2]
+            if len(inside) >= 2:
+                pick = prefer_candidate(
+                    [m[0] for m in inside],
+                    key_mode,
+                    difficulty,
+                    analysis=analysis,
+                )
+            else:
+                pick = 0
+            out, chosen_osu = inside[pick][:2]
         else:
             over = [m for m in made if int(m[0]["meta"]["level"]) > window.hi]
             if not over:

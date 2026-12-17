@@ -31,8 +31,9 @@ from typing import Any
 from ..chart.lanes import LaneInfo, lane_infos
 from ..chart.tempo import TempoMap
 from ..config import difficulty_config
+from .pattern_model import FAST_MS as PATTERN_FAST_MS, prior_for
 
-MUSICALITY_VERSION = 1
+MUSICALITY_VERSION = 2
 
 DEFAULTS: dict[str, Any] = {
     "enabled": True,
@@ -40,7 +41,9 @@ DEFAULTS: dict[str, Any] = {
     "melodyWeight": 1.0,
     "repeatWeight": 1.0,
     "ergonomicWeight": 1.0,
-    "beamWidth": 16,
+    "patternWeight": 0.40,
+    "lnOptimize": True,
+    "beamWidth": 12,
 }
 
 ONSET_TOL_MS = 45.0
@@ -59,7 +62,7 @@ def settings(cfg: dict[str, Any]) -> dict[str, Any] | None:
     if raw is None:
         return dict(DEFAULTS)
     out = dict(DEFAULTS)
-    for k in ("enabled", "version", "melodyWeight", "repeatWeight", "ergonomicWeight", "beamWidth"):
+    for k in ("enabled", "version", "melodyWeight", "repeatWeight", "ergonomicWeight", "patternWeight", "lnOptimize", "beamWidth"):
         if k in raw and raw[k] is not None:
             out[k] = raw[k]
     return out if out.get("enabled", True) else None
@@ -70,15 +73,19 @@ def settings_payload(cfg: dict[str, Any]) -> dict[str, Any] | None:
     s = settings(cfg)
     if not s:
         return None
-    return {
+    payload: dict[str, Any] = {
         "version": int(s["version"]),
         "melodyWeight": round(float(s["melodyWeight"]), 3),
         "repeatWeight": round(float(s["repeatWeight"]), 3),
         "ergonomicWeight": round(float(s["ergonomicWeight"]), 3),
     }
+    if int(s["version"]) >= 2:
+        payload["patternWeight"] = round(float(s["patternWeight"]), 3)
+        payload["lnOptimize"] = bool(s["lnOptimize"])
+    return payload
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AudioCue:
     has_onset: bool
     pitch: float | None
@@ -93,12 +100,13 @@ class AudioCue:
     role: str  # melody | bass | drums_low | drums_mid | drums_high | neutral
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Instant:
     t: float
     beat: float
     note_indices: tuple[int, ...]
     orig_cols: tuple[int, ...]
+    orig_mask: int
     end_times: tuple[float, ...]
     is_hold: tuple[bool, ...]
     is_fx_hold: tuple[bool, ...]
@@ -106,17 +114,18 @@ class Instant:
     section_idx: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class MemorySlot:
     rel_beat: float
     mel_col: int
     all_cols: frozenset[int]
+    all_mask: int
     pitch: float | None
     pitch_conf: float
     sound_group: int | None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RepeatLink:
     ref_idx: int
     cur_idx: int
@@ -125,10 +134,11 @@ class RepeatLink:
     energy_ratio: float
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _BeamState:
     cost: float
     cols: tuple[int, ...]
+    cols_mask: int
     mel_col: int
     hold_ends: tuple[float, ...]
     fx_hold_ends: tuple[float, ...]
@@ -153,6 +163,50 @@ class _BeamState:
 
 def _clamp(x: float, lo: float, hi: float) -> float:
     return lo if x < lo else (hi if x > hi else x)
+
+
+def detect_style_profile(analysis: dict[str, Any], tempo: TempoMap) -> dict[str, Any]:
+    """Lightweight genre/instrument play-feel profile from general analysis signals (<0.5ms)."""
+    onsets = analysis.get("onsets") or []
+    stems_info = analysis.get("stems") or {}
+    shares = stems_info.get("energyShare")
+    names = stems_info.get("names")
+    stem_map: dict[str, float] = {}
+    if isinstance(shares, list) and isinstance(names, list) and len(shares) == len(names):
+        stem_map = {str(k): float(v) for k, v in zip(names, shares)}
+    drums = stem_map.get("drums", 0.0)
+    bass = stem_map.get("bass", 0.0)
+    vocals = stem_map.get("vocals", 0.0)
+
+    harm_vals = [float(o.get("harmonic") or 0.0) for o in onsets if "t" in o]
+    mean_harm = sum(harm_vals) / len(harm_vals) if harm_vals else 0.5
+    bpm = 60000.0 / max(150.0, tempo.beat_ms(0.0))
+
+    if vocals >= 0.30 or (bpm <= 112.0 and mean_harm >= 0.65 and drums < 0.35):
+        return {"name": "vocal_ballad", "melScale": 1.12, "patScale": 1.0, "ergoScale": 1.0, "lnScale": 1.35}
+    if mean_harm >= 0.72 and drums < 0.28:
+        return {"name": "melodic_piano", "melScale": 1.18, "patScale": 1.12, "ergoScale": 1.0, "lnScale": 1.05}
+    if drums + bass >= 0.55 and 105.0 <= bpm <= 165.0:
+        return {"name": "rock_band", "melScale": 1.0, "patScale": 1.05, "ergoScale": 1.08, "lnScale": 0.85}
+    if bpm >= 145.0 or drums >= 0.38:
+        return {"name": "electronic_arcade", "melScale": 1.0, "patScale": 1.10, "ergoScale": 1.05, "lnScale": 0.90}
+    return {"name": "balanced", "melScale": 1.0, "patScale": 1.0, "ergoScale": 1.0, "lnScale": 1.0}
+
+
+def _song_arc_roles(spans: list[dict[str, Any]], repeat_links: dict[int, RepeatLink]) -> dict[int, str]:
+    """Assign long-form arc roles (intro/verse/build/chorus/bridge/final_chorus/outro) per section."""
+    roles: dict[int, str] = {}
+    choruses = [i for i, s in enumerate(spans) if s.get("label") == "chorus"]
+    final_c = choruses[-1] if len(choruses) >= 2 else -1
+    for i, s in enumerate(spans):
+        lbl = str(s.get("label") or "")
+        if i == final_c and (i in repeat_links and repeat_links[i].is_final):
+            roles[i] = "final_chorus"
+        elif lbl in ("intro", "verse", "pre-chorus", "chorus", "bridge", "outro"):
+            roles[i] = "build" if lbl == "pre-chorus" else lbl
+        else:
+            roles[i] = "verse"
+    return roles
 
 
 def _cue_from_onsets(t: float, onsets: list[dict[str, Any]], otimes: list[float]) -> AudioCue:
@@ -727,15 +781,29 @@ def optimize_musicality(
     col_hands = tuple(l.hand for l in key_lanes)
     col_fingers = tuple(l.finger for l in key_lanes)
     col_pos = tuple(l.pos for l in key_lanes)
+    hand_bits = tuple(1 if h == "L" else (2 if h == "R" else 0) for h in col_hands)
+    is_weak_pair = tuple(
+        tuple(
+            (col_hands[a] == col_hands[b] and col_hands[a] in ("L", "R") and {col_fingers[a], col_fingers[b]} in WEAK_FINGER_PAIRS)
+            for b in range(n_cols)
+        )
+        for a in range(n_cols)
+    )
 
     preset = difficulty_config()["presets"].get(difficulty, {})
     min_jack_ms = float(preset.get("minJackMs", 95.0))
     hold_soft_gap_ms = max(45.0, min_jack_ms * 0.72)
 
-    w_mel = float(m_cfg["melodyWeight"])
+    style = detect_style_profile(analysis, tempo)
+    prior = prior_for(n_cols)
+
+    w_mel_base = float(m_cfg["melodyWeight"]) * float(style["melScale"])
     w_rep = float(m_cfg["repeatWeight"])
-    w_erg = float(m_cfg["ergonomicWeight"])
-    beam_width = max(6, min(32, int(m_cfg["beamWidth"])))
+    w_erg_base = float(m_cfg["ergonomicWeight"]) * float(style["ergoScale"])
+    w_pat_base = float(m_cfg.get("patternWeight", DEFAULTS["patternWeight"])) * float(style["patScale"])
+    cfg_beam = max(6, min(32, int(m_cfg["beamWidth"])))
+    beam_width = cfg_beam if n_cols < 8 else min(cfg_beam, 12)
+    max_cand = 20 if n_cols >= 8 else 28
 
     # Group notes by instant (exact timing preserved).
     ordered_idx = sorted(range(len(notes)), key=lambda i: (float(notes[i]["t"]), int(notes[i]["lane"])))
@@ -771,12 +839,17 @@ def optimize_musicality(
             and (float(notes[i].get("endBeat", beat)) - beat) >= fx_min_hold_beats - 1e-4
             for i in g
         )
+        orig_cols = tuple(lane_to_col[int(notes[i]["lane"])] for i in g)
+        orig_mask = 0
+        for oc in orig_cols:
+            orig_mask |= 1 << oc
         instants.append(
             Instant(
                 t=t,
                 beat=beat,
                 note_indices=tuple(g),
-                orig_cols=tuple(lane_to_col[int(notes[i]["lane"])] for i in g),
+                orig_cols=orig_cols,
+                orig_mask=orig_mask,
                 end_times=tuple(float(notes[i]["endT"]) if notes[i].get("type") == "hold" else t for i in g),
                 is_hold=tuple(notes[i].get("type") == "hold" for i in g),
                 is_fx_hold=fx_holds,
@@ -789,8 +862,9 @@ def optimize_musicality(
     sec_bounds = _section_pitch_bounds(instants, len(spans), global_lo, global_hi)
     collapsed, collapse_sev = _detect_collapse(instants, n_cols, col_hands)
 
-    # Identify verified repeated sections and density-drift telemetry.
+    # Identify verified repeated sections, long-form song arc roles, and density-drift telemetry.
     repeat_links = _find_repeat_links(spans, onsets, tempo, tempo.beats_per_bar)
+    arc_roles = _song_arc_roles(spans, repeat_links)
     density_drift = _density_drift_report(instants, spans, repeat_links)
 
     # Also check within-section loop consistency (e.g. identical 2-bar/4-bar riffs inside a section).
@@ -843,6 +917,7 @@ def optimize_musicality(
     init_beam = _BeamState(
         cost=0.0,
         cols=(),
+        cols_mask=0,
         mel_col=n_cols // 2,
         hold_ends=tuple(-1e9 for _ in range(n_cols)),
         fx_hold_ends=tuple(-1e9 for _ in range(n_cols)),
@@ -868,6 +943,18 @@ def optimize_musicality(
     chosen_cols: list[tuple[int, ...]] = [inst.orig_cols for inst in instants]
     chosen_mel: list[int] = [inst.orig_cols[0] for inst in instants]
 
+    use_accel = bool(cfg.get("accelerate"))
+    expected_share = 1.0 / n_cols
+    low_share_thr = expected_share * 0.65
+    high_share_thr = expected_share * 1.35
+    low_share_bonus = 1.10 + 1.6 * collapse_sev
+    high_share_pen = 1.00 + 1.4 * collapse_sev
+    skew_mult = 3.8 + 2.8 * collapse_sev
+    fx_hold_pen = 3.8 if n_cols <= 4 else 6.0
+    fx_start_pen = 3.0 if n_cols <= 4 else 4.2
+    wide_leap3_pen = 1.15 if n_cols <= 4 else 1.75
+    col_range = tuple(range(n_cols))
+
     # Solve contiguous chunks while carrying exact beam boundary state forward.
     cur_beam: list[_BeamState] = [init_beam]
     seg_start = 0
@@ -889,6 +976,17 @@ def optimize_musicality(
             if cue.pitch is not None and cue.pitch_conf >= 0.25:
                 target_col = _clamp((cue.pitch - p_lo) / pitch_span, 0.0, 1.0) * (n_cols - 1)
 
+            # Long-form song arc modulation (subtle phrasing contrast across intro/build/final_chorus)
+            role = arc_roles.get(inst.section_idx, "verse")
+            if role in ("intro", "bridge", "outro"):
+                w_mel, w_erg, pat_arc = w_mel_base, w_erg_base * 1.10, 0.85
+            elif role == "build":
+                w_mel, w_erg, pat_arc = w_mel_base * 1.06, w_erg_base, 1.10
+            elif role == "final_chorus":
+                w_mel, w_erg, pat_arc = w_mel_base * 1.08, w_erg_base, 1.15
+            else:
+                w_mel, w_erg, pat_arc = w_mel_base, w_erg_base, 1.0
+
             # Check repeat memory (cross-section repeat takes priority over intra-section loop).
             mem_slot: MemorySlot | None = None
             mem_weight_scale = 0.0
@@ -900,7 +998,6 @@ def optimize_musicality(
                     rel_b = inst.beat - spans[inst.section_idx]["startBeat"]
                     cand_slot = _lookup_memory(ref_mem[0], ref_mem[1], rel_b, tol=0.11)
                     if cand_slot is not None:
-                        # Local acoustic check: allow if pitch agrees, soundGroup agrees, or low-conf rhythm
                         p_ok = (
                             cue.pitch is None
                             or cand_slot.pitch is None
@@ -929,123 +1026,225 @@ def optimize_musicality(
                         mem_slot = cand_slot
                         mem_weight_scale = w_rep * 0.72
 
-            orig_set = frozenset(inst.orig_cols)
-            # Respect original model placement strongly when pitch confidence is low AND no lane collapse
+            orig_mask = inst.orig_mask
             orig_trust = (1.0 - cue.pitch_conf) * (1.0 - 0.85 * collapse_sev)
             if mem_slot is not None:
                 orig_trust *= 0.15
 
+            w_pat = 0.0 if mem_slot is not None else w_pat_base * pat_arc
+            if orig_trust > 0.65:
+                w_pat *= 0.35
+
+            mem_mask = mem_slot.all_mask if mem_slot is not None else 0
+            mem_k = len(mem_slot.all_cols) if mem_slot is not None else 0
+            mem_mel_bit = (1 << mem_slot.mel_col) if mem_slot is not None else 0
+            any_fx_hold = has_fx and any(inst.is_fx_hold)
+            k_notes = len(inst.note_indices)
+            cue_role = cue.role
+            cue_pitch = cue.pitch
+            cue_pconf = cue.pitch_conf
+            cue_sg = cue.sound_group
+            has_pitch = cue_pitch is not None and cue_pconf >= 0.25
+            inst_t = inst.t
+
             prev_layer = layers[-1]
-            next_candidates: list[_BeamState] = []
+            scored_next: list[tuple[float, int, tuple[int, ...], int, int, float, float, float, float, float]] = []
             step_semi = max(2.0, pitch_span / max(1, n_cols - 1))
 
+            # Cache per-instant candidate precomputations keyed by free-column bitmask (S6 speedup:
+            # avoids recomputing combinations, bitmasks, chord ergo, static mem/orig/role/prior costs
+            # across all beam states that share the same available lanes).
+            cand_cache: dict[int, list[tuple[tuple[int, ...], int, float, float, float, float, float]]] = {}
+
             for bi, prev in enumerate(prev_layer):
-                free_cols = [c for c in range(n_cols) if inst.t > prev.hold_ends[c] + HOLD_HARD_EPS_MS]
-                if len(free_cols) < len(inst.note_indices):
-                    # Emergency safety: drop hold-eps margin slightly if needed (still > 0)
-                    free_cols = [c for c in range(n_cols) if inst.t > prev.hold_ends[c] + 0.01]
-                assignments = _candidate_assignments(
-                    free_cols, inst, target_col, mem_slot, col_hands, max_candidates=24 if n_cols >= 8 else 32
-                )
-                if not assignments:
+                prev_hold_ends = prev.hold_ends
+                free_mask = 0
+                free_cols: list[int] = []
+                for c in col_range:
+                    if inst_t > prev_hold_ends[c] + HOLD_HARD_EPS_MS:
+                        free_cols.append(c)
+                        free_mask |= 1 << c
+                if len(free_cols) < k_notes:
+                    free_mask = 0
+                    free_cols = []
+                    for c in col_range:
+                        if inst_t > prev_hold_ends[c] + 0.01:
+                            free_cols.append(c)
+                            free_mask |= 1 << c
+                prepared = cand_cache.get(free_mask)
+                if prepared is None:
+                    raw_assigns = _candidate_assignments(
+                        free_cols, inst, target_col, mem_slot, col_hands, max_candidates=max_cand
+                    )
+                    prepared = []
+                    for cols in raw_assigns:
+                        cm = 0
+                        al = ar = pos_sum = 0.0
+                        for c in cols:
+                            cm |= 1 << c
+                            h = col_hands[c]
+                            if h == "L":
+                                al += 1.0
+                            elif h == "R":
+                                ar += 1.0
+                            else:
+                                al += 0.5
+                                ar += 0.5
+                            pos_sum += col_pos[c]
+                        base_c = 0.0
+                        # 1. Repeat Melody Memory (Phase B) — static wrt prev state!
+                        if mem_slot is not None and mem_weight_scale > 0.0:
+                            if k_notes == mem_k:
+                                if cm == mem_mask:
+                                    base_c -= (5.6 if not is_final_repeat else 3.8) * mem_weight_scale
+                                elif cm & mem_mel_bit:
+                                    base_c -= 3.2 * mem_weight_scale
+                                    ov = (cm & mem_mask).bit_count() / max(1, (cm | mem_mask).bit_count())
+                                    base_c -= 1.2 * ov * mem_weight_scale
+                                else:
+                                    base_c += 2.2 * mem_weight_scale
+                            else:
+                                if cm & mem_mel_bit:
+                                    base_c -= 4.8 * mem_weight_scale
+                                    if k_notes > mem_k and (cm & mem_mask) == mem_mask:
+                                        base_c -= (1.4 if is_final_repeat else 1.8) * mem_weight_scale
+                                    elif k_notes < mem_k and (cm & mem_mask) == cm:
+                                        base_c -= 1.2 * mem_weight_scale
+                                else:
+                                    base_c += (1.1 if (cm & mem_mask) else 3.2) * mem_weight_scale
+                        # 3b. Instrument Role anchor — static wrt prev state!
+                        if cue_role == "bass" or cue_role == "drums_low":
+                            if n_cols == 5 and (cm & 4):
+                                base_c -= 0.30 * w_erg
+                            else:
+                                avg_pos = pos_sum / k_notes
+                                if avg_pos > 0.55:
+                                    base_c += 0.35 * (avg_pos - 0.45) * w_erg
+                        elif cue_role == "drums_high":
+                            avg_pos = pos_sum / k_notes
+                            if avg_pos < 0.45:
+                                base_c += 0.30 * (0.55 - avg_pos) * w_erg
+                        # 5. Original Model Respect — static wrt prev state!
+                        if orig_trust > 0.05:
+                            if cm == orig_mask:
+                                base_c -= 2.45 * orig_trust
+                            else:
+                                ov_o = (cm & orig_mask).bit_count() / max(1, (cm | orig_mask).bit_count())
+                                base_c -= 0.85 * ov_o * orig_trust
+                        # 6b. Commercial EZ2ON/DJMAX Chord Shape Prior — static wrt prev state!
+                        if k_notes >= 2:
+                            if w_pat > 0.0:
+                                base_c -= w_pat * 0.70 * prior.chord_log_odds(cm)
+                            cfast = _chord_ergo_cost(cols, col_hands, col_fingers, n_cols, True) * w_erg
+                            cslow = _chord_ergo_cost(cols, col_hands, col_fingers, n_cols, False) * w_erg
+                        else:
+                            cfast = cslow = 0.0
+                        prepared.append((cols, cm, al, ar, base_c, cfast, cslow))
+                    cand_cache[free_mask] = prepared
+                if not prepared:
                     continue
 
-                dt = max(1.0, inst.t - prev.prev_t) if prev.prev_t > -1e8 else 1000.0
+                dt = max(1.0, inst_t - prev.prev_t) if prev.prev_t > -1e8 else 1000.0
                 fast = dt <= FAST_MOVE_MS
                 alt_fast = dt <= ALT_MOVE_MS
-                # Exponentially decayed hand strain (matches estimator.py spirit)
                 decay = 0.20 ** (dt / 1000.0) if dt < 5000.0 else 0.0
                 base_sl = prev.strain_l * decay
                 base_sr = prev.strain_r * decay
                 tot_notes_so_far = max(1, sum(prev.col_counts))
-                sg_pref_col = _lookup_sg(prev.sg_last, cue.sound_group)
+                sg_pref_col = _lookup_sg(prev.sg_last, cue_sg) if mem_slot is None else None
+                prev_last_t = prev.last_col_t
+                prev_counts = prev.col_counts
+                prev_cmask = prev.cols_mask
+                prev_mel_col = prev.prev_mel_col
+                prev_mel_pitch = prev.prev_mel_pitch
+                prev_mel_t = prev.prev_mel_t
+                prev_single = prev.prev_single_col
+                prev2_single = prev.prev2_single_col
 
-                # Active holds at this instant (for hold-hand ergonomics and FX-hold hand clearance)
-                active_hold_hands = {
-                    col_hands[c] for c in range(n_cols) if prev.hold_ends[c] > inst.t + 5.0
-                }
-                active_fx_hold_hands = (
-                    {col_hands[c] for c in range(n_cols) if prev.fx_hold_ends[c] + min_jack_ms > inst.t}
-                    if has_fx
-                    else set()
+                active_hold_hmask = 0
+                active_fx_hmask = 0
+                prev_fx_ends = prev.fx_hold_ends
+                for c in col_range:
+                    hb = hand_bits[c]
+                    if hb:
+                        if prev_hold_ends[c] > inst_t + 5.0:
+                            active_hold_hmask |= hb
+                        if has_fx and prev_fx_ends[c] + min_jack_ms > inst_t:
+                            active_fx_hmask |= hb
+                recent_l = recent_r = -1e9
+                if any_fx_hold:
+                    for c in col_range:
+                        hb = hand_bits[c]
+                        lt = prev_last_t[c]
+                        if hb == 1 and lt > recent_l:
+                            recent_l = lt
+                        elif hb == 2 and lt > recent_r:
+                            recent_r = lt
+
+                can_mel_pair = (
+                    has_pitch
+                    and w_mel > 0.0
+                    and prev_mel_col is not None
+                    and prev_mel_pitch is not None
+                    and inst_t - prev_mel_t <= MELODY_GAP_MS
                 )
-                # Pre-check if starting an FX-eligible hold right after a same-hand key within min_jack_ms
-                recent_hand_t = {"L": -1e9, "R": -1e9, "T": -1e9}
-                if has_fx and any(inst.is_fx_hold):
-                    for c in range(n_cols):
-                        h_c = col_hands[c]
-                        if prev.last_col_t[c] > recent_hand_t[h_c]:
-                            recent_hand_t[h_c] = prev.last_col_t[c]
+                dp_mel = (cue_pitch - prev_mel_pitch) if can_mel_pair else 0.0  # type: ignore[operator]
+                w_pair_base = (min(cue_pconf, prev.prev_mel_conf) * w_mel) if can_mel_pair else 0.0
+                large_pitch = (
+                    cue_pitch is not None
+                    and prev_mel_pitch is not None
+                    and abs(cue_pitch - prev_mel_pitch) >= 9.0
+                )
+                same_p_global = (
+                    prev_mel_pitch is not None
+                    and cue_pitch is not None
+                    and abs(cue_pitch - prev_mel_pitch) < 0.75
+                )
 
-                for cols in assignments:
-                    step_cost = 0.0
-                    cols_set = frozenset(cols)
-                    mel_col = _pick_melody_col(
-                        cols, inst, prev.prev_mel_col, prev.prev_mel_pitch, target_col, mem_slot, n_cols, pitch_span
-                    )
-
-                    # ── 1. Repeat Melody Memory (Phase B) ──
-                    if mem_slot is not None and mem_weight_scale > 0.0:
-                        if len(cols) == len(mem_slot.all_cols):
-                            if cols_set == mem_slot.all_cols:
-                                step_cost -= (5.6 if not is_final_repeat else 3.8) * mem_weight_scale
-                            elif mem_slot.mel_col in cols_set:
-                                step_cost -= 3.2 * mem_weight_scale
-                                overlap_ratio = len(cols_set & mem_slot.all_cols) / max(1, len(cols_set | mem_slot.all_cols))
-                                step_cost -= 1.2 * overlap_ratio * mem_weight_scale
-                            else:
-                                step_cost += 2.2 * mem_weight_scale
-                        else:
-                            # Different chord size: preserve melody lane FIRST, allow accompaniment freedom!
-                            if mem_slot.mel_col in cols_set:
-                                step_cost -= 4.8 * mem_weight_scale
-                                if len(cols) > len(mem_slot.all_cols) and mem_slot.all_cols.issubset(cols_set):
-                                    step_cost -= (1.4 if is_final_repeat else 1.8) * mem_weight_scale
-                                elif len(cols) < len(mem_slot.all_cols) and cols_set.issubset(mem_slot.all_cols):
-                                    step_cost -= 1.2 * mem_weight_scale
-                            else:
-                                overlap_any = bool(cols_set & mem_slot.all_cols)
-                                step_cost += (1.1 if overlap_any else 3.2) * mem_weight_scale
+                for cols, cm, add_l, add_r, base_c, cfast, cslow in prepared:
+                    step_cost = base_c + (cfast if fast else cslow)
+                    if k_notes == 1:
+                        mel_col = cols[0]
+                    elif mem_slot is not None and (cm & mem_mel_bit):
+                        mel_col = mem_slot.mel_col
+                    elif not has_pitch:
+                        mel_col = cols[-1]
+                    else:
+                        mel_col = _pick_melody_col(cols, inst, prev_mel_col, prev_mel_pitch, target_col, mem_slot, n_cols, pitch_span)
 
                     # ── 2. Pitch Contour & Register Alignment (Phase A) ──
-                    if cue.pitch is not None and cue.pitch_conf >= 0.25 and w_mel > 0.0:
-                        if (
-                            prev.prev_mel_col is not None
-                            and prev.prev_mel_pitch is not None
-                            and inst.t - prev.prev_mel_t <= MELODY_GAP_MS
-                        ):
-                            dp = cue.pitch - prev.prev_mel_pitch
-                            dl = mel_col - prev.prev_mel_col
-                            w_pair = min(cue.pitch_conf, prev.prev_mel_conf) * w_mel
-                            # Accentuate a single lead within an octave. Keep
-                            # the original weight for chords, remembered
-                            # motifs, intervening unpitched hits and big
-                            # changes of register (often another voice).
-                            if (cfg.get("accelerate") and mem_slot is None and len(cols) == 1
-                                    and prev.prev_single_col is not None and prev.prev_mel_t == prev.prev_t
-                                    and abs(dp) <= 12):
+                    if has_pitch and w_mel > 0.0:
+                        if can_mel_pair:
+                            dl = mel_col - prev_mel_col  # type: ignore[operator]
+                            w_pair = w_pair_base
+                            if (
+                                use_accel
+                                and mem_slot is None
+                                and k_notes == 1
+                                and prev_single is not None
+                                and prev_mel_t == prev.prev_t
+                                and abs(dp_mel) <= 12.0
+                            ):
                                 w_pair *= 1.9
-                            if abs(dp) >= 0.75:
-                                at_edge = (dp > 0 and prev.prev_mel_col == n_cols - 1) or (
-                                    dp < 0 and prev.prev_mel_col == 0
+                            if abs(dp_mel) >= 0.75:
+                                at_edge = (dp_mel > 0 and prev_mel_col == n_cols - 1) or (
+                                    dp_mel < 0 and prev_mel_col == 0
                                 )
-                                if dp * dl > 0:
-                                    # Reward moving in the true musical direction + smooth stepwise motion
-                                    ideal = _clamp(dp / step_semi, -2.0 if fast else -(n_cols - 1), 2.0 if fast else (n_cols - 1))
+                                if dp_mel * dl > 0:
+                                    lim = 2.0 if fast else float(n_cols - 1)
+                                    ideal = _clamp(dp_mel / step_semi, -lim, lim)
                                     step_cost -= 3.2 * w_pair
                                     step_cost += 0.55 * abs(dl - ideal) * w_pair
-                                    if abs(dl) == 1 and abs(dp) <= 6.0:
+                                    if abs(dl) == 1 and abs(dp_mel) <= 6.0:
                                         step_cost -= 0.45 * w_pair
                                 elif dl == 0:
                                     step_cost += 2.6 * w_pair
                                 else:
-                                    # Wrong direction: strongly penalized unless folding cleanly from boundary
                                     step_cost += (1.15 if at_edge else 3.5) * w_pair
                             else:
-                                # Repeated same pitch: gentle anchor when gap is comfortable; avoid forced fast jack
-                                mel_gap = inst.t - prev.prev_mel_t
+                                mel_gap = inst_t - prev_mel_t
                                 if dl == 0 and mel_gap >= min_jack_ms * 1.45:
-                                    if cue.sound_group is not None and cue.sound_group == prev.prev_mel_sg:
+                                    if cue_sg is not None and cue_sg == prev.prev_mel_sg:
                                         step_cost -= 0.9 * w_pair
                                     else:
                                         step_cost -= 0.35 * w_pair
@@ -1053,222 +1252,114 @@ def optimize_musicality(
                                     step_cost += 0.75 * w_pair
 
                         if target_col is not None:
-                            step_cost += 1.05 * cue.pitch_conf * w_mel * abs(mel_col - target_col) / max(1, n_cols - 1)
+                            step_cost += 1.05 * cue_pconf * w_mel * abs(mel_col - target_col) / max(1, n_cols - 1)
 
-                    # ── 3. SoundGroup & Instrument Role Consistency (Phase A + C) ──
-                    if sg_pref_col is not None and mem_slot is None:
-                        sg_gap = inst.t - prev.last_col_t[sg_pref_col]
-                        if sg_gap >= min_jack_ms * 1.55:
-                            if len(cols) == 1 and cols[0] == sg_pref_col:
+                    # ── 3a. SoundGroup Consistency (Phase A) ──
+                    if sg_pref_col is not None:
+                        if inst_t - prev_last_t[sg_pref_col] >= min_jack_ms * 1.55:
+                            if k_notes == 1 and cols[0] == sg_pref_col:
                                 step_cost -= 0.85 * w_mel
-                            elif sg_pref_col in cols_set:
+                            elif cm & (1 << sg_pref_col):
                                 step_cost -= 0.45 * w_mel
 
-                    if cue.role == "bass" or cue.role == "drums_low":
-                        # Gentle left / center-thumb anchor (never dominates contour or balance)
-                        if n_cols == 5 and 2 in cols_set:
-                            step_cost -= 0.30 * w_erg
-                        else:
-                            avg_pos = sum(col_pos[c] for c in cols) / len(cols)
-                            if avg_pos > 0.55:
-                                step_cost += 0.35 * (avg_pos - 0.45) * w_erg
-                    elif cue.role == "drums_high":
-                        avg_pos = sum(col_pos[c] for c in cols) / len(cols)
-                        if avg_pos < 0.45:
-                            step_cost += 0.30 * (0.55 - avg_pos) * w_erg
-
                     # ── 4. Ergonomics, Jacks, Hand Alternation & Full-Keyboard Balance (Phase C) ──
-                    add_l = add_r = 0.0
                     for ci, c in enumerate(cols):
-                        h = col_hands[c]
-                        if h == "L":
-                            add_l += 1.0
-                        elif h == "R":
-                            add_r += 1.0
-                        else:
-                            add_l += 0.5
-                            add_r += 0.5
-
-                        # Release-to-tap trap right after a hold ends on the same lane
-                        rel_gap = inst.t - prev.hold_ends[c]
+                        hb = hand_bits[c]
+                        rel_gap = inst_t - prev_hold_ends[c]
                         if rel_gap < hold_soft_gap_ms:
                             step_cost += (4.5 if rel_gap < 25.0 else 2.2) * w_erg
 
-                        # Same-lane jack check (covers both fast minijacks and consecutive <=265ms overlaps)
-                        col_gap = inst.t - prev.last_col_t[c]
-                        same_p = (
-                            prev.prev_mel_pitch is not None
-                            and cue.pitch is not None
-                            and abs(cue.pitch - prev.prev_mel_pitch) < 0.75
-                            and c == prev.prev_mel_col
-                        )
+                        col_gap = inst_t - prev_last_t[c]
+                        same_p = same_p_global and c == prev_mel_col
                         if col_gap < min_jack_ms:
                             step_cost += 5.5 * w_erg
                         elif col_gap < min_jack_ms * 1.45:
                             step_cost += (1.2 if same_p else 3.0) * w_erg
-                        elif fast and c in prev.cols:
-                            # Discourage accidental 8th-note chord/single jacks (<= 265ms) unless repeating same pitch
-                            step_cost += (0.55 if same_p else (1.85 if len(cols) == 1 else 1.45)) * w_erg
+                        elif fast and (prev_cmask & (1 << c)):
+                            step_cost += (0.55 if same_p else (1.85 if k_notes == 1 else 1.45)) * w_erg
 
-                        # Active hold on the same hand: prefer tapping with the free hand;
-                        # in +FX modes keep the FX-hold's hand clear (including min_jack_ms release
-                        # tail) so fx_notes can promote eligible long holds to FXL/FXR!
-                        if active_fx_hold_hands and h in active_fx_hold_hands and h in ("L", "R"):
-                            fx_hold_pen = 3.8 if n_cols <= 4 else 6.0
-                            step_cost += fx_hold_pen * w_erg
-                        elif active_hold_hands and h in active_hold_hands and h in ("L", "R"):
-                            step_cost += 1.65 * w_erg
-                        if has_fx and inst.is_fx_hold[ci] and h in ("L", "R"):
-                            # Avoid starting an FX-eligible hold right after a key on the same hand
-                            if 0.0 < inst.t - recent_hand_t[h] < min_jack_ms:
-                                step_cost += (3.0 if n_cols <= 4 else 4.2) * w_erg
+                        if hb:
+                            if active_fx_hmask & hb:
+                                step_cost += fx_hold_pen * w_erg
+                            elif active_hold_hmask & hb:
+                                step_cost += 1.65 * w_erg
+                            if any_fx_hold and inst.is_fx_hold[ci]:
+                                rec = recent_l if hb == 1 else recent_r
+                                if 0.0 < inst_t - rec < min_jack_ms:
+                                    step_cost += fx_start_pen * w_erg
 
-                        # Starved-lane balancing (prevents 6K/8K outer-lane collapse!)
-                        share = prev.col_counts[c] / tot_notes_so_far
-                        expected_share = 1.0 / n_cols
                         if tot_notes_so_far >= n_cols * 2:
-                            if share < expected_share * 0.65:
-                                step_cost -= (1.10 + 1.6 * collapse_sev) * w_erg
-                            elif share > expected_share * 1.35:
-                                step_cost += (1.00 + 1.4 * collapse_sev) * w_erg
+                            share = prev_counts[c] / tot_notes_so_far
+                            if share < low_share_thr:
+                                step_cost -= low_share_bonus * w_erg
+                            elif share > high_share_thr:
+                                step_cost += high_share_pen * w_erg
 
-                    # Single-note run ergonomics (alternation, stairs, same-hand leaps, weak-finger trills)
-                    if len(cols) == 1 and prev.prev_single_col is not None and dt <= 400.0:
-                        c0, c1 = prev.prev_single_col, cols[0]
-                        h0, h1 = col_hands[c0], col_hands[c1]
-                        d_col = abs(c1 - c0)
-                        if d_col == 1:
-                            # Reward natural stepwise staircases (e.g. 0->1->2->3) in single-note runs
-                            step_cost -= 0.70 * w_erg
-                        if fast:
-                            if alt_fast and h0 != h1:
+                    # Single-note run ergonomics + EZ2ON/DJMAX Commercial Pattern Prior (Phase 3 CPU)
+                    if k_notes == 1 and prev_single is not None and dt <= 420.0:
+                        c0 = prev_single
+                        c1 = cols[0]
+                        if w_pat > 0.0:
+                            pat_scale = 0.35 if (can_mel_pair and abs(dp_mel) >= 0.75) else 0.85
+                            step_cost -= w_pat * pat_scale * prior.single_log_odds(prev2_single, c0, c1, dt <= PATTERN_FAST_MS)
+                        if dt <= 400.0:
+                            h0 = col_hands[c0]
+                            h1 = col_hands[c1]
+                            d_col = abs(c1 - c0)
+                            if d_col == 1:
                                 step_cost -= 0.70 * w_erg
-                            if h0 == h1 and h0 in ("L", "R"):
-                                if d_col >= 2:
-                                    step_cost += 3.25 * w_erg  # strong same-hand leap avoidance
-                                if d_col == 1 and {col_fingers[c0], col_fingers[c1]} in WEAK_FINGER_PAIRS:
-                                    # Penalize weak-finger trill oscillation (a->b->a) much harder than a passing stair step
-                                    is_trill_turn = prev.prev2_single_col == c1
-                                    step_cost += (4.8 if is_trill_turn else 0.95) * w_erg
-                            # Wide cross-keyboard leap (>=3 lanes) without large pitch jump
-                            if d_col >= 3:
-                                large_pitch = (
-                                    cue.pitch is not None
-                                    and prev.prev_mel_pitch is not None
-                                    and abs(cue.pitch - prev.prev_mel_pitch) >= 9.0
-                                )
-                                if not large_pitch:
-                                    step_cost += (2.40 if d_col >= 4 else (1.15 if n_cols <= 4 else 1.75)) * w_erg
+                            if fast:
+                                if alt_fast and h0 != h1:
+                                    step_cost -= 0.70 * w_erg
+                                if h0 == h1 and h0 in ("L", "R"):
+                                    if d_col >= 2:
+                                        step_cost += 3.25 * w_erg
+                                    if d_col == 1 and is_weak_pair[c0][c1]:
+                                        step_cost += (4.8 if prev2_single == c1 else 0.95) * w_erg
+                                if d_col >= 3 and not large_pitch:
+                                    step_cost += (2.40 if d_col >= 4 else wide_leap3_pen) * w_erg
                     elif prev.prev_t > -1e8 and fast:
-                        # Melody-voice continuity across chord<->single boundaries: keeps the lead
-                        # line smooth in reference chords so stripped single-note repeats stay fluent!
-                        c0, c1 = prev.mel_col, mel_col
-                        h0, h1 = col_hands[c0], col_hands[c1]
+                        c0 = prev.mel_col
+                        c1 = mel_col
+                        h0 = col_hands[c0]
+                        h1 = col_hands[c1]
                         d_col = abs(c1 - c0)
                         if d_col == 1:
                             step_cost -= 0.40 * w_erg
                         if h0 == h1 and h0 in ("L", "R") and d_col >= 2:
                             step_cost += 1.75 * w_erg
-                        if d_col >= 3:
-                            large_pitch = (
-                                cue.pitch is not None
-                                and prev.prev_mel_pitch is not None
-                                and abs(cue.pitch - prev.prev_mel_pitch) >= 9.0
-                            )
-                            if not large_pitch:
-                                step_cost += (1.50 if d_col >= 4 else 1.05) * w_erg
-
-                    # Chord ergonomics
-                    if len(cols) >= 2:
-                        step_cost += _chord_ergo_cost(cols, col_hands, col_fingers, n_cols, fast) * w_erg
+                        if d_col >= 3 and not large_pitch:
+                            step_cost += (1.50 if d_col >= 4 else 1.05) * w_erg
 
                     # Running L/R strain & cumulative hand balance
                     new_sl = base_sl + add_l
                     new_sr = base_sr + add_r
                     new_hl = prev.hand_l_count + add_l
                     new_hr = prev.hand_r_count + add_r
-                    if new_hl + new_hr >= 6.0:
-                        skew = abs(new_hl - new_hr) / (new_hl + new_hr)
+                    tot_h = new_hl + new_hr
+                    if tot_h >= 6.0:
+                        skew = abs(new_hl - new_hr) / tot_h
                         if skew > 0.05:
-                            step_cost += (skew - 0.05) * (3.8 + 2.8 * collapse_sev) * w_erg
+                            step_cost += (skew - 0.05) * skew_mult * w_erg
                     strain_diff = abs(new_sl - new_sr)
                     if strain_diff > 1.5:
                         step_cost += 0.35 * (strain_diff - 1.5) * w_erg
 
-                    # ── 5. Original Model Respect When Confidence Is Low (Phase A) ──
-                    if orig_trust > 0.05:
-                        if cols_set == orig_set:
-                            step_cost -= 2.45 * orig_trust
-                        else:
-                            overlap_orig = len(cols_set & orig_set) / max(1, len(cols_set | orig_set))
-                            step_cost -= 0.85 * overlap_orig * orig_trust
+                    # Defer full _BeamState allocation until after top-K pruning (exact same path, ~12x fewer allocations).
+                    scored_next.append((prev.cost + step_cost, bi, cols, cm, mel_col, new_sl, new_sr, new_hl, new_hr, dt))
 
-                    # Build next beam state
-                    h_ends = list(prev.hold_ends)
-                    fx_h_ends = list(prev.fx_hold_ends)
-                    l_times = list(prev.last_col_t)
-                    c_counts = list(prev.col_counts)
-                    for ci, c in enumerate(cols):
-                        if inst.is_hold[ci]:
-                            h_ends[c] = max(h_ends[c], inst.end_times[ci])
-                        if inst.is_fx_hold[ci]:
-                            fx_h_ends[c] = max(fx_h_ends[c], inst.end_times[ci])
-                        l_times[c] = inst.end_times[ci]
-                        c_counts[c] += 1
-
-                    if cue.pitch is not None and cue.pitch_conf >= 0.28:
-                        n_mel_t = inst.t
-                        n_mel_p = cue.pitch
-                        n_mel_c = mel_col
-                        n_mel_conf = cue.pitch_conf
-                        n_mel_sg = cue.sound_group
-                    else:
-                        n_mel_t = prev.prev_mel_t
-                        n_mel_p = prev.prev_mel_pitch
-                        n_mel_c = prev.prev_mel_col
-                        n_mel_conf = prev.prev_mel_conf
-                        n_mel_sg = prev.prev_mel_sg
-
-                    sg_target = mel_col if cue.pitch_conf >= 0.28 else cols[0]
-                    next_candidates.append(
-                        _BeamState(
-                            cost=prev.cost + step_cost,
-                            cols=cols,
-                            mel_col=mel_col,
-                            hold_ends=tuple(h_ends),
-                            fx_hold_ends=tuple(fx_h_ends),
-                            last_col_t=tuple(l_times),
-                            prev_t=inst.t,
-                            prev_hand=col_hands[cols[0]] if len(cols) == 1 else None,
-                            prev_single_col=cols[0] if len(cols) == 1 else None,
-                            prev2_single_col=(prev.prev_single_col if (len(cols) == 1 and dt <= 400.0) else None),
-                            prev_mel_t=n_mel_t,
-                            prev_mel_pitch=n_mel_p,
-                            prev_mel_col=n_mel_c,
-                            prev_mel_conf=n_mel_conf,
-                            prev_mel_sg=n_mel_sg,
-                            strain_l=new_sl,
-                            strain_r=new_sr,
-                            hand_l_count=new_hl,
-                            hand_r_count=new_hr,
-                            col_counts=tuple(c_counts),
-                            sg_last=_update_sg(prev.sg_last, cue.sound_group, sg_target),
-                            back_idx=bi,
-                        )
-                    )
-
-            if not next_candidates:
-                # Should never happen thanks to hard-eps fallback; keep original safely.
+            if not scored_next:
                 fallback_prev = prev_layer[0]
-                next_candidates = [
+                pruned = [
                     _BeamState(
                         cost=fallback_prev.cost,
                         cols=inst.orig_cols,
+                        cols_mask=inst.orig_mask,
                         mel_col=inst.orig_cols[0],
                         hold_ends=fallback_prev.hold_ends,
                         fx_hold_ends=fallback_prev.fx_hold_ends,
                         last_col_t=fallback_prev.last_col_t,
-                        prev_t=inst.t,
+                        prev_t=inst_t,
                         prev_hand=None,
                         prev_single_col=None,
                         prev2_single_col=None,
@@ -1286,19 +1377,76 @@ def optimize_musicality(
                         back_idx=0,
                     )
                 ]
+            else:
+                # Prune beam while keeping structural diversity (distinct current cols + melody col),
+                # and materialize full _BeamState tuples ONLY for surviving beam entries.
+                scored_next.sort(key=lambda item: item[0])
+                pruned = []
+                seen_keys: set[tuple[tuple[int, ...], int, int | None]] = set()
+                has_mel_update = cue_pitch is not None and cue_pconf >= 0.28
+                for total_cost, bi, cols, cm, mel_col, new_sl, new_sr, new_hl, new_hr, dt in scored_next:
+                    prev = prev_layer[bi]
+                    key = (cols, mel_col, prev.prev_mel_col)
+                    if key in seen_keys:
+                        continue
+                    seen_keys.add(key)
 
-            # Prune beam while keeping structural diversity (distinct current cols + melody col).
-            next_candidates.sort(key=lambda st: st.cost)
-            pruned: list[_BeamState] = []
-            seen_keys: set[tuple[tuple[int, ...], int, int | None]] = set()
-            for st in next_candidates:
-                key = (st.cols, st.mel_col, st.prev_mel_col)
-                if key in seen_keys:
-                    continue
-                seen_keys.add(key)
-                pruned.append(st)
-                if len(pruned) >= beam_width:
-                    break
+                    h_ends = list(prev.hold_ends)
+                    fx_h_ends = list(prev.fx_hold_ends)
+                    l_times = list(prev.last_col_t)
+                    c_counts = list(prev.col_counts)
+                    for ci, c in enumerate(cols):
+                        et = inst.end_times[ci]
+                        if inst.is_hold[ci] and et > h_ends[c]:
+                            h_ends[c] = et
+                        if inst.is_fx_hold[ci] and et > fx_h_ends[c]:
+                            fx_h_ends[c] = et
+                        l_times[c] = et
+                        c_counts[c] += 1
+
+                    if has_mel_update:
+                        n_mel_t = inst_t
+                        n_mel_p = cue_pitch
+                        n_mel_c = mel_col
+                        n_mel_conf = cue_pconf
+                        n_mel_sg = cue_sg
+                    else:
+                        n_mel_t = prev.prev_mel_t
+                        n_mel_p = prev.prev_mel_pitch
+                        n_mel_c = prev.prev_mel_col
+                        n_mel_conf = prev.prev_mel_conf
+                        n_mel_sg = prev.prev_mel_sg
+
+                    sg_target = mel_col if cue_pconf >= 0.28 else cols[0]
+                    pruned.append(
+                        _BeamState(
+                            cost=total_cost,
+                            cols=cols,
+                            cols_mask=cm,
+                            mel_col=mel_col,
+                            hold_ends=tuple(h_ends),
+                            fx_hold_ends=tuple(fx_h_ends),
+                            last_col_t=tuple(l_times),
+                            prev_t=inst_t,
+                            prev_hand=col_hands[cols[0]] if k_notes == 1 else None,
+                            prev_single_col=cols[0] if k_notes == 1 else None,
+                            prev2_single_col=(prev.prev_single_col if (k_notes == 1 and dt <= 400.0) else None),
+                            prev_mel_t=n_mel_t,
+                            prev_mel_pitch=n_mel_p,
+                            prev_mel_col=n_mel_c,
+                            prev_mel_conf=n_mel_conf,
+                            prev_mel_sg=n_mel_sg,
+                            strain_l=new_sl,
+                            strain_r=new_sr,
+                            hand_l_count=new_hl,
+                            hand_r_count=new_hr,
+                            col_counts=tuple(c_counts),
+                            sg_last=_update_sg(prev.sg_last, cue_sg, sg_target),
+                            back_idx=bi,
+                        )
+                    )
+                    if len(pruned) >= beam_width:
+                        break
             layers.append(pruned)
 
         # Backtrack best path for this chunk [seg_start, seg_end)
@@ -1315,12 +1463,19 @@ def optimize_musicality(
         for inst_i in range(seg_start, seg_end):
             inst = instants[inst_i]
             s_idx = inst.section_idx
+            c_cols = chosen_cols[inst_i]
+            if s_idx in ref_sections or s_idx in loop_memory_bars:
+                c_mask = 0
+                for cc in c_cols:
+                    c_mask |= 1 << cc
+                c_fset = frozenset(c_cols)
             if s_idx in ref_sections:
                 rel_b = inst.beat - spans[s_idx]["startBeat"]
                 slot = MemorySlot(
                     rel_beat=rel_b,
                     mel_col=chosen_mel[inst_i],
-                    all_cols=frozenset(chosen_cols[inst_i]),
+                    all_cols=c_fset,
+                    all_mask=c_mask,
                     pitch=inst.cue.pitch,
                     pitch_conf=inst.cue.pitch_conf,
                     sound_group=inst.cue.sound_group,
@@ -1335,7 +1490,8 @@ def optimize_musicality(
                     slot = MemorySlot(
                         rel_beat=rel_b,
                         mel_col=chosen_mel[inst_i],
-                        all_cols=frozenset(chosen_cols[inst_i]),
+                        all_cols=c_fset,
+                        all_mask=c_mask,
                         pitch=inst.cue.pitch,
                         pitch_conf=inst.cue.pitch_conf,
                         sound_group=inst.cue.sound_group,
@@ -1349,6 +1505,7 @@ def optimize_musicality(
             _BeamState(
                 cost=0.0,
                 cols=best_state.cols,
+                cols_mask=best_state.cols_mask,
                 mel_col=best_state.mel_col,
                 hold_ends=best_state.hold_ends,
                 fx_hold_ends=best_state.fx_hold_ends,
@@ -1392,6 +1549,7 @@ def optimize_musicality(
     melody_instants = sum(1 for inst in instants if inst.cue.pitch_conf >= 0.30)
     report: dict[str, Any] = {
         "version": int(m_cfg["version"]),
+        "styleProfile": style["name"],
         "reassignedNotes": reassigned,
         "totalNotes": len(out),
         "melodyInstants": melody_instants,

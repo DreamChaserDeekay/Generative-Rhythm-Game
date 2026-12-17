@@ -44,7 +44,14 @@ from ..difficulty.tiers import resolve_tier
 from .audio_follow import VERSION as AUDIO_FOLLOW_VERSION
 from .fit import thinned
 from .fx import fx_notes
-from .musicality import optimize_musicality, settings_payload as musicality_payload
+from .ln_optimizer import optimize_long_notes
+from .musicality import (
+    detect_style_profile,
+    optimize_musicality,
+    settings as musicality_settings,
+    settings_payload as musicality_payload,
+)
+from .quality_model import score_notes as score_chart_quality
 from .density_prior import DENSITY, TEMPO_EXPONENT
 
 # the request and conversion's form; part of every chart id (a new one makes charts anew)
@@ -656,7 +663,42 @@ def make_chart(
     attach_sources(notes, analysis.get("onsets", []))
     notes = normalize_notes(notes, tempo)
     sections = chart_sections(analysis, tempo)
+    m_cfg = musicality_settings(cfg)
+    ln_report: dict[str, Any] | None = None
+    if m_cfg is not None and bool(m_cfg.get("lnOptimize", True)):
+        style = detect_style_profile(analysis, tempo)
+        # Pre-musicality: clear physically impossible cross-lane hold congestion & short-sound surges
+        # while leaving same-lane tail checks until after lane reassignment (avoids unnecessary trims).
+        notes, ln_pre = optimize_long_notes(
+            notes,
+            analysis,
+            key_mode,
+            difficulty,
+            tempo,
+            explicit_hold_ratio=cfg.get("holdNoteRatio") is not None,
+            genre_ln_scale=float(style["lnScale"]),
+            same_lane=False,
+            congestion=True,
+        )
+        ln_report = dict(ln_pre)
     notes, musicality_report = optimize_musicality(notes, analysis, sections, key_mode, difficulty, tempo, cfg)
+    if m_cfg is not None and bool(m_cfg.get("lnOptimize", True)):
+        # Post-musicality: trim any remaining same-lane release traps on final lanes.
+        notes, ln_post = optimize_long_notes(
+            notes,
+            analysis,
+            key_mode,
+            difficulty,
+            tempo,
+            explicit_hold_ratio=True,
+            same_lane=True,
+            congestion=False,
+        )
+        if ln_report is not None:
+            ln_report["trimmed"] += ln_post["trimmed"]
+            ln_report["toTap"] += ln_post["toTap"]
+        if musicality_report is not None and ln_report is not None:
+            musicality_report["ln"] = ln_report
     pre_fx_problems = structural_problems(notes, len(lanes))
     if pre_fx_problems:
         raise ValueError("채보 구조 오류 (FX 전): " + "; ".join(pre_fx_problems[:5]))
@@ -682,6 +724,15 @@ def make_chart(
     if problems:
         raise ValueError("채보 구조 오류: " + "; ".join(problems[:5]))
     mark_sound_ends(notes, analysis)
+    quality_summary: dict[str, Any] | None = None
+    if m_cfg is not None:
+        qm = score_chart_quality(notes, key_mode, difficulty)
+        quality_summary = {
+            "version": qm["version"],
+            "score": qm["score"],
+            "patternScore": qm["patternScore"],
+            **({"worstSpans": qm["worstSpans"]} if qm.get("worstSpans") else {}),
+        }
     mus_tag = musicality_payload(cfg)
     gen_version = f"mapperatorinator-{cfg.get('model', 'v32')}-{MAPPER_VERSION}" + (f"+m{mus_tag['version']}" if mus_tag else "")
     if cfg.get("accelerate"):
@@ -742,6 +793,8 @@ def make_chart(
                 **({"fx": fx} if fx else {}),
                 # music-aware lane optimization & repeat memory (musicality.optimize_musicality)
                 **({"musicality": musicality_report} if musicality_report else {}),
+                # CPU-trained commercial playability score (quality_model.score_notes)
+                **({"qualityModel": quality_summary} if quality_summary else {}),
                 # notes the model put in a silence of the song (or past its end), dropped
                 "silentDropped": silent,
                 "seconds": info.get("seconds"),

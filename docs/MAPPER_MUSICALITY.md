@@ -56,3 +56,10 @@ Mapperatorinator의 리듬 타이밍·노트 밀도·롱노트 길이를 그대�
 | **6K+FX** | 좌우 손 부하 / 동크기 / FX 롱노트 | 0.845 / 9/38 / 14 | **0.467 / 39/39 / 23** | FX 좌20·우18 균형 |
 | **5K** *(합성 검증)* | 음높이 방향 / `repeatLane` / `jacks` | 36.5% / 0.123 / 0.211 | **80.8% / 0.948 / 0.022** | 7.7× / −90% |
 | **8K** *(8열 붕괴 검증)* | 8열 점유 / `L/R` / `repeatLane` / `shLeaps` | 9노트 / 0.604 / 0.116 / 0.155 | **38노트 / 0.467 / 0.942 / 0.009** | 8열 붕괴 복원 (`weakTrills 0`) |
+
+## 4. v2 CPU 학습 모델 · 롱노트 최적화 · 후처리 가속 (`+m2`)
+
+- **상업 채보 패턴 모델 (`pattern_model.py`, `pattern_coefficients.py`)**: 5,129곡(EZ2ON/DJMAX) 학습 2차 전이·코드 로그오즈(`patternWeight: 0.40`, 반복 기억 구간에서는 0으로 감쇠해 반복 일관성 유지)를 빔 서치에 O(1) 통합.
+- **롱노트 최적화 (`ln_optimizer.py`)**: `lnOptimize: true`일 때 타격 시각(`t`)과 노트 수는 그대로 유지하면서, 교차 레인 롱노트 혼잡·동일 레인 릴리즈 트랩(`releaseGap < max(minJackMs+8, 상업 p10)`)을 정리하고, 자동 모드의 단음 롱노트 과밀(서지) 시 `sustainEnd >= 240ms` 지속음 롱노트는 보존한 채 단음 롱노트만 탭으로 복구(`holdNoteRatio` 명시 시 서지 복구 생략).
+- **채보 품질 선호 모델 (`quality_model.py`, `quality_coefficients.py`)**: 6,220곡 기반 Bradley-Terry 모델(테스트 정확도 98.12%, `<6 ms`)로 `meta.generator.qualityModel`을 기록하고 `Mapper._fitted()` 다중 후보 선택(`prefer_candidate`)에 무추가 추론으로 활용.
+- **장르별 프로필·장문 아크·S6 가속**: `detect_style_profile` 5종과 섹션 아크(`intro`/`build`/`final_chorus` 등)를 반영하면서 `slots=True`·비트마스크·`free_mask` 후보 캐시·지연 `_BeamState` 실체화로 전체 후처리 시간을 v1 대비 **2.0–9.3× 단축**(`8K` 1,179 ms → 126 ms, `6K+FX` 1,308 ms → 170 ms). 상세 로드맵과 전체 수치는 `docs/MAPPER_CPU_PLAN.md` 참고.

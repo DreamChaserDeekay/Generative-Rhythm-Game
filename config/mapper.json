@@ -27,12 +27,14 @@
     "minGapMs": 450
   },
   "musicality": {
-    "_comment": "Music-aware lane placement, repeat melody memory, and ergonomics (server/rhythm_server/mapper/musicality.py). Preserves exact note timings and hold durations while aligning melody contour with lane movement, reusing core motif lanes across repeated sections, and balancing L/R ergonomics across 4K/5K/6K/8K. Included in the chart id; enabled false keeps raw model lanes.",
+    "_comment": "Music-aware lane placement, CPU-trained EZ2ON/DJMAX pattern prior, genre/arc profile, and LN release-tail/surge optimizer (server/rhythm_server/mapper/musicality.py, ln_optimizer.py). Preserves exact note attack timings and counts while aligning melody contour, repeat memory, commercial hand patterns, and safe LN release clearances across 4K/5K/6K/8K. Included in the chart id; enabled false keeps raw model lanes.",
     "enabled": true,
-    "version": 1,
+    "version": 2,
     "melodyWeight": 1.0,
     "repeatWeight": 1.0,
-    "ergonomicWeight": 1.0
+    "ergonomicWeight": 1.0,
+    "patternWeight": 0.40,
+    "lnOptimize": true
   },
   "silence": {
     "_comment": "Silences of the song's audio (server/rhythm_server/mapper/silence.py): a stretch of minMs or more under the song's loud level by belowLoudDb (or under floorDb dBFS), measured in frames of frameMs. Mapperatorinator is asked to stop at the music's end plus endPadMs when the song ends in one, and a note more than marginMs into a silence is dropped (a hold reaching into one ends there).",
