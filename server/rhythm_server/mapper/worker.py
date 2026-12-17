@@ -26,6 +26,7 @@ worker.log).
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 import json
 import os
 import sys
@@ -258,6 +259,46 @@ def _check_lane_checkpoint(args, metadata, checkpoint, subfolder) -> None:
             raise ValueError("건반 배치 학습에 쓴 모델과 현재 모델의 버전이 다릅니다. 채보 생성 설정에서 건반 배치 학습값을 끌 수 있습니다.")
 
 
+def _lane_source(args, source: str, auto_select: bool) -> tuple | None:
+    """Only the local, single-output GRG pack can keep the CPU backbone in memory."""
+    if not (auto_select and getattr(args, "grg_lane_head", False) and getattr(args, "grg_accelerate", False)
+            and args.gamemode == 3 and str(args.device) == "cpu" and args.precision == "fp32"
+            and args.model_path in _BACKBONES):
+        return None
+    checkpoint = Path(source) / "gamemode=3"
+    folder = Path(args.lora_path)
+    from safetensors import safe_open
+
+    try:
+        cfg = json.loads((folder / "adapter_config.json").read_text(encoding="utf-8"))
+        if (cfg.get("peft_type") != "LORA" or cfg.get("target_modules") != ["transformer.proj_out"]
+                or cfg.get("bias") != "none" or any(cfg.get(k) for k in (
+                    "modules_to_save", "trainable_token_indices", "layer_replication", "target_parameters",
+                    "use_dora", "lora_bias", "task_type", "ensure_weight_tying"))):
+            return None
+        with safe_open(str(folder / "adapter_model.safetensors"), framework="np") as tensors:
+            if set(tensors.keys()) != {f"base_model.model.transformer.proj_out.lora_{k}.weight" for k in "AB"}:
+                return None
+        # A Hub revision change (or a changed local file) invalidates the whole model.
+        files = [checkpoint / name for name in
+                 ("config.json", "generation_config.json", "tokenizer.json", "model.safetensors")]
+        return (source, *((s.st_size, s.st_mtime_ns) for s in map(Path.stat, files)))
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _lane_projection(base, folder: str):
+    """Merge on an isolated copy, so changes never stack or mutate the last good head."""
+    from torch import nn
+    from peft import PeftModel
+
+    shell = nn.Module()
+    shell.transformer = nn.Module()
+    shell.transformer.proj_out = deepcopy(base)
+    merged = PeftModel.from_pretrained(shell, folder, local_files_only=True).merge_and_unload()
+    return merged.transformer.proj_out.eval()
+
+
 def _files_signature(folder: Path) -> tuple:
     """The adapter's two files as they are (size and modification time): a replaced file differs."""
     out = []
@@ -298,11 +339,25 @@ class Generator:
         self._initialize = initialize_config_dir
         self._omegaconf = OmegaConf
         self.models: dict[tuple, tuple] = {}
+        self._lane_base = None
+        self._cpu_threads = None
+        self._defaults = {}
+
+    def _fresh_config(self, name: str, reuse: bool):
+        # A source/config change replaces the worker. Cache only the two
+        # unmodified Hydra templates, never the per-song args compile_args mutates.
+        if reuse and name in self._defaults:
+            return deepcopy(self._defaults[name])
+        with self._initialize(version_base="1.1", config_dir=str(self.src / "configs" / "inference")):
+            cfg = self._compose(config_name=name)
+        args = self._omegaconf.to_object(cfg)
+        if reuse and name in ("v32", "v32-mini"):
+            self._defaults[name] = deepcopy(args)
+        return args
 
     def args_for(self, req: dict):
-        with self._initialize(version_base="1.1", config_dir=str(self.src / "configs" / "inference")):
-            cfg = self._compose(config_name=str(req.get("model") or "v32"))
-        args = self._omegaconf.to_object(cfg)
+        args = self._fresh_config(str(req.get("model") or "v32"),
+                                  req.get("device") == "cpu" and bool(req.get("accelerate")))
         args.audio_path = req["audio"]
         args.output_path = req["out"]
         args.beatmap_path = req.get("beatmap") or None
@@ -398,11 +453,25 @@ class Generator:
                 source = _local_checkpoint(source, auto_select)
             if lora_path:
                 self._lora_fits(args, auto_select, source)
+            lane = _lane_source(args, source, auto_select) if lora_path else None
+            previous = getattr(self, "_lane_base", None)
+            if lane and previous:
+                old, revision, base = previous
+                if old[:6] == key[:6] and revision == lane and old in self.models:
+                    model, tokenizer = self.models[old]
+                    # The serial CPU worker creates a fresh decoder for every window.
+                    model.transformer.proj_out = _lane_projection(base, lora_path)
+                    self.models[key] = self.models.pop(old)
+                    self._lane_base = key, lane, base
+                    args.grg_stats["laneHeadReused"] = True
+                    return self.models[key]
             # another model, precision or adapter (the settings or the key mode changed, or the
             # adapter's files did): the old ones leave the GPU first (the timing pass's base model,
             # auto_select False, stays)
             for old in [k for k in self.models if k[:5] != key[:5] or (k[5] == auto_select and k[6] != adapter)]:
                 model = self.models.pop(old)[0]
+                if previous and old == previous[0]:
+                    self._lane_base = None
                 _ENCODERS32.pop(id(model), None)
                 _release_graphs(model)
             try:
@@ -414,9 +483,14 @@ class Generator:
                 pass
             model, tokenizer = self.inference.load_model_with_server(
                 source, args.train, args.device, max_batch_size=args.max_batch_size, use_server=False,
-                precision=args.precision, attn_implementation=args.attn_implementation, lora_path=lora_path,
+                precision=args.precision, attn_implementation=args.attn_implementation,
+                lora_path=None if lane else lora_path,
                 gamemode=args.gamemode, auto_select_gamemode_model=auto_select, fast_decoder_loop=args.fast_decoder_loop,
             )
+            if lane:
+                base = model.transformer.proj_out
+                model.transformer.proj_out = _lane_projection(base, lora_path)
+                self._lane_base = key, lane, base
             if args.precision == "fp16" and str(args.device).startswith("cuda"):
                 encoder_fp32(model)
             self.models[key] = (model, tokenizer)
@@ -446,10 +520,16 @@ class Generator:
             # every logical core for every token. Respect explicit overrides.
             import torch
 
+            if self._cpu_threads is None:
+                self._cpu_threads = torch.get_num_threads()
             if torch.get_num_threads() > 6:
                 torch.set_num_threads(6)
         self.inference.setup_inference_environment(args.seed)
         model, tokenizer = self._model(args, args.auto_select_gamemode_model)
+        if (str(args.device) == "cpu" and getattr(args, "grg_accelerate", False) and self._cpu_threads
+                and not (os.getenv("OMP_NUM_THREADS") or os.getenv("MKL_NUM_THREADS"))):
+            # The fork uses this only around uncached batches of unconditioned audio.
+            model._grg_encoder_threads = min(8, self._cpu_threads)
         timing_model = timing_tokenizer = None
         if self.inference.should_load_separate_timing_model(args):
             timing_model, timing_tokenizer = self._model(args, False, lora=False)

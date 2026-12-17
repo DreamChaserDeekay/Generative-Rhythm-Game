@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import types
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -109,6 +110,112 @@ def test_the_worker_loads_an_adapter_again_when_its_tag_or_files_change_and_lets
     base = gen._model(_args(None), False, lora=False)[0]
     assert gen._model(_args(folder, "bbbb"), True)[0] is c and gen._model(_args(None), False, lora=False)[0] is base
     assert cleared == [a.name, b.name]
+
+
+def test_cpu_templates_do_not_share_song_options_or_decoder_stats(tmp_path) -> None:
+    gen = object.__new__(worker.Generator)
+    gen.src = tmp_path
+    gen._initialize = lambda **kwargs: nullcontext()
+    gen._defaults = {}
+    gen._omegaconf = SimpleNamespace(to_object=lambda obj: obj)
+    reads = []
+
+    def compose(config_name):
+        reads.append(config_name)
+        return SimpleNamespace(train={"classes": [config_name]}, grg_stats={}, mania_repeat_spans=[])
+
+    gen._compose = compose
+    first = gen._fresh_config("v32", True)
+    first.train["classes"].append("other")
+    first.grg_stats["encoder_hit"] = True
+    first.mania_repeat_spans.append([1, 4])
+    second = gen._fresh_config("v32", True)
+    assert second.train == {"classes": ["v32"]} and not second.grg_stats and not second.mania_repeat_spans
+    second.train["classes"].clear()
+    assert gen._fresh_config("v32-mini", True).train == {"classes": ["v32-mini"]}
+    assert gen._fresh_config("v32", True).train == {"classes": ["v32"]}
+    gen._fresh_config("v32", False)
+    assert reads == ["v32", "v32-mini", "v32"]
+
+
+def test_key_switch_replaces_only_a_verified_head_and_does_not_stack(tmp_path, monkeypatch) -> None:
+    gen = object.__new__(worker.Generator)
+    gen.models = {}
+    gen.inference = _FakeInference()
+    gen._lora_fits = lambda *args: None
+    loaded = []
+
+    def load(*args, **kwargs):
+        loaded.append(kwargs["lora_path"])
+        return SimpleNamespace(transformer=SimpleNamespace(proj_out="base")), object()
+
+    gen.inference.load_model_with_server = load
+    monkeypatch.setattr(worker, "_release_graphs", lambda model: None)
+    monkeypatch.setattr(worker, "_local_checkpoint", lambda *args: "snapshot")
+    revision = ["rev-a"]
+    monkeypatch.setattr(worker, "_lane_source", lambda *args: revision[0])
+
+    def merge(base, folder):
+        assert base == "base"
+        if folder.endswith("bad"):
+            raise ValueError("invalid head")
+        return base + "+" + Path(folder).name
+
+    monkeypatch.setattr(worker, "_lane_projection", merge)
+
+    def run(name):
+        args = _args(_adapter(tmp_path / name, {}), name)
+        args.grg_stats = {}
+        return gen._model(args, True)[0]
+
+    model = run("4K")
+    assert model.transformer.proj_out == "base+4K"
+    assert run("6K") is model
+    assert model.transformer.proj_out == "base+6K"
+    with pytest.raises(ValueError, match="invalid head"):
+        run("bad")
+    assert model.transformer.proj_out == "base+6K"
+    assert run("4K") is model
+    assert model.transformer.proj_out == "base+4K"
+    assert len(gen.models) == 1 and loaded == [None]
+    revision[0] = "rev-b"
+    assert run("8K") is not model
+    assert loaded == [None, None]
+    revision[0] = None
+    assert run("custom").transformer.proj_out == "base"
+    assert Path(loaded[-1]).name == "custom" and gen._lane_base is None
+
+
+def test_cpu_head_switch_declines_nonstandard_packs_and_changed_checkpoint(tmp_path, monkeypatch) -> None:
+    from contextlib import nullcontext
+
+    keys = {f"base_model.model.transformer.proj_out.lora_{name}.weight": 1 for name in "AB"}
+    monkeypatch.setitem(sys.modules, "safetensors", SimpleNamespace(safe_open=lambda *a, **k: nullcontext(keys)))
+    folder = _adapter(tmp_path / "4K", dict(peft_type="LORA", target_modules=["transformer.proj_out"], bias="none"))
+    ckpt = tmp_path / "gamemode=3"
+    ckpt.mkdir()
+    for f in ("config.json", "generation_config.json", "tokenizer.json", "model.safetensors"):
+        (ckpt / f).write_bytes(b"base")
+    args = _args(folder)
+    args.grg_lane_head = args.grg_accelerate = True
+    def tag():
+        return worker._lane_source(args, str(tmp_path), True)
+    first = tag()
+    assert first
+    _touch(ckpt / "model.safetensors")
+    assert tag() != first
+    assert worker._lane_source(args, str(tmp_path), False) is None
+    for attr, bad in (("device", "cuda"), ("precision", "fp16"), ("grg_lane_head", False),
+                      ("grg_accelerate", False), ("model_path", "local-model")):
+        with monkeypatch.context() as m:
+            m.setattr(args, attr, bad)
+            assert tag() is None
+    keys["encoder.weight"] = 1
+    assert tag() is None
+    del keys["encoder.weight"]
+    _adapter(folder, dict(peft_type="LORA", target_modules=["transformer.proj_out"], bias="none",
+                          modules_to_save=["transformer.model.encoder"]))
+    assert tag() is None
 
 
 def test_the_original_source_has_no_graph_cache_to_clear(monkeypatch) -> None:

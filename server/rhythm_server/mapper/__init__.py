@@ -208,16 +208,19 @@ class Mapper:
         record = [{"stars": stars, "level": int(chart["meta"]["level"]), "rating": float(chart["meta"]["rating"])}]
         seconds = float(answer.get("seconds") or 0.0)
 
-        def again(text: str, ans: dict[str, Any], at: float, max_level: int | None = None) -> dict[str, Any]:
+        def again(text: str, ans: dict[str, Any], at: float, max_level: int | None = None, *,
+                  neutral_layout: bool = False) -> dict[str, Any]:
             # on the timing the first chart has (the song's, or the one it found: still the song's first)
             return charts.make_chart(
                 analysis, key_mode, difficulty, level, seed, cid, cfg, meta, text, ans, target_level, timing, quiet,
                 found_timing=None if timing is not None else base, timing_fixed=fixed or None, timing_steady=steadied,
                 moves=first_moves if ans is answer else None,
-                stars=at, max_level=max_level,
+                stars=at, max_level=max_level, neutral_layout=neutral_layout,
             )
 
         accepted = None
+        layout_checked = False
+        layout_fit = None
         # With no supplied beatmap, the first call also predicts timing.
         # A fixed-timing retry can legitimately differ even at the same class.
         first_fixed = 0 if timing is not None or fixed else 1
@@ -250,6 +253,21 @@ class Mapper:
                 nxt = distinct
             if any(abs(nxt - s) < 0.005 for s, _ in comparable):
                 break  # the stars are at their bound: another try would make the same chart
+            # A layout can change hand strain enough to cross a tier boundary.
+            # Before paying for another neural decode, try the neutral beam once
+            # on the same events. Never replace the normal retry on a failed fit.
+            if (not layout_checked and current["meta"]["level"] in (window.lo - 1, window.hi + 1)
+                    and charts.cpu_layout_fit(cfg) and current["meta"].get("generator", {}).get("musicality")):
+                layout_checked = True
+                try:
+                    candidate = again(text, ans, at, neutral_layout=True)
+                except ValueError:
+                    candidate = None
+                if (candidate is not None and window.holds(candidate["meta"]["level"])
+                        and fit.same_events(current["notes"], candidate["notes"])):
+                    accepted = candidate, text
+                    layout_fit = {"level": candidate["meta"]["level"], "rating": candidate["meta"]["rating"]}
+                    break
             log.info("chart %s level %s is outside %s-%s: made again at %.2f stars", cid, made[-1][0]["meta"]["level"], window.lo, window.hi, nxt)
             taps = (mini and cfg.get("audioFollow") and cfg.get("holdNoteRatio") is None
                     and len(made) == 2 and fit.try_taps([m[0] for m in made], analysis, window.lo))
@@ -268,7 +286,10 @@ class Mapper:
         if accepted is not None:
             out, chosen_osu = accepted
             # Keep fit history paired with the actual model requests alone.
-            info["earlyTrim"] = True
+            if layout_fit:
+                info["laneFit"] = layout_fit
+            else:
+                info["earlyTrim"] = True
         elif inside:
             if len(inside) >= 2:
                 pick = prefer_candidate(
@@ -295,7 +316,7 @@ class Mapper:
         gen = out["meta"]["generator"]
         if not window.holds(int(out["meta"]["level"])):
             log.warning("chart %s: level %s is still outside %s-%s after thinning", cid, out["meta"]["level"], window.lo, window.hi)
-        if len(made) > 1 or "thinned" in gen or prior:
+        if len(made) > 1 or "thinned" in gen or prior or layout_fit:
             gen["fit"] = info
         gen["seconds"] = round(seconds, 2)
         return out, chosen_osu

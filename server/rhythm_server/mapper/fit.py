@@ -234,6 +234,14 @@ def first_stars(prior: list[tuple[float, float]], goal: float, table_stars: floa
 
 # ---------- taking notes out ----------
 
+def same_events(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> bool:
+    """A second layout may move columns only. Check chord multiplicity and individual release times."""
+    def events(notes):
+        return sorted((n["t"], n["type"], n.get("endT") if n["type"] == "hold" else n["t"]) for n in notes)
+
+    return bool(before) and len(before) == len(after) and events(before) == events(after)
+
+
 def light_trim(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> bool:
     """A low-cost alternative to another decode for minor tier overshoots.
 

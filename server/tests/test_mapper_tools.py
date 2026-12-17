@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import math
+import os
 import runpy
+import sys
 from pathlib import Path
 
 import pytest
@@ -26,6 +28,43 @@ def test_benchmark_reports_paired_work_and_keeps_failures_separate():
     for key, value in (("seed", 0), ("model", "v32"), ("device", "cuda"), ("fixed", False)):
         with pytest.raises(ValueError):
             summarize(base, [{**fast[0], key: value}, *fast[1:]])
+
+
+def test_benchmark_reports_a_single_slow_case_even_with_a_large_total_speedup():
+    summarize = runpy.run_path(str(SCRIPTS / "mapper_benchmark.py"))["summarize"]
+    base = [dict(row=i, wall=t, tries=1, seed=i, mode="6K", tier="NORMAL", model="v32", device="cpu",
+                 fixed=True, qualityModel=80) for i, t in enumerate((15, 4))]
+    fast = [dict(base[0], wall=3, qualityModel=84), dict(base[1], wall=5)]
+    report = summarize(base, fast)
+    assert report["speedup"] > 2
+    assert report["slower"] == [{"row": 1, "before": 4, "after": 5}]
+    assert report["qualityModelMean"] == [80, 82]
+
+
+def test_benchmark_loads_reference_worker_without_changing_the_active_project(monkeypatch):
+    from rhythm_server import mapper
+
+    tools = runpy.run_path(str(SCRIPTS / "mapper_benchmark.py"))
+    monkeypatch.setenv("GRG_CONFIG_DIR", "unchanged")
+    try:
+        ref = tools["reference_mapper"](SCRIPTS.parent)
+        assert ref is not mapper and ref.Mapper is not mapper.Mapper
+        assert ref.runtime.worker_script() == mapper.runtime.worker_script()
+        assert ref.runtime.mapper_config()["accelerate"]
+        assert os.environ["GRG_CONFIG_DIR"] == "unchanged"
+    finally:
+        for module in list(sys.modules):
+            if module == "_grg_reference_server" or module.startswith("_grg_reference_server."):
+                del sys.modules[module]
+
+
+def test_benchmark_rejects_unpaired_runs_and_keeps_the_median_time():
+    combine = runpy.run_path(str(SCRIPTS / "mapper_benchmark.py"))["median_rows"]
+    run = [{"row": 0, "wall": 9.0, "chartDigest": "abc"}]
+    assert combine([run, [dict(run[0], wall=36.)], [dict(run[0], wall=7.)]]) == run
+    for changed in ([dict(run[0], chartDigest="def")], [dict(run[0], error="TierAbsent")], []):
+        with pytest.raises(ValueError):
+            combine([run, changed])
 
 
 def test_benchmark_pairs_only_share_eligible_counts():

@@ -75,8 +75,12 @@
     "6K": [[1.0, 0.8], [3.5, 1.61], [8.5, 2.55], [13.0, 3.16], [17.0, 4.52], [20.0, 6.7], [21.0, 7.5]],
     "8K": [[1.0, 0.8], [3.5, 1.65], [8.5, 2.51], [13.0, 3.46], [17.0, 4.43], [20.0, 6.09], [21.0, 8.39]]
   },
-  "_acceleratedStars": "v32-mini, calibrated around NORMAL and HARD on 8 songs with 4 additional 5K/8K NORMAL checks. Other rating anchors still come from starsForLevelByMode. Leave acceleration off to use the original v32 curves for both checkpoints.",
+  "_acceleratedStars": "v32 CPU 6K uses two measured anchors under stock generation settings; 6K+FX keeps the original curve. v32-mini was calibrated around NORMAL and HARD on 8 songs with 4 additional 5K/8K NORMAL checks. Other rating anchors still come from starsForLevelByMode. Leave acceleration off for the original curves.",
   "acceleratedStars": {
+    "v32": {
+      "6K": [[8.5, 2.23], [13.0, 2.71]],
+      "6K+FX": []
+    },
     "v32-mini": {
       "4K": [[8.5, 1.97], [13.0, 2.56]],
       "5K": [[13.0, 2.63]],
@@ -95,7 +99,7 @@
     "maxStars": 10.0
   },
   "runtime": {
-    "localSourceCommit": "a86990579c4e4fdad8484e8716868d26fc88f04f",
+    "localSourceCommit": "ad003498dbb3b1eaba8cfc37be0fcae9ef79f06a",
     "python": "3.11",
     "uv": {
       "version": "0.11.32",

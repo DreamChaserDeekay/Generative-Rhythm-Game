@@ -753,6 +753,8 @@ def optimize_musicality(
     difficulty: str,
     tempo: TempoMap,
     cfg: dict[str, Any],
+    *,
+    neutral_layout: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """Optimize key-lane assignments for musical contour, repeat memory, and hand ergonomics.
 
@@ -795,6 +797,10 @@ def optimize_musicality(
     hold_soft_gap_ms = max(45.0, min_jack_ms * 0.72)
 
     style = detect_style_profile(analysis, tempo)
+    if neutral_layout:
+        # A single fallback for a near miss. Use the original pitch/ergonomic
+        # weights and search width, retaining v2 timing and hold safeguards.
+        style = dict(name="neutral", melScale=1., patScale=0., ergoScale=1.)
     prior = prior_for(n_cols)
 
     w_mel_base = float(m_cfg["melodyWeight"]) * float(style["melScale"])
@@ -804,6 +810,9 @@ def optimize_musicality(
     cfg_beam = max(6, min(32, int(m_cfg["beamWidth"])))
     beam_width = cfg_beam if n_cols < 8 else min(cfg_beam, 12)
     max_cand = 20 if n_cols >= 8 else 28
+    if neutral_layout:
+        beam_width = 16
+        max_cand = 24 if n_cols >= 8 else 32
 
     # Group notes by instant (exact timing preserved).
     ordered_idx = sorted(range(len(notes)), key=lambda i: (float(notes[i]["t"]), int(notes[i]["lane"])))
@@ -864,7 +873,7 @@ def optimize_musicality(
 
     # Identify verified repeated sections, long-form song arc roles, and density-drift telemetry.
     repeat_links = _find_repeat_links(spans, onsets, tempo, tempo.beats_per_bar)
-    arc_roles = _song_arc_roles(spans, repeat_links)
+    arc_roles = {} if neutral_layout else _song_arc_roles(spans, repeat_links)
     density_drift = _density_drift_report(instants, spans, repeat_links)
 
     # Also check within-section loop consistency (e.g. identical 2-bar/4-bar riffs inside a section).
@@ -1386,7 +1395,10 @@ def optimize_musicality(
                 has_mel_update = cue_pitch is not None and cue_pconf >= 0.28
                 for total_cost, bi, cols, cm, mel_col, new_sl, new_sr, new_hl, new_hr, dt in scored_next:
                     prev = prev_layer[bi]
-                    key = (cols, mel_col, prev.prev_mel_col)
+                    # The original beam deduplicated *after* advancing the
+                    # melody state. The styled beam also tracks the incoming lane.
+                    last_mel = mel_col if neutral_layout and has_mel_update else prev.prev_mel_col
+                    key = (cols, mel_col, last_mel)
                     if key in seen_keys:
                         continue
                     seen_keys.add(key)

@@ -94,6 +94,31 @@ def test_calibration_only_applies_to_measured_checkpoint_and_modes():
     assert charts.chart_id({}, "4K", "HARD", 12, 1, cfg) != charts.chart_id({}, "4K", "HARD", 12, 1, changed)
 
 
+def test_cpu_curve_never_spills_into_fx_conditions_or_custom_weights():
+    cfg = dict(runtime.mapper_config(), model="v32", _cpu=True, accelerate=True)
+
+    def stars(mode, **opts):
+        return tuple(charts.stars_of(level, {**cfg, **opts}, mode) for level in (8.5, 13.))
+
+    assert stars("6K") == (2.23, 2.71)
+    assert stars("6K", _lora={6: {"laneHead": True}}) == stars("6K")
+    assert stars("6K+FX") == stars("6K", _cpu=False) == (2.55, 3.16)
+    assert stars("6K", conditions={"6K": {"cfgScale": 2}}) == stars("6K+FX")
+    assert stars("6K", _lora={6: {"tag": "custom"}}) == stars("6K+FX")
+    assert stars("6K", parallel=True) == stars("6K", accelerate=False) == stars("6K+FX")
+    for mode in ("4K", "4K+FX", "5K", "6K+FX", "8K"):
+        assert stars(mode) == stars(mode, _cpu=False)
+    uncalibrated = {**cfg, "acceleratedStars": {}}
+    assert charts.settings_tag(cfg) != charts.settings_tag(uncalibrated)
+    for option in (dict(_cpu=False), dict(parallel=True), dict(temperature=.9), dict(holdNoteRatio=0.),
+                   dict(lookback=.4), dict(lookahead=.2), dict(hitsounds=False)):
+        assert stars("6K", **option) == stars("6K+FX")
+        assert charts.settings_tag({**cfg, **option}) == charts.settings_tag({**uncalibrated, **option})
+    for mode in ("4K", "4K+FX", "5K", "6K", "6K+FX", "8K"):
+        ids = [charts.chart_id({}, mode, "HARD", 13, 1, c) for c in (cfg, uncalibrated)]
+        assert (ids[0] != ids[1]) == (mode == "6K")
+
+
 def test_refitting_one_curve_updates_only_the_affected_key_counts(monkeypatch):
     cfg = dict(runtime.mapper_config(), accelerate=True)
     modes = ("4K", "4K+FX", "6K", "6K+FX")
@@ -296,6 +321,66 @@ def test_light_trim_avoids_an_entire_retry_and_keeps_the_measured_attempt(monkey
     assert gen["fit"]["tries"] == [dict(level=15, rating=15.1, stars=2.75)]
     assert make_chart.call_args.kwargs["moves"] is moves
     make.assert_not_called()
+
+
+def test_cpu_lane_fit_checks_multiplicity_and_every_hold_interval():
+    notes = [{"t": 10, "lane": 1, "type": "hold", "endT": 350},
+             {"t": 10, "lane": 2, "type": "tap"}, {"t": 240, "lane": 3, "type": "tap"}]
+    moved = [dict(n, lane=4 - n["lane"]) for n in reversed(notes)]
+    assert fit.same_events(notes, moved)
+    assert not fit.same_events(notes, [*moved[:-1], dict(moved[-1], endT=345)])
+    assert not fit.same_events(notes, [moved[0], moved[0], moved[2]])
+    assert not fit.same_events(notes, moved[1:])
+    assert not fit.same_events([], [])
+
+
+def test_cpu_lane_fit_uses_same_draw_before_requesting_more_notes(monkeypatch):
+    monkeypatch.setitem(fit.DEFAULTS, "enabled", True)
+    first = dict(timing={"tempoMap": []}, meta=dict(level=10, rating=10.85, generator={"musicality": {"version": 2}}),
+                 notes=[dict(t=123, lane=0, type="tap")])
+    layout = dict(meta=dict(level=11, rating=11.27, generator={}), notes=[dict(t=123, lane=1, type="tap")])
+    convert = Mock(return_value=layout)
+    monkeypatch.setattr(charts, "make_chart", convert)
+    make = Mock(side_effect=AssertionError("unexpected extra decode"))
+    cfg = dict(runtime.mapper_config(), model="v32-mini", _cpu=True, accelerate=True)
+    got, source = Mapper()._fitted(first, "draw", {"seconds": 14}, 3.29, make, {}, "8K", "HARD", 13, 7,
+                                  "c", cfg, {}, None, None, [], [], None)
+    assert got is layout and source == "draw" and convert.call_count == 1
+    assert convert.call_args.kwargs["neutral_layout"] is True
+    gen = got["meta"]["generator"]
+    assert gen["seconds"] == 14 and "earlyTrim" not in gen["fit"]
+    assert gen["fit"]["laneFit"] == {"level": 11, "rating": 11.27}
+    assert gen["fit"]["tries"] == [{"stars": 3.29, "level": 10, "rating": 10.85}]
+    assert charts.cpu_layout_fit(cfg)
+    for overrides in (dict(_cpu=False), dict(accelerate=False), dict(parallel=True),
+                      dict(musicality={"patternWeight": 0}), dict(musicality={"enabled": False})):
+        assert not charts.cpu_layout_fit({**cfg, **overrides})
+
+
+@pytest.mark.parametrize("invalid", ["hold", "range", "exception"])
+def test_failed_lane_fit_preserves_original_retry_budget_and_source(monkeypatch, tmp_path, invalid):
+    monkeypatch.setitem(fit.DEFAULTS, "enabled", True)
+    first = dict(timing={"tempoMap": []}, meta=dict(level=10, rating=10.8, generator={"musicality": {"version": 2}}),
+                 notes=[dict(t=50, lane=0, type="hold", endT=570)])
+    candidate = dict(meta=dict(level=11, rating=11.1, generator={}),
+                     notes=[dict(t=50, lane=2, type="hold", endT=500)])
+    if invalid == "range":
+        candidate = first
+    elif invalid == "exception":
+        candidate = ValueError("invalid structure")
+    good = dict(meta=dict(level=13, rating=13., generator={}), notes=first["notes"])
+    convert = Mock(side_effect=[candidate, good])
+    monkeypatch.setattr(charts, "make_chart", convert)
+    retry = tmp_path / "retry.osu"
+    retry.write_text("retry", encoding="utf8")
+    make = Mock(return_value={"osu": str(retry), "seconds": 12})
+    cfg = dict(runtime.mapper_config(), _cpu=True, accelerate=True)
+    got, source = Mapper()._fitted(first, "first", {"seconds": 10}, 3.2, make, {}, "8K", "HARD", 13, 7,
+                                  "c", cfg, {}, None, None, [], [], None)
+    assert got is good and source == "retry" and make.call_count == 1
+    assert [c.kwargs["neutral_layout"] for c in convert.call_args_list] == [True, False]
+    gen = got["meta"]["generator"]
+    assert gen["seconds"] == 22 and "laneFit" not in gen["fit"]
 
 
 def test_invalid_early_trim_continues_with_normal_retry(monkeypatch, tmp_path):

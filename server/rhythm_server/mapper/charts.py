@@ -87,6 +87,14 @@ def stars_for(level: float, table: list[list[float]]) -> float:
     return pts[-1][1]
 
 
+def cpu_layout_fit(cfg: dict[str, Any]) -> bool:
+    """Only use a second lane layout before a CPU retry with musicality v2."""
+    if not (cfg.get("_cpu") and cfg.get("accelerate") and not cfg.get("parallel")):
+        return False
+    mus = musicality_settings(cfg)
+    return bool(mus and int(mus["version"]) >= 2 and float(mus["patternWeight"]) > 0)
+
+
 def calibrated_anchors(cfg: dict[str, Any], key_mode: str) -> list[list[float]]:
     # A lane-head adapter only changes the column logits. Preserve the base model's
     # difficulty calibration, including for +FX. General-purpose LoRAs may change density.
@@ -95,7 +103,17 @@ def calibrated_anchors(cfg: dict[str, Any], key_mode: str) -> list[list[float]]:
             or conditions_of(key_mode, cfg)):
         return []
     mode = f"{len(columns(key_mode))}K"
-    return (cfg.get("acceleratedStars") or {}).get(cfg.get("model", "v32"), {}).get(mode, [])
+    model = cfg.get("model", "v32")
+    if model == "v32" and (
+        not cfg.get("_cpu") or not cfg.get("hitsounds", True)
+        or cfg.get("holdNoteRatio") is not None or cfg.get("temperature") is not None
+        or cfg.get("lookback", .5) != .5 or cfg.get("lookahead", .4) != .4
+    ):
+        return []
+    anchors = (cfg.get("acceleratedStars") or {}).get(model, {})
+    # FX holds and taps change the measured level. An explicit [] keeps the
+    # original curve for this variant even when the key count has a new fit.
+    return anchors.get(key_mode, anchors.get(mode, []))
 
 
 def stars_table(cfg: dict[str, Any], key_mode: str | None = None) -> list[list[float]]:
@@ -149,7 +167,18 @@ def settings_tag(cfg: dict[str, Any]) -> str:
     if cfg.get("accelerate"):
         payload["accelerate"] = ACCELERATION_VERSION
         payload["density"] = density_tag()
-        payload["acceleratedStars"] = (cfg.get("acceleratedStars") or {}).get(cfg.get("model", "v32"))
+        if cpu_layout_fit(cfg):
+            payload["laneFit"] = 1
+        model = cfg.get("model", "v32")
+        if model == "v32":
+            # Keep the previous tag on GPU and on configurations that bypass
+            # CPU calibration. The selection screen caches briefs under this tag.
+            payload["acceleratedStars"] = {
+                mode: anchors for mode in ("4K", "4K+FX", "5K", "6K", "6K+FX", "8K")
+                if (anchors := calibrated_anchors(cfg, mode))
+            } or None
+        else:
+            payload["acceleratedStars"] = (cfg.get("acceleratedStars") or {}).get(model)
     # the adapters and conditions in use make other charts too (absent, the tag is what it was)
     if cfg.get("_lora"):
         payload["lora"] = {str(k): v["tag"] for k, v in sorted(cfg["_lora"].items())}
@@ -214,6 +243,8 @@ def chart_id(analysis: dict[str, Any], key_mode: str, difficulty: str, level: in
     if cfg.get("accelerate"):
         payload["accelerate"] = ACCELERATION_VERSION
         payload["density"] = density_tag(key_mode)
+        if cpu_layout_fit(cfg):
+            payload["laneFit"] = 1
     lora, conditions = lora_of(key_mode, cfg), conditions_of(key_mode, cfg)
     if lora:
         payload["lora"] = lora["tag"]
@@ -637,6 +668,7 @@ def make_chart(
     quiet: list[tuple[float, float]] | None = None, found_timing: dict[str, Any] | None = None,
     timing_fixed: list[dict[str, Any]] | None = None, timing_steady: dict[str, Any] | None = None, moves: Any = None,
     stars: float | None = None, max_level: int | None = None, fit: dict[str, Any] | None = None,
+    *, neutral_layout: bool = False,
 ) -> dict[str, Any]:
     """One of our charts from the .osu Mapperatorinator made (`target_level`: the level asked for,
     None for a tier's default chart; `song_timing`: the timing it was given, None when it found
@@ -681,7 +713,9 @@ def make_chart(
             congestion=True,
         )
         ln_report = dict(ln_pre)
-    notes, musicality_report = optimize_musicality(notes, analysis, sections, key_mode, difficulty, tempo, cfg)
+    notes, musicality_report = optimize_musicality(
+        notes, analysis, sections, key_mode, difficulty, tempo, cfg, neutral_layout=neutral_layout,
+    )
     if m_cfg is not None and bool(m_cfg.get("lnOptimize", True)):
         # Post-musicality: trim any remaining same-lane release traps on final lanes.
         notes, ln_post = optimize_long_notes(
