@@ -219,6 +219,9 @@ class Mapper:
             )
 
         accepted = None
+        # Some valid trims remove too much for the early exit. Keep them for
+        # the existing last-resort trim if no untrimmed chart fits the tier.
+        trims: dict[int, dict[str, Any]] = {}
         layout_checked = False
         layout_fit = None
         # With no supplied beatmap, the first call also predicts timing.
@@ -236,10 +239,12 @@ class Mapper:
                     # Trimming can invalidate the structure of an FX/hold
                     # assignment. It must never prevent a normal model retry.
                     candidate = None
-                if (candidate is not None and window.holds(candidate["meta"]["level"])
-                        and fit.light_trim(current["notes"], candidate["notes"])):
-                    accepted = candidate, text
-                    break
+                if candidate is not None and window.holds(candidate["meta"]["level"]):
+                    if fit.light_trim(current["notes"], candidate["notes"]):
+                        accepted = candidate, text
+                        break
+                    if charts.cpu_layout_fit(cfg):
+                        trims[len(made) - 1] = candidate
             mini = cfg.get("model") == "v32-mini" and bool(charts.calibrated_anchors(cfg, key_mode))
             nxt = fit.retry_stars(tries, goal, rule, charts.stars_table(cfg, key_mode),
                                   mini_keys=len(charts.columns(key_mode)) if mini else None)
@@ -291,18 +296,10 @@ class Mapper:
             else:
                 info["earlyTrim"] = True
         elif inside:
-            if len(inside) >= 2:
-                pick = prefer_candidate(
-                    [m[0] for m in inside],
-                    key_mode,
-                    difficulty,
-                    analysis=analysis,
-                )
-            else:
-                pick = 0
-            out, chosen_osu = inside[pick][:2]
+            # The loop stops on its first in-tier draw.
+            out, chosen_osu = inside[0][:2]
         else:
-            over = [m for m in made if int(m[0]["meta"]["level"]) > window.hi]
+            over = [i for i, m in enumerate(made) if int(m[0]["meta"]["level"]) > window.hi]
             if not over:
                 raise fit.TierAbsent(
                     f"곡이 조용해 {difficulty}(레벨 {window.lo}–{window.hi}) 채보를 만들 수 없습니다 (가장 높은 레벨 {max(r['level'] for r in record)})",
@@ -310,9 +307,25 @@ class Mapper:
                     {"chartId": cid, "keyMode": key_mode, "difficulty": difficulty, "model": cfg.get("model", "v32"),
                      "settings": charts.settings_tag(cfg), "stars": charts.stars_table(cfg, key_mode), "levelFit": rule, **info},
                 )
-            least = min(over, key=lambda m: float(m[0]["meta"]["rating"]))
-            chosen_osu = least[1]
-            out = again(chosen_osu, least[2], least[3], max_level=window.hi)
+            least = min(over, key=lambda i: float(made[i][0]["meta"]["rating"]))
+            if least in trims:
+                # The saved full chart conversion pays for scoring. Do not
+                # create extra candidates or sacrifice more attacks or holds.
+                picks = [least]
+                if len(trims) > 1:
+                    budget = fit.trim_loss(made[least][0]["notes"], trims[least]["notes"])
+                    for i, cut in trims.items():
+                        if i == least:
+                            continue
+                        loss = fit.trim_loss(made[i][0]["notes"], cut["notes"])
+                        if all(x <= cap for x, cap in zip(loss, budget)):
+                            picks.append(i)
+                chosen = picks[prefer_candidate([trims[i] for i in picks], key_mode, difficulty, analysis)]
+                out, chosen_osu = trims[chosen], made[chosen][1]
+                info["reusedTrim"] = {"eligible": len(picks), "attempt": chosen + 1}
+            else:
+                _, chosen_osu, ans, at = made[least]
+                out = again(chosen_osu, ans, at, max_level=window.hi)
         gen = out["meta"]["generator"]
         if not window.holds(int(out["meta"]["level"])):
             log.warning("chart %s: level %s is still outside %s-%s after thinning", cid, out["meta"]["level"], window.lo, window.hi)

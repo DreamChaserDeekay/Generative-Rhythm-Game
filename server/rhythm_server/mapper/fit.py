@@ -17,6 +17,7 @@ above it, so the top tier's range is open upward and the bottom tier's downward.
 from __future__ import annotations
 
 import math
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -240,6 +241,15 @@ def same_events(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> bo
         return sorted((n["t"], n["type"], n.get("endT") if n["type"] == "hold" else n["t"]) for n in notes)
 
     return bool(before) and len(before) == len(after) and events(before) == events(after)
+
+
+def trim_loss(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> tuple[int, int, int]:
+    """Losses against this draw, independent of reassigned key or FX lanes."""
+    def holds(notes):
+        return Counter((n["t"], n["endT"]) for n in notes if n.get("type") == "hold")
+
+    missing = {n["t"] for n in before} - {n["t"] for n in after}
+    return len(before) - len(after), len(missing), sum((holds(before) - holds(after)).values())
 
 
 def light_trim(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> bool:

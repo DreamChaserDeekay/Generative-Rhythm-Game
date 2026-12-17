@@ -87,6 +87,9 @@ def stars_for(level: float, table: list[list[float]]) -> float:
     return pts[-1][1]
 
 
+CPU_LAYOUT_VERSION = 2
+
+
 def cpu_layout_fit(cfg: dict[str, Any]) -> bool:
     """Only use a second lane layout before a CPU retry with musicality v2."""
     if not (cfg.get("_cpu") and cfg.get("accelerate") and not cfg.get("parallel")):
@@ -168,7 +171,7 @@ def settings_tag(cfg: dict[str, Any]) -> str:
         payload["accelerate"] = ACCELERATION_VERSION
         payload["density"] = density_tag()
         if cpu_layout_fit(cfg):
-            payload["laneFit"] = 1
+            payload["laneFit"] = CPU_LAYOUT_VERSION
         model = cfg.get("model", "v32")
         if model == "v32":
             # Keep the previous tag on GPU and on configurations that bypass
@@ -244,7 +247,7 @@ def chart_id(analysis: dict[str, Any], key_mode: str, difficulty: str, level: in
         payload["accelerate"] = ACCELERATION_VERSION
         payload["density"] = density_tag(key_mode)
         if cpu_layout_fit(cfg):
-            payload["laneFit"] = 1
+            payload["laneFit"] = CPU_LAYOUT_VERSION
     lora, conditions = lora_of(key_mode, cfg), conditions_of(key_mode, cfg)
     if lora:
         payload["lora"] = lora["tag"]

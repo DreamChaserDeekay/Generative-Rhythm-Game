@@ -401,6 +401,51 @@ def test_invalid_early_trim_continues_with_normal_retry(monkeypatch, tmp_path):
     assert [r["level"] for r in gen["fit"]["tries"]] == [15, 12]
 
 
+@pytest.mark.parametrize("extra_loss", ["none", "notes", "instant", "release"])
+def test_preference_only_compares_already_fitted_trims_within_loss_budget(tmp_path, monkeypatch, extra_loss):
+    # Two big trims are ineligible for the early exit. No normal draw fits.
+    # Compare these only after the final retry, without another chart conversion.
+    def chart(level, rating, notes):
+        return dict(timing={"tempoMap": []}, meta=dict(level=level, rating=rating, generator={}), notes=notes)
+
+    hits = [dict(t=i * 100, lane=i % 4, type="tap") for i in range(24)]
+    extras = [dict(t=i * 100, lane=(i + 1) % 4, type="tap") for i in range(6)]
+    first = chart(16, 16.1, hits + extras)
+    second = chart(16, 16.4, hits + extras)
+    heavy = chart(14, 14.1, hits)
+    alternate = chart(14, 14.2, list(hits))
+    if extra_loss == "notes":
+        alternate["notes"].pop()
+    elif extra_loss == "instant":
+        alternate["notes"][-1] = extras[0]
+    elif extra_loss == "release":
+        second["notes"][0] = dict(hits[0], type="hold", endT=88)
+        alternate["notes"][0] = dict(hits[0], type="hold", endT=76)
+    low = chart(9, 9.1, hits)
+    convert = Mock(side_effect=[heavy, second, alternate, low])
+    monkeypatch.setattr(charts, "make_chart", convert)
+    monkeypatch.setattr(fit, "retry_stars", Mock(side_effect=[3.0, 2.5]))
+    trials = []
+    for text in ("second", "last"):
+        path = tmp_path / (text + ".osu")
+        path.write_text(text, encoding="utf-8")
+        trials.append({"osu": str(path), "seconds": 1})
+    make = Mock(side_effect=trials)
+    choose = Mock(side_effect=lambda candidates, *args: len(candidates) - 1)
+    monkeypatch.setattr("rhythm_server.mapper.prefer_candidate", choose)
+    cfg = dict(runtime.mapper_config(), _cpu=True, accelerate=True, levelFit=dict(enabled=True, attempts=3))
+    got, source = Mapper()._fitted(first, "first", {"seconds": 10}, 3.5, make, {}, "4K", "HARD", 13, 7,
+                                  "c", cfg, {}, None, None, [], [], None)
+    other = extra_loss == "none"
+    assert got is (alternate if other else heavy)
+    assert source == ("second" if other else "first")
+    assert choose.call_args.args[0] == ([heavy, alternate] if other else [heavy])
+    assert convert.call_count == 4 and make.call_count == 2
+    gen = got["meta"]["generator"]
+    assert gen["seconds"] == 12 and len(gen["fit"]["tries"]) == 3
+    assert gen["fit"]["reusedTrim"] == {"eligible": 2 if other else 1, "attempt": 2 if other else 1}
+
+
 def test_camera_accents_follow_the_selected_source_when_stars_repeat(tmp_path, monkeypatch):
     first = _sparse(17)
     second = _sparse(18)
