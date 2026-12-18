@@ -6,6 +6,9 @@ export type NoteType = 'tap' | 'hold';
 /** Separated instrument stems (analysis), the source a note follows. */
 export type StemName = 'drums' | 'bass' | 'vocals' | 'other';
 export const STEM_NAMES: StemName[] = ['drums', 'bass', 'vocals', 'other'];
+/** Audio tracks are independent of the four source classes saved in charts. */
+export type AudioTrack = StemName | 'guitar' | 'piano';
+export const AUDIO_TRACKS: AudioTrack[] = [...STEM_NAMES, 'guitar', 'piano'];
 
 /** A note as stored in chart JSON. `t`/`endT` are ms on the canonical audio timeline. */
 export interface ChartNote {

@@ -18,6 +18,10 @@ excludes += ["torch", "torchaudio", "demucs", "beat_this", "basic_pitch", "onnxr
 # a frozen module) and its source and slider's at the pinned commits (packaging/vendor, fetched by
 # the workflow; without them the app downloads them from GitHub when it sets the runtime up)
 datas.append((str(ROOT / "server" / "rhythm_server" / "mapper" / "worker.py"), "rhythm_server/mapper"))
+# The optional six-track separator runs in the same external Python as the
+# chart worker. These are source files, without torch or any model weights.
+for module in ("stem_worker.py", "bs_roformer.py"):
+    datas.append((str(ROOT / "server" / "rhythm_server" / "analysis" / "backends" / module), "rhythm_server/analysis/backends"))
 for name in ("mapperatorinator", "slider"):
     vendor = ROOT / "packaging" / "vendor" / name
     if vendor.is_dir():

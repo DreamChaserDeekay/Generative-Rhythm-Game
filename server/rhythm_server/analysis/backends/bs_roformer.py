@@ -33,9 +33,32 @@ from functools import partial
 import torch
 import torch.nn.functional as F
 from einops import pack, rearrange, unpack
-from rotary_embedding_torch import RotaryEmbedding
 from torch import nn
 from torch.nn import Module, ModuleList
+
+
+class InferenceRoPE(Module):
+    """Full-width, interleaved rotary embeddings used by this checkpoint.
+
+    The desktop chart runtime already ships torch and einops. Keep the same
+    state-dict key as rotary-embedding-torch without installing into that env.
+    """
+
+    def __init__(self, dim: int):
+        super().__init__()
+        self.register_buffer("freqs", 1.0 / (10000 ** (torch.arange(0, dim, 2).float() / dim)))
+
+    def rotate_queries_or_keys(self, x):
+        positions = torch.arange(x.size(-2), device=x.device, dtype=torch.float32)
+        angle = (positions[:, None] * self.freqs).repeat_interleave(2, dim=-1)
+        turn = torch.stack((-x[..., 1::2], x[..., ::2]), dim=-1).flatten(-2)
+        return (x * angle.cos() + turn * angle.sin()).to(x.dtype)
+
+
+try:
+    from rotary_embedding_torch import RotaryEmbedding
+except ModuleNotFoundError:
+    RotaryEmbedding = InferenceRoPE
 
 
 def _pack_one(t, pattern):

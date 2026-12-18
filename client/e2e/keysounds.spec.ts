@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import type { StemName } from '../src/engine/types';
+import type { AudioTrack, StemName } from '../src/engine/types';
 
 // Generated-chart keysounds rendered offline in the browser: the slices played on time plus the
 // mix with the keysounded stems cut out must give back the song exactly, and a missed note must
@@ -32,7 +32,7 @@ test('stem keysounds put the song back together, and a miss drops only its slice
     for (let k = 1; k < 8; k++) notes.push({ t: k * 500, src: 'drums' });
     for (let k = 0; k < 8; k++) notes.push({ t: 250 + k * 500, src: 'vocals' });
     const plan = m.planStemKeysounds(notes, 4000, ['drums', 'vocals'], options)!;
-    const buffers = new Map<StemName, AudioBuffer>([
+    const buffers = new Map<AudioTrack, AudioBuffer>([
       ['drums', drums],
       ['vocals', vocals],
     ]);
@@ -85,6 +85,61 @@ test('stem keysounds put the song back together, and a miss drops only its slice
   expect(result.missedSlice).toBeLessThan(1e-4);
   expect(result.beforeMiss).toBeLessThan(1e-4);
   expect(result.afterMiss).toBeLessThan(1e-4);
+});
+
+test('a missed guitar note leaves the overlapping piano intact, including its keysound', async ({ page }) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const modulePath = '/src/audio/stemKeysounds.ts';
+    const m = (await import(/* @vite-ignore */ modulePath)) as typeof import('../src/audio/stemKeysounds');
+    const sr = 44100;
+    const ctx = new OfflineAudioContext(2, 2 * sr, sr);
+    const fade = 128 / sr;
+    const options = { ...m.STEM_KEYSOUND, fadeMs: fade * 1000, maxSliceMs: 2000 };
+    const notes = [{ t: 500, srcEnd: 1500, src: 'other' }, { t: 1000, srcEnd: 1750, src: 'other' }] as const;
+    const plan = m.planStemKeysounds(notes, 2000, ['guitar', 'piano'], options, { melody: 'ogpo', hopMs: 500 })!;
+    const mix = ctx.createBuffer(2, 2 * sr, sr);
+    const buffers = new Map<AudioTrack, AudioBuffer>();
+    for (const name of plan.stems) {
+      const buffer = ctx.createBuffer(2, 2 * sr, sr);
+      buffers.set(name, buffer);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = buffer.getChannelData(ch);
+        const sum = mix.getChannelData(ch);
+        for (let i = 0; i < data.length; i++) {
+          data[i] = (0.2 + ch * 0.1) * Math.sin(2 * Math.PI * (name === 'piano' ? 440 : 330) * i / sr);
+          sum[i] += data[i];
+        }
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      const cut = ctx.createGain();
+      m.scheduleStemCut(cut.gain, plan.ranges[name]!, 0, 0, (ms) => ms / 1000, fade);
+      src.connect(cut).connect(ctx.destination);
+      src.start();
+    }
+    const backing = ctx.createBufferSource();
+    backing.buffer = mix;
+    backing.connect(ctx.destination);
+    backing.start();
+    const voices = new m.StemKeysoundVoices(ctx, ctx.destination, plan, buffers, { originMs: 0, rate: 1 }, options);
+    voices.play(plan.noteSlice[1]!, 1);
+    const out = await ctx.startRendering();
+    let peakError = 0;
+    for (let ch = 0; ch < 2; ch++) {
+      const expected = buffers.get('piano')!.getChannelData(ch);
+      const full = mix.getChannelData(ch);
+      const actual = out.getChannelData(ch);
+      for (let i = 0; i < actual.length; i++) {
+        if (Math.abs(i - sr * 0.5) <= 128 || Math.abs(i - sr * 1.5) <= 128) continue;
+        const reference = i < 0.5 * sr || i >= 1.5 * sr ? full : expected;
+        peakError = Math.max(peakError, Math.abs(reference[i] - actual[i]));
+      }
+    }
+    return { peakError, stems: plan.slices.map((s) => s.stem) };
+  });
+  expect(result.stems.sort()).toEqual(['guitar', 'piano']);
+  expect(result.peakError).toBeLessThan(1e-4);
 });
 
 // The play's output limiter in the browser's own wave shaper: up to its knee the sound comes out as

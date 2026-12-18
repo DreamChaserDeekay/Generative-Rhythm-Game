@@ -1,9 +1,15 @@
 import type { ReplayData } from '../engine/replay';
 import { keyModes, type JudgementModeId } from '../engine/config';
-import type { Chart, ChartSection, KeyModeId, StemName } from '../engine/types';
+import type { AudioTrack, Chart, ChartSection, KeyModeId, StemName } from '../engine/types';
 import type { StageScript, VisualProfile } from '../stage/aiDirector';
 
 export type SongStatus = 'queued' | 'analyzing' | 'ready' | 'error';
+
+export type SeparationAction = 'start' | 'cancel' | 'enable' | 'disable';
+export type SeparationStatus =
+  | { state: 'idle'; available: boolean; busy: boolean; device?: string; downloadBytes: number; error?: string }
+  | { state: 'running'; step: string; fraction: number; device: string }
+  | { state: 'ready'; names: AudioTrack[]; enabled: boolean; revision: string; device: string; melody?: string; hopMs?: number };
 
 export interface ScoreRecord {
   chartId: string;
@@ -392,6 +398,10 @@ export const api = {
   replay: (scoreId: number) => request<ReplayData>(`/api/scores/${scoreId}/replay`),
   reanalyze: async (id: string) => (await request<{ song: Song }>(`/api/songs/${id}/reanalyze`, { method: 'POST' })).song,
   stemsStatus: (id: string) => request<{ names: StemName[]; cached: boolean; method: string }>(`/api/songs/${id}/stems`),
+  separation: (id: string, routes = false) => request<SeparationStatus>(`/api/songs/${id}/separation${routes ? '?routes=true' : ''}`),
+  separate: (id: string, action: SeparationAction) => request<SeparationStatus>(`/api/songs/${id}/separation`, json({ action })),
+  trackUrl: (id: string, track: AudioTrack, revision: string) => `/api/songs/${id}/separation/${track}?rev=${encodeURIComponent(revision)}`,
+  tracksZipUrl: (id: string, revision: string) => `/api/songs/${id}/separation/tracks.zip?rev=${encodeURIComponent(revision)}`,
   uploadBga: async (id: string, file: File) => {
     const form = new FormData();
     form.append('file', file);

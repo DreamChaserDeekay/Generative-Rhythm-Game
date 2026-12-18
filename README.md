@@ -87,6 +87,12 @@ cd ../server
 
 채보는 선택한 키 모드와 난이도만 작업 대기열에 올려 한 번에 하나씩 만듭니다. 모델을 다시 쓸 수 있도록 생성 프로세스를 잠시 유지하고, 같은 조건의 완성된 채보는 곡 라이브러리에서 바로 읽습니다.
 
+### 6트랙 정밀 분리 (선택)
+
+곡 선택에서 **I → 곡 설정 → 6트랙 정밀 분리**를 누르면 이 PC에서 보컬, 드럼, 베이스, 기타, 피아노, 나머지 악기를 따로 분리합니다. AI 채보 생성 환경을 먼저 설치해야 합니다. 처음 한 번 BS-RoFormer SW 가중치(699,412,152바이트)를 받습니다. CPU에서는 오래 걸립니다.
+
+미리 듣던 위치에서 악기를 바꾸거나 24비트 스테레오 FLAC을 개별 파일 또는 ZIP으로 저장할 수 있습니다. 생성 채보의 키음에 적용할지를 곡마다 정합니다. 기존 채보, 기록, 일반 분석 캐시는 그대로 둡니다. [사용법과 분리 품질 측정](docs/STEM_SEPARATION.md)에 실행 조건과 모델 배포 제한을 정리했습니다.
+
 ### ML 분석 백엔드 (선택)
 
 > 설치 파일에는 더 넣지 않습니다(ML판 · 구조 분석판 설치 파일은 2026-11부터 만들지 않습니다). 소스로 실행할 때 직접 설치하면 분석에 쓰입니다. 채보는 Mapperatorinator가 만들므로, 이 백엔드들이 바꾸는 것은 키음 스템과 구간 표시뿐입니다. 박자 · 음높이 · 곡 구조 분석은 정리 대상입니다(docs/MAPPERATORINATOR.md "남은 일").
@@ -116,7 +122,7 @@ cd server
 
 ### 데스크톱 앱 (선택)
 
-Windows 설치 파일은 GitHub Actions(`.github/workflows/desktop-windows.yml`)가 코드를 올릴 때마다 Windows 머신에서 만들고, 묶은 서버를 따로 띄워 데모 곡 분석·MP3 업로드·채보 생성을 확인한 뒤, 무인 설치한 앱을 Playwright로 실행해 곡 분석부터 오토 플레이까지 돌려 봅니다. 만들어진 설치 파일과 그때 찍은 화면은 실행 결과의 Artifacts에 30일간 남습니다. 설치 파일은 세 가지입니다. **기본판**(`GenerativeRhythm-Windows-Setup`)은 기본 분석만 쓰고, **ML판**(`GenerativeRhythm-Windows-ML-Setup`)에는 CPU용 PyTorch · BS-RoFormer SW(GPU에서 DirectML) · Demucs 6스템 · beat_this · basic-pitch(ONNX)가 들어 있어 위 표의 ML 분석을 씁니다. **구조 분석판**(`GenerativeRhythm-Windows-ML-Structure-Setup`)은 ML판에 곡 구조 분석 allin1까지 넣은 것으로, `develop`에 올릴 때와 워크플로를 직접 돌릴 때만 만들어집니다. 셋은 같은 앱이라 하나를 설치하면 다른 판을 덮어씁니다. 받아서 설치하고 확인하는 순서는 [docs/TESTING.md](docs/TESTING.md)에 있습니다.
+Windows 설치 파일은 [GitHub Actions](.github/workflows/desktop-windows.yml)에서 만듭니다. 현재 배포하는 `GenerativeRhythm-Windows-Setup`은 기본 분석을 사용합니다. AI 채보 생성 환경은 앱에서 별도 설치합니다. 6트랙 정밀 분리는 이 환경의 PyTorch를 사용합니다. 설치 파일에 분리 모델의 가중치나 위 표의 ML 분석 패키지를 넣지 않습니다. 설치와 확인 순서는 [docs/TESTING.md](docs/TESTING.md)에 있습니다.
 
 브라우저 대신 창 하나로 실행하는 앱을 직접 만들 수도 있습니다. 분석 서버를 PyInstaller로 묶어 Electron 앱에 넣고, 앱이 켜질 때 로컬 포트에 서버를 띄웁니다. 라이브러리는 사용자 앱 데이터 폴더(`Generative Rhythm/library`)에 저장됩니다.
 

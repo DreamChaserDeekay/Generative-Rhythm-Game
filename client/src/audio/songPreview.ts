@@ -61,10 +61,13 @@ export class SongPreview {
   /** Not before this (performance.now()) does it start to play. */
   private readonly startAt: number;
   private loaded = false;
+  private resumeS: number | null = null;
+  private soloUrl: string | null = null;
+  private soloError?: () => void;
   /** The Web Audio route that muffles it, made the first time it is muffled (until then the element plays as it is). */
   private route: MuffleRoute | null = null;
 
-  constructor(url: string, startMs: number, volume: number, delayMs = 0) {
+  constructor(private readonly originalUrl: string, startMs: number, volume: number, delayMs = 0) {
     this.startS = startMs / 1000;
     this.volume = volume;
     this.startAt = performance.now() + Math.max(0, delayMs);
@@ -75,12 +78,29 @@ export class SongPreview {
       this.lengthMs = previewLength(this.audio.duration * 1000, startMs);
       this.loaded = true;
       // (buffered from the highlight on while it waits)
-      this.audio.currentTime = this.startS;
-      if (performance.now() >= this.startAt) this.restart();
+      this.audio.currentTime = this.resumeS ?? this.startS;
+      if (performance.now() >= this.startAt) this.restart(this.resumeS ?? this.startS);
     });
-    this.audio.src = url;
+    this.audio.addEventListener('error', () => {
+      if (!this.soloUrl || this.stopping || this.finished) return;
+      const notify = this.soloError;
+      this.solo(null);
+      notify?.();
+    });
+    this.audio.src = originalUrl;
     this.audio.addEventListener('ended', () => this.restart());
     this.timer = window.setInterval(() => this.tick(), TICK_MS);
+  }
+
+  /** A/B the same moment of a track, using just the one menu audio element. */
+  solo(url: string | null, onError?: () => void): void {
+    if (this.stopping || this.finished || this.soloUrl === url) return;
+    if (this.loaded) this.resumeS = this.audio.currentTime;
+    this.soloError = onError;
+    this.soloUrl = url;
+    this.loaded = this.started = false;
+    this.audio.volume = 0;
+    this.audio.src = url ?? this.originalUrl;
   }
 
   /** Fades it out; returns how long (ms) until it is silent. */
@@ -132,11 +152,12 @@ export class SongPreview {
 
   private started = false;
 
-  private restart(): void {
+  private restart(position = this.startS): void {
     if (this.stopping) return;
     this.started = true;
     this.audio.volume = 0;
-    this.audio.currentTime = this.startS;
+    this.audio.currentTime = position;
+    this.resumeS = null;
     this.audio.play().catch(() => undefined);
   }
 
@@ -171,6 +192,7 @@ export class SongPreview {
 
 /** What the menus need of a preview (a SongPreview; a stand-in in the tests). */
 export interface PreviewPlayer {
+  solo?(url: string | null, onError?: () => void): void;
   /** Fades it out; how long (ms) until it is silent (nothing: at once). */
   stop(): number | void;
   setVolume(volume: number): void;
@@ -198,6 +220,10 @@ export class MenuMusic {
   /** Whether `songId`'s preview is the one playing. */
   playing(songId: string): boolean {
     return this.current?.songId === songId;
+  }
+
+  solo(songId: string, url: string | null, onError?: () => void): void {
+    if (this.current?.songId === songId) this.current.player.solo?.(url, onError);
   }
 
   /** `songId`'s preview, from the start of its highlight unless it is the one already playing. */

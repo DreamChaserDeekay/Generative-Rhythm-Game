@@ -1,11 +1,12 @@
 import { api } from '../api/client';
-import type { Chart, StemName } from '../engine/types';
+import type { AudioTrack, Chart, StemName } from '../engine/types';
 import { getAudioEngine } from './AudioEngine';
+import { audioTrack, type MelodyRoute } from './stemKeysounds';
 import { loadKeysoundBank, renderBgm, type KeysoundBank } from './keysounds';
 
 const MAX_ENTRIES = 3;
-/** One song's stems (a keysound play needs up to all four at once). */
-const MAX_STEM_ENTRIES = 4;
+/** One song's stems, including separate piano and guitar if in use. */
+const MAX_STEM_ENTRIES = 6;
 const MAX_KEYSOUND_ENTRIES = 2;
 const cache = new Map<string, Promise<AudioBuffer>>();
 const stems = new Map<string, Promise<AudioBuffer>>();
@@ -20,7 +21,9 @@ function lru<T>(map: Map<string, Promise<T>>, key: string, make: () => Promise<T
     return hit;
   }
   const loading = make();
-  loading.catch(() => map.delete(key));
+  loading.catch(() => {
+    if (map.get(key) === loading) map.delete(key);
+  });
   map.set(key, loading);
   while (map.size > max) map.delete(map.keys().next().value as string);
   return loading;
@@ -52,10 +55,34 @@ export function stemBuffer(songId: string, stem: StemName): Promise<AudioBuffer>
   return lru(stems, `${songId}:${stem}`, () => getAudioEngine().load(api.stemUrl(songId, stem)), MAX_STEM_ENTRIES);
 }
 
-/** The stems a generated chart's keysounds play, by stem. */
-export async function stemBuffers(songId: string, names: readonly StemName[]): Promise<Map<StemName, AudioBuffer>> {
+export interface LoadedStems {
+  buffers: Map<AudioTrack, AudioBuffer>;
+  route?: MelodyRoute;
+}
+
+/** Decode only the tracks a chart uses. Never mix a partial HQ set with a
+ * four-track 'other' that already contains the guitar and piano. */
+export async function stemBuffers(songId: string, names: readonly StemName[], notes: Chart['notes']): Promise<LoadedStems> {
+  try {
+    const info = await api.separation(songId, true);
+    if (info.state === 'ready' && info.enabled && info.melody && info.hopMs) {
+      const route = { melody: info.melody, hopMs: info.hopMs };
+      const tracks = new Set<AudioTrack>();
+      for (const n of notes) {
+        if (n.src && names.includes(n.src)) tracks.add(audioTrack(n, route)!);
+      }
+      const loaded = await Promise.all([...tracks].map(async (track) => {
+        const key = `${songId}:${info.revision}:${track}`;
+        const buffer = await lru(stems, key, () => getAudioEngine().load(api.trackUrl(songId, track, info.revision)), MAX_STEM_ENTRIES);
+        return [track, buffer] as const;
+      }));
+      return { buffers: new Map(loaded), route };
+    }
+  } catch {
+    // A missing upgrade, an older server or a failed decode still plays the original set.
+  }
   const buffers = await Promise.all(names.map((n) => stemBuffer(songId, n)));
-  return new Map(names.map((n, i) => [n, buffers[i]]));
+  return { buffers: new Map(names.map((n, i) => [n, buffers[i]])) };
 }
 
 export function forgetSongBuffer(songId: string): void {

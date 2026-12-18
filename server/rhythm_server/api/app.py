@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -43,6 +43,7 @@ from ..synth import make_song
 from .imports import import_package
 from .jobs import AnalysisQueue
 from .library import BGA_EXTENSIONS, Library, SongNotFound
+from .separation import Separation
 from ..mapper import Mapper, MapperError
 from ..mapper.fit import TierAbsent
 from ..skins import Packs
@@ -60,6 +61,10 @@ MAX_BGA_BYTES = 1024 * 1024 * 1024
 MAX_IMPORT_BYTES = 4 * 1024**3
 MAX_REPLAY_ENTRIES = 200_000
 MAX_TARGET_LEVEL = max_level()
+
+
+class SeparationRequest(BaseModel):
+    action: Literal["start", "cancel", "enable", "disable"]
 
 
 class ChartRequest(BaseModel):
@@ -194,7 +199,8 @@ def create_app(
     mapper = mapper or Mapper()
     # Mapperatorinator's charts, one at a time (one GPU), in the order they are opened: only the chart of the key
     # mode and tier played is made (the user, 2026-11-20: "선택한 키 및 난이도에 해당하는 채보만 생성")
-    mapper_queue = MapperQueue(mapper.generate)
+    separation = Separation(library, mapper)
+    mapper_queue = MapperQueue(separation.generate)
     # whose each chart in the queue is (the song list marks the songs being made: GET /api/mapper/queue);
     # the endpoints run on a pool of threads, so it is read and written under its lock
     queued_charts: dict[str, dict[str, str]] = {}
@@ -291,6 +297,7 @@ def create_app(
             threading.Thread(target=settle_kept, name="settle-timings", daemon=True).start()
         yield
         queue.shutdown()
+        separation.close()
         mapper_queue.close()
         mapper.close()
 
@@ -298,6 +305,7 @@ def create_app(
     app.state.library = library
     app.state.queue = queue
     app.state.mapper = mapper
+    app.state.separation = separation
 
     def song_or_404(song_id: str) -> dict[str, Any]:
         try:
@@ -475,6 +483,39 @@ def create_app(
         backend = detect_backends().get("stems")
         return {"names": list(STEM_NAMES), "cached": info is not None, "method": info["method"] if info else (backend.label if backend else "core-dsp")}
 
+    @app.get("/api/songs/{song_id}/separation")
+    def separation_status(song_id: str, routes: bool = False) -> dict[str, Any]:
+        return separation.status(song_or_404(song_id), routes)
+
+    @app.post("/api/songs/{song_id}/separation")
+    def separation_action(song_id: str, req: SeparationRequest) -> dict[str, Any]:
+        song = song_or_404(song_id)
+        try:
+            if req.action == "start":
+                separation.start(song)
+            elif req.action == "cancel":
+                separation.cancel(song_id)
+            else:
+                separation.enable(song, req.action == "enable")
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from None
+        return separation.status(song)
+
+    @app.get("/api/songs/{song_id}/separation/tracks.zip")
+    def separated_archive(song_id: str, rev: str) -> StreamingResponse:
+        info = separation.status(song_or_404(song_id))
+        if info.get("revision") != rev:
+            raise HTTPException(404, "분리된 트랙이 없습니다.")
+        return StreamingResponse(separation.archive(song_id), media_type="application/zip",
+                                 headers={"Content-Disposition": "attachment"})
+
+    @app.get("/api/songs/{song_id}/separation/{name}")
+    def separated_audio(song_id: str, name: str, rev: str | None = None) -> FileResponse:
+        info = separation.status(song_or_404(song_id))
+        if name not in info.get("names", ()) or (rev is not None and rev != info["revision"]):
+            raise HTTPException(404, "분리된 트랙이 없습니다.")
+        return FileResponse(separation.track(song_id, name), media_type="audio/flac")
+
     @app.get("/api/songs/{song_id}/stems/{name}")
     async def stem_audio(song_id: str, name: str) -> FileResponse:
         song = song_or_404(song_id)
@@ -556,6 +597,7 @@ def create_app(
     @app.delete("/api/songs/{song_id}", status_code=204)
     def delete_song(song_id: str) -> None:
         song_or_404(song_id)
+        separation.cancel(song_id)
         library.delete_song(song_id)
 
     @app.get("/api/songs/{song_id}/audio")
