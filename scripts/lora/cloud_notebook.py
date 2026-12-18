@@ -9,7 +9,7 @@
 KEYS = 8  # the key count to train: 5, 6 or 8
 # Only the public fork pin is available to a newly created cloud notebook.
 SOURCE = "https://github.com/DreamChaserDeekay/Mapperatorinator-GRG"
-COMMIT = "1d23d7092e40a15e044e08e761cf8db3fe0dd20f"  # config/mapper.json runtime.source.commit
+COMMIT = "ad003498dbb3b1eaba8cfc37be0fcae9ef79f06a"  # config/mapper.json runtime.source.commit
 import os, subprocess, sys
 HOME = "/kaggle/working/mapper" if os.path.isdir("/kaggle/working") else "/content/mapper"
 os.makedirs(HOME, exist_ok=True)
