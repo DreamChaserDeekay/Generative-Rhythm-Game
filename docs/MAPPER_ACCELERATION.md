@@ -192,7 +192,7 @@ R04 전곡만 따로 보면 1,084.5초에서 144.3초로 가장 큰 차이를 �
 
 ## 재현과 롤백
 
-공개 다운로드 소스는 `config/mapper.json`의 `runtime.source`다. 공개 전 디코더를 쓸 때는 `runtime.localSourceCommit`과 정확히 같은 커밋의 로컬 Fork가 필요하다. 개발 중이면 `GRG_MAPPER_SRC`로 그 체크아웃을 직접 가리킨다. 동봉 방식이라면 다음 명령으로 소스를 준비한다. `packaging/vendor/mapperatorinator`가 이미 있으면 명령은 덮어쓰지 않고 멈춘다.
+공개 다운로드 소스는 `config/mapper.json`의 `runtime.source`다(2026-12-18부터 블록 검증과 디코더 가이드가 든 `ad00349`). 공개 전 디코더를 쓸 때는 `runtime.localSourceCommit`과 정확히 같은 커밋의 로컬 Fork가 필요하다. 개발 중이면 `GRG_MAPPER_SRC`로 그 체크아웃을 직접 가리킨다. 동봉 방식이라면 다음 명령으로 소스를 준비한다. `packaging/vendor/mapperatorinator`가 이미 있으면 명령은 덮어쓰지 않고 멈춘다.
 
 ```powershell
 python scripts/bundle_mapper_source.py C:/grg-mapper

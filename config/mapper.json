@@ -131,8 +131,8 @@
     "_source": "source: the GRG fork the app runs (DreamChaserDeekay/Mapperatorinator-GRG, MIT, the original's history with our decoder changes; docs/MAPPERATORINATOR.md). upstreamSource: the original commit the app pinned before, used instead with GRG_MAPPER_SOURCE=upstream (its charts keep their old ids). A runtime set up with another commit takes this one before its next chart; the build bundles this one (.github/workflows/desktop-windows.yml).",
     "source": {
       "repo": "DreamChaserDeekay/Mapperatorinator-GRG",
-      "commit": "1d23d7092e40a15e044e08e761cf8db3fe0dd20f",
-      "zip": "https://github.com/DreamChaserDeekay/Mapperatorinator-GRG/archive/1d23d7092e40a15e044e08e761cf8db3fe0dd20f.zip"
+      "commit": "ad003498dbb3b1eaba8cfc37be0fcae9ef79f06a",
+      "zip": "https://github.com/DreamChaserDeekay/Mapperatorinator-GRG/archive/ad003498dbb3b1eaba8cfc37be0fcae9ef79f06a.zip"
     },
     "upstreamSource": {
       "repo": "OliBomby/Mapperatorinator",
