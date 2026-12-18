@@ -311,6 +311,82 @@ def _files_signature(folder: Path) -> tuple:
     return tuple(out)
 
 
+#: GRG_PROFILE=1: seconds per stage of the last request (its answer's "profile"); every timed
+#: stage synchronizes the GPU first, so profiled requests run a little slower
+_STAGES: dict[str, float] = {}
+_STAGES_PATCHED = False
+
+
+def _profiling() -> bool:
+    return os.environ.get("GRG_PROFILE") == "1"
+
+
+def _sync() -> None:
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+    except Exception:
+        pass
+
+
+def _timed(name: str, fn):
+    def wrapper(self, *args, **kwargs):
+        if not _profiling():
+            return fn(self, *args, **kwargs)
+        stage = name
+        if name == "decode":
+            # the timing pass asks for TIMING alone; the notes' pass for MAP (and SV)
+            contexts = kwargs.get("out_context") or []
+            stage = "timingPass" if [getattr(c, "value", c) for c in contexts] == ["timing"] else "mapPass"
+        _sync()
+        t = time.perf_counter()
+        try:
+            return fn(self, *args, **kwargs)
+        finally:
+            _sync()
+            _STAGES[stage] = _STAGES.get(stage, 0.0) + time.perf_counter() - t
+    return wrapper
+
+
+def _patch_stages(inference) -> None:
+    """Times Mapperatorinator's passes (Processor.generate: the timing pass and the notes' pass)
+    and its postprocessing, once per process; a no-op unless GRG_PROFILE=1 at call time."""
+    global _STAGES_PATCHED
+    if _STAGES_PATCHED:
+        return
+    for cls, method, name in ((inference.Processor, "generate", "decode"), (inference.Postprocessor, "generate", "postprocess"),
+                              (inference.Preprocessor, "load", "audio")):
+        setattr(cls, method, _timed(name, getattr(cls, method)))
+    _STAGES_PATCHED = True
+
+
+def _cuda_ready() -> bool:
+    try:
+        import torch
+
+        return bool(torch.cuda.is_available())
+    except Exception:
+        return False
+
+
+def _decoder_profile(reset: bool = False) -> dict:
+    """The GRG fork's CUDA graph decoder stage times (compiled_decode.PROFILE); {} for a source
+    without them."""
+    try:
+        from osuT5.osuT5.inference import compiled_decode
+    except Exception:
+        return {}
+    stats = getattr(compiled_decode, "PROFILE", None)
+    if not isinstance(stats, dict):
+        return {}
+    if reset:
+        stats.clear()
+        return {}
+    return {k: round(v, 3) if isinstance(v, float) else v for k, v in stats.items()}
+
+
 def _release_graphs(model) -> None:
     """The decoder graphs the GRG fork keeps per model (compiled_decode.clear_decoder_cache) let go
     of the model before it is dropped; the original source has no such cache."""
@@ -342,6 +418,7 @@ class Generator:
         self._lane_base = None
         self._cpu_threads = None
         self._defaults = {}
+        _patch_stages(inference)
 
     def _fresh_config(self, name: str, reuse: bool):
         # A source/config change replaces the worker. Cache only the two
@@ -514,6 +591,15 @@ class Generator:
 
     def generate(self, req: dict) -> dict:
         t0 = time.time()
+        profiling = _profiling()
+        cuda = _cuda_ready()
+        if cuda:
+            import torch
+
+            torch.cuda.reset_peak_memory_stats()
+        if profiling:
+            _STAGES.clear()
+            _decoder_profile(reset=True)
         args = self.args_for(req)
         if str(args.device) == "cpu" and not (os.getenv("OMP_NUM_THREADS") or os.getenv("MKL_NUM_THREADS")):
             # Decoder steps are tiny, bandwidth-bound products. Avoid waking
@@ -525,6 +611,7 @@ class Generator:
             if torch.get_num_threads() > 6:
                 torch.set_num_threads(6)
         self.inference.setup_inference_environment(args.seed)
+        loading = time.perf_counter()
         model, tokenizer = self._model(args, args.auto_select_gamemode_model)
         if (str(args.device) == "cpu" and getattr(args, "grg_accelerate", False) and self._cpu_threads
                 and not (os.getenv("OMP_NUM_THREADS") or os.getenv("MKL_NUM_THREADS"))):
@@ -533,6 +620,9 @@ class Generator:
         timing_model = timing_tokenizer = None
         if self.inference.should_load_separate_timing_model(args):
             timing_model, timing_tokenizer = self._model(args, False, lora=False)
+        if profiling:
+            _sync()
+            _STAGES["load"] = time.perf_counter() - loading
         generation_config, beatmap_config = self.inference.get_config(args)
         # PEFT initializes temporary layers on a cache miss. Their random draws
         # must not change the first sampled token of an otherwise identical chart.
@@ -551,6 +641,15 @@ class Generator:
         except Exception:
             pass
         answer = {"osu": str(path), "seconds": round(time.time() - t0, 2), "device": args.device, "precision": args.precision}
+        if cuda:
+            import torch
+
+            # what this request held at most on the GPU (PyTorch's own: the CUDA context and other
+            # processes are not counted; nvidia-smi shows those)
+            answer["vram"] = {"peakMB": round(torch.cuda.max_memory_allocated() / 2**20),
+                              "reservedMB": round(torch.cuda.max_memory_reserved() / 2**20)}
+        if profiling:
+            answer["profile"] = {**{k: round(v, 3) for k, v in _STAGES.items()}, "decoder": _decoder_profile()}
         if getattr(args, "grg_accelerate", False):
             answer["acceleration"] = args.grg_stats
             if _half_star_classes(args, model, tokenizer):
