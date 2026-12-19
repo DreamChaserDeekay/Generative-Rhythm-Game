@@ -2,6 +2,11 @@
 
 No source song/audio or complete chart is required. The input is an offline set
 of authorized short, anonymous rhythm contexts. Do not publish feature caches.
+
+Every supplied clip is processed. --limit counts new records, not windows.
+--device cuda uses fp16 autocast by default. --upper-layers N also stores
+x_layers [targets, N, hidden] at the inputs of the last N decoder blocks,
+in forward order. These frozen features do not themselves train a decoder.
 """
 
 from __future__ import annotations
@@ -22,7 +27,7 @@ import numpy as np
 import torch
 
 
-def boot(worker, src, name):
+def boot(worker, src, name, device="cpu"):
     api = runpy.run_path(str(worker))
     api["_enter"](src)
     gen = api["Generator"](src)
@@ -39,7 +44,10 @@ def boot(worker, src, name):
                 "keycount": 4,
                 "difficulty": 3,
                 "seed": 517,
-                "device": "cpu",
+                "device": device,
+                # The worker moves fp16 encoders outside the model. Keep
+                # master weights and the reference head digest in fp32.
+                "precision": "fp32",
                 "title": "training",
                 "artist": "local",
                 "accelerate": True,
@@ -118,7 +126,8 @@ def packed_count(clips, bpm):
         raise ValueError("Expected at least one phrase")
     # 8 beats * n / 15 s, with room for the start offset. Avoid speeding up
     # the unperturbed rhythm by more than 5% even on slower tracks.
-    limit = max(1, min(5, int(float(bpm) * 1.05 / 32)))
+    # Tempo and token budget bound the number of clips, even above five.
+    limit = max(1, int(float(bpm) * 1.05 / 32))
     batches = (len(clips) + limit - 1) // limit
     count = (len(clips) + batches - 1) // batches
     # Budget for both the playable head and the release event, the timing
@@ -166,8 +175,16 @@ def windows(record, augmentation, *, pack=False):
 
 
 class Extractor:
-    def __init__(self, worker, src, name):
-        self.gen, self.args, self.model, self.tok = boot(worker, src, name)
+    def __init__(self, worker, src, name, *, device="cpu", precision=None, upper_layers=0):
+        self.precision = precision or ("fp16" if device == "cuda" else "fp32")
+        if self.precision not in ("fp16", "fp32") or (self.precision == "fp16" and device != "cuda"):
+            raise ValueError("fp16 extraction requires CUDA")
+        if device == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("CUDA is unavailable")
+        self.gen, self.args, self.model, self.tok = boot(worker, src, name, device)
+        self.device = self.model.device
+        if self.device.type != device:
+            raise RuntimeError(f"Requested {device}, loaded {self.device}")
         from osuT5.osuT5.tokenizer import Event, EventType
 
         self.p = self.gen.inference.Processor(self.args, self.model, self.tok)
@@ -182,7 +199,18 @@ class Extractor:
         self.weight = self.output.weight.detach()[self.ids].float().cpu()
         self.cache = {}
         self.handle = self.output.register_forward_pre_hook(self.before_head)
+        blocks = self.model.transformer.model.decoder.layers
+        if not 0 <= upper_layers <= len(blocks):
+            raise ValueError(f"Expected 0 to {len(blocks)} upper layers")
+        self.layer_ids = list(range(len(blocks) - upper_layers, len(blocks)))
+        self.layer_handles = [blocks[i].register_forward_pre_hook(self.capture_layer(i)) for i in self.layer_ids]
         self.debug = True
+
+    def capture_layer(self, index):
+        def before_layer(module, inputs):
+            # Keep only the states just before a target lane, not the whole sequence.
+            self.cache[index] = inputs[0][0].index_select(0, self.target_positions)
+        return before_layer
 
     def before_head(self, module, inputs):
         self.cache["h"] = inputs[0][0]
@@ -250,32 +278,47 @@ class Extractor:
     def forward(self, k, notes, offset, beat, rng):
         ids, labels, conditions = self.teacher(k, notes, offset, beat)
         audio = transient_audio(self.frames, self.sr, [t for t, c, d in notes], beat, offset, rng)
-        logits = self.model(
-            frames=audio,
-            decoder_input_ids=ids,
-            decoder_attention_mask=ids.ne(self.tok.pad_id),
-            use_cache=False,
-            **conditions,
-        ).logits[0]
-        hidden = self.cache.pop("h")
-        x = hidden[labels[:, 0]].float()
         assert torch.equal(ids[0, labels[:, 0] + 1], torch.as_tensor(labels[:, 1] + self.ids[0]))
-        expected = logits[labels[:, 0]][:, self.ids].float()
-        assert torch.allclose(x @ self.weight.T, expected, rtol=1e-4, atol=1e-4)
+        self.target_positions = torch.as_tensor(labels[:, 0], device=self.device)
+        ids = ids.to(self.device)
+        conditions = {k: v.to(self.device) if torch.is_tensor(v) else v for k, v in conditions.items()}
+        amp = self.precision == "fp16"
+        with torch.autocast(self.device.type, enabled=amp, dtype=torch.float16):
+            logits = self.model(
+                frames=audio.to(self.device),
+                decoder_input_ids=ids,
+                decoder_attention_mask=ids.ne(self.tok.pad_id),
+                use_cache=False,
+                **conditions,
+            ).logits[0]
+        hidden = self.cache.pop("h")
+        x = hidden.index_select(0, self.target_positions).float()
+        expected = logits.index_select(0, self.target_positions)[:, self.ids].float()
+        if not torch.isfinite(logits).all():
+            raise FloatingPointError("Nonfinite logits. Retry in a new directory with --precision fp32.")
+        projected = x.to(logits.dtype) @ self.weight.to(logits).T
+        tolerance = 0.002 if amp else 1e-4
+        torch.testing.assert_close(projected.float(), expected, rtol=tolerance, atol=tolerance)
         # Cross-entropy on legal columns. Also retain a small reference set of non-column states.
         prob = logits.float().softmax(-1)[:, self.ids].sum(dim=-1)
         neg = torch.where(prob < 0.2)[0][::12]
         if self.debug:
-            correct = expected[:, :k].argmax(1) == torch.from_numpy(labels[:, 1])
-            mass = float(prob[labels[:, 0]].mean())
+            correct = expected[:, :k].argmax(1).cpu() == torch.from_numpy(labels[:, 1])
+            mass = float(prob[self.target_positions].mean())
             print(f"lane mass {mass:.3f} top1 {float(correct.float().mean()):.3f} shape {x.shape}")
             self.debug = False
-        return {
+        result = {
             "x": x.half().cpu().numpy(),
             "y": labels[:, 1].astype(np.int16),
             "cat": labels[:, 2].astype(np.int16),
             "ref": hidden[neg].half().cpu().numpy(),
         }
+
+        if self.layer_ids:
+            result["x_layers"] = torch.stack([self.cache.pop(i) for i in self.layer_ids], dim=1).half().cpu().numpy()
+        if not all(np.isfinite(v).all() for v in result.values()):
+            raise FloatingPointError("Nonfinite lane features. No feature file was written.")
+        return result
 
     def record(self, record, repeats, *, pack=False):
         pieces = []
@@ -336,6 +379,9 @@ def main():
     ap.add_argument("--model", default="v32-mini", choices=["v32", "v32-mini"])
     ap.add_argument("--phrases", type=Path, required=True)
     ap.add_argument("--features", type=Path, required=True)
+    ap.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    ap.add_argument("--precision", choices=("fp32", "fp16"), help="Default fp32 on CPU and fp16 on CUDA")
+    ap.add_argument("--upper-layers", type=int, default=0, help="Also save inputs of the last N decoder blocks")
     ap.add_argument("--threads", type=int, default=6)
     ap.add_argument("--repeats", type=int, default=2)
     ap.add_argument("--limit", type=int, default=0)
@@ -350,18 +396,21 @@ def main():
     validate_partition(sources, folder)
     if a.repeats < 1:
         ap.error("--repeats must be positive")
-    ext = Extractor(a.worker.resolve(), a.src.resolve(), a.model)
+    ext = Extractor(a.worker.resolve(), a.src.resolve(), a.model, device=a.device,
+                    precision=a.precision, upper_layers=a.upper_layers)
     folder.mkdir(parents=True, exist_ok=True)
     base = {
         "ids": ext.ids,
         "weight": ext.weight.numpy(),
         "shape": list(ext.output.weight.shape),
-        "digest": hashlib.sha256(ext.output.weight.detach().float().numpy().tobytes()).hexdigest(),
+        "digest": hashlib.sha256(ext.output.weight.detach().float().cpu().numpy().tobytes()).hexdigest(),
         "model": a.model,
         "repeats": a.repeats,
     }
+    if a.device != "cpu" or ext.layer_ids:
+        base.update(device=a.device, precision=ext.precision, layer_ids=np.asarray(ext.layer_ids, dtype=np.int32))
     if a.pack:
-        base["layout"] = "packed-v1"
+        base["layout"] = "packed-v2"
     if (folder / "base.npz").is_file():
         with np.load(folder / "base.npz") as old:
             if set(old.files) != set(base) or not all(np.array_equal(old[k], v) for k, v in base.items()):

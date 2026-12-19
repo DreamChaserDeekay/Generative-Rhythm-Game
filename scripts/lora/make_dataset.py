@@ -1,4 +1,4 @@
-"""Makes the dataset a Mapperatorinator LoRA is trained on: the osu!mania charts of one key count,
+"""Makes the dataset a Mapperatorinator LoRA is trained on: the osu!mania charts of one or more key counts,
 in the "mmrs" form its training reads (docs/MAPPER_LORA.md).
 
     <out>/metadata.parquet                 a row per chart
@@ -14,6 +14,10 @@ kept, a few GB):
 or from folders of your own, each holding a song and its .osu files (an osu! Songs folder):
 
     python make_dataset.py --keys 6 --out D:\\grg-lora\\6K --local "C:\\osu!\\Songs"
+
+--keys 4,5,6,8 reads each input once and writes <out>/4K, <out>/5K, etc. A single key
+keeps the original layout. --max-disk-gb limits total output bytes (decimal GB, including
+existing files and temporary writes) and reserves at least 12 GiB free on the volume.
 
 Stopped part way, the same command goes on from the last finished tar file. Runs in
 Mapperatorinator's Python (the app's runtime folder) with soundfile and av added; nothing here loads the
@@ -31,6 +35,8 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import math
+import shutil
 import re
 import sys
 import tarfile
@@ -44,6 +50,43 @@ SHARDS = 74
 SPEEDS = (0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)  # the clock rates of the StarRating column
 AUDIO_TYPES = (".opus", ".mp3", ".ogg", ".wav", ".flac")
 UNREAD: list[int] = []  # the songs whose audio no decoder read (left out)
+
+
+def key_counts(value: str) -> tuple[int, ...]:
+    keys = tuple(int(x) for x in value.split(","))
+    if len(set(keys)) != len(keys) or not all(1 <= key <= 18 for key in keys):
+        raise argparse.ArgumentTypeError("Expected unique key counts from 1 to 18")
+    return keys
+
+
+class DiskLimit(RuntimeError):
+    pass
+
+
+class Output:
+    """Account across all keys. A part is a resume marker only after its atomic rename."""
+
+    def __init__(self, root: Path, limit: float | None):
+        self.limit = int(limit * 1_000_000_000) if limit is not None else None
+        self.used = sum(p.stat().st_size for p in root.rglob("*") if p.is_file()) if limit else 0
+        self.check(root, 0)
+
+    def check(self, folder: Path, size: int):
+        if self.limit is not None:
+            if self.used + size > self.limit or shutil.disk_usage(folder).free - size < 12 * 2**30:
+                raise DiskLimit("Disk budget exhausted. The current shard can be resumed with a larger budget.")
+
+    def write(self, path: Path, data: bytes):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        old = path.stat().st_size if path.exists() else 0
+        if old == len(data) and path.is_file() and path.read_bytes() == data:
+            return
+        self.check(path.parent, len(data))
+        temp = path.with_suffix(path.suffix + ".part")
+        with temp.open("wb") as f:
+            f.write(data)
+        temp.replace(path)
+        self.used += len(data) - old
 
 
 def osu_info(text: str) -> dict:
@@ -106,38 +149,43 @@ def decode(data: bytes) -> tuple["np.ndarray", int]:
         return np.concatenate(chunks).astype("float32"), rate
 
 
-def write_wav(data: bytes, path: Path) -> float:
-    """The song as mono 16-bit WAV (Mapperatorinator reads it without ffmpeg); its seconds."""
+def wav_bytes(data: bytes) -> bytes:
+    """Decode once per set, including sets kept at more than one key count."""
     import soundfile as sf
 
     pcm, rate = decode(data)
-    sf.write(path, pcm, rate, subtype="PCM_16")
-    return len(pcm) / rate
+    buf = io.BytesIO()
+    sf.write(buf, pcm, rate, format="WAV", subtype="PCM_16")
+    return buf.getvalue()
 
 
 def keep(info: dict, a: argparse.Namespace) -> bool:
-    return info["mode"] == 3 and info["keys"] == a.keys and info["notes"] >= a.min_notes and info["min_share"] >= a.min_column_share
+    return info["mode"] == 3 and info["keys"] in a.keys and info["notes"] >= a.min_notes and info["min_share"] >= a.min_column_share
 
 
 def add_set(a: argparse.Namespace, set_id: int, audio: bytes | None, charts: list[tuple[dict, str, dict]]) -> list[dict]:
     """One song's folder and its metadata rows; `charts`: (osu_info, .osu text, more columns)."""
-    folder = a.out / "data" / str(set_id)
-    folder.mkdir(parents=True, exist_ok=True)
+    wav = None
     if audio is not None:
         try:
-            write_wav(audio, folder / "audio.wav")
+            wav = wav_bytes(audio)
         except Exception as e:  # noqa: BLE001  (an audio file soundfile cannot read: the song is left out)
             print(f"  set {set_id}: audio not read ({e})", file=sys.stderr)
             UNREAD.append(set_id)
             return []
     rows = []
+    written = set()
     for info, text, more in charts:
         try:
             rating = stars(text)
         except Exception as e:  # noqa: BLE001
             print(f"  beatmap {info['beatmap_id']}: no star rating ({e})", file=sys.stderr)
             continue
-        (folder / f"{info['beatmap_id']}.osu").write_text(text, encoding="utf-8", newline="\n")
+        folder = a.folders[info["keys"]] / "data" / str(set_id)
+        if wav is not None and folder not in written:
+            a.output.write(folder / "audio.wav", wav)
+            written.add(folder)
+        a.output.write(folder / f"{info['beatmap_id']}.osu", text.encode("utf-8"))
         rows.append({
             "BeatmapSetId": set_id, "Id": info["beatmap_id"], "BeatmapSetFolder": str(set_id), "BeatmapFile": f"{info['beatmap_id']}.osu",
             "AudioFile": "audio.wav", "ModeInt": 3, "KeyCount": info["keys"], "StarRating": rating, "DifficultyRating": rating[2],
@@ -169,7 +217,7 @@ def from_shard(a: argparse.Namespace, index: int) -> list[dict]:
             if ext == "json":
                 picked = []
                 for b in json.loads(tar.extractfile(member).read())["beatmaps"]:
-                    if int(b.get("mode", 0)) != 3 or int(round(float(b.get("diff_size") or 0))) != a.keys or int(b.get("approved", 1)) not in a.statuses:
+                    if int(b.get("mode", 0)) != 3 or int(round(float(b.get("diff_size") or 0))) not in a.keys or int(b.get("approved", 1)) not in a.statuses:
                         continue
                     info = osu_info(b["content"])
                     info.update(beatmap_id=int(b["beatmap_id"]), beatmapset_id=int(b["beatmapset_id"]))
@@ -191,6 +239,9 @@ def from_shard(a: argparse.Namespace, index: int) -> list[dict]:
                     done(key)
                 while len(audio) > 3:  # its json came long ago or never will
                     del audio[next(iter(audio))]
+    if wanted:
+        # charts whose song never came in this tar file: left out, as before (a whole run is not lost to one)
+        print(f"  tar {index}: no audio for {len(wanted)} picked samples, left out", file=sys.stderr)
     return rows
 
 
@@ -218,7 +269,8 @@ def from_local(a: argparse.Namespace) -> list[dict]:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--keys", type=int, required=True)
+    ap.add_argument("--keys", type=key_counts, required=True, help="Single key count or comma-separated list")
+    ap.add_argument("--max-disk-gb", type=float, help="Output budget in decimal GB, reserve 12 GiB free")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--local", type=Path)
     ap.add_argument("--shards", default=f"0-{SHARDS - 1}")
@@ -227,32 +279,52 @@ def main() -> None:
     ap.add_argument("--min-notes", type=int, default=50)
     ap.add_argument("--osu-only", action="store_true")
     a = ap.parse_args()
-    parts = a.out / "parts"
-    parts.mkdir(parents=True, exist_ok=True)
-    if a.local:
-        (parts / "local.json").write_text(json.dumps(from_local(a)), encoding="utf-8")
-    else:
-        first, _, last = a.shards.partition("-")
-        for index in range(int(first), int(last or first) + 1):
-            part = parts / f"shard-{index:03d}.json"
-            if part.exists():
+    if a.max_disk_gb is not None and (not math.isfinite(a.max_disk_gb) or a.max_disk_gb <= 0):
+        ap.error("--max-disk-gb must be finite and positive")
+    a.out.mkdir(parents=True, exist_ok=True)
+    a.folders = {k: a.out / f"{k}K" if len(a.keys) > 1 else a.out for k in a.keys}
+    try:
+        a.output = Output(a.out, a.max_disk_gb)
+        if a.local:
+            jobs = [("local", None)]
+        else:
+            first, _, last = a.shards.partition("-")
+            jobs = [(f"shard-{i:03d}", i) for i in range(int(first), int(last or first) + 1)]
+        for name, index in jobs:
+            paths = {k: folder / "parts" / f"{name}.json" for k, folder in a.folders.items()}
+            missing = [k for k, path in paths.items() if a.local or not path.exists()]
+            if not missing:
                 continue
-            rows = from_shard(a, index)
-            part.write_text(json.dumps(rows), encoding="utf-8")
-            print(f"tar {index}: {len(rows)} charts of {len({r['BeatmapSetId'] for r in rows})} songs", flush=True)
+            pending = argparse.Namespace(**{**vars(a), "keys": missing})
+            rows = from_local(pending) if index is None else from_shard(pending, index)
+            for k in missing:
+                selected = [r for r in rows if r["KeyCount"] == k]
+                a.output.write(paths[k], json.dumps(selected).encode("utf-8"))
+                print(f"{name} {k}K: {len(selected)} charts", flush=True)
+        if not sum(metadata(folder, k, a.output) for k, folder in a.folders.items()):
+            sys.exit("no chart of the requested key counts was found")
+    except DiskLimit as exc:
+        sys.exit(str(exc))
+
+
+def metadata(folder: Path, key: int, output: Output) -> int:
     import pandas as pd
 
-    rows = [r for part in sorted(parts.glob("*.json")) for r in json.loads(part.read_text(encoding="utf-8"))]
+    rows = [r for part in sorted((folder / "parts").glob("*.json")) for r in json.loads(part.read_text(encoding="utf-8"))]
     if not rows:
-        sys.exit("no chart of that key count was found")
+        print(f"{key}K: no charts")
+        return 0
+    if any(r["KeyCount"] != key for r in rows):
+        raise ValueError(f"Different key count in {folder}. Use a fresh output directory.")
     df = pd.DataFrame(rows).drop_duplicates("Id")
     for column in ("RankedDate", "SubmittedDate"):
         df[column] = pd.to_datetime(df[column], errors="coerce").fillna(datetime(2020, 1, 1))
-    df.to_parquet(a.out / "metadata.parquet", index=False)
+    output.write(folder / "metadata.parquet", df.to_parquet(index=False))
     sets = df["BeatmapSetId"].nunique()
-    print(json.dumps({"charts": len(df), "songs": sets, "keys": a.keys, "medianStars": round(float(df["DifficultyRating"].median()), 2),
-                      "specialStyle": int(df["SpecialStyle"].sum()), "audioNotRead": len(UNREAD), "out": str(a.out)}))
+    print(json.dumps({"charts": len(df), "songs": sets, "keys": key, "medianStars": round(float(df["DifficultyRating"].median()), 2),
+                      "specialStyle": int(df["SpecialStyle"].sum()), "audioNotRead": len(UNREAD), "out": str(folder)}))
     print(f"train with: train_dataset_end={sets}")
+    return len(df)
 
 
 if __name__ == "__main__":
