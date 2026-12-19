@@ -253,7 +253,7 @@ Mapperatorinator의 가중치(`OliBomby/Mapperatorinator-v32`)는 카드에 `lic
 
 설정으로 줄일 수 **없는** 것: 시퀀스 길이(`src_seq_len` 2048 · `tgt_seq_len` 2560은 모델이 학습된 값이다), gradient checkpointing(모델 클래스는 지원한다고 표시하지만 학습 스크립트에 켜는 설정이 없다. 켜려면 업스트림 코드를 고쳐야 한다).
 
-**fp16의 위험.** 추론에서 fp16은 인코더 앞단이 큰 소리 구간에서 넘쳐 박자가 깨진 적이 있다(`docs/MAPPERATORINATOR.md` "fp16"). 학습의 `mixed_precision=fp16`은 가중치는 fp32로 두고 계산만 fp16으로 하지만 같은 앞단을 지난다. `--test`에서 loss가 `nan`이면 `--precision no`(fp32)로 돌린다. 느려지고 메모리를 더 쓴다. 러너에서는 fp32만 돌렸다.
+**fp16의 위험.** 추론에서 fp16은 인코더 앞단이 큰 소리 구간에서 넘쳐 박자가 깨진 적이 있다(`docs/MAPPERATORINATOR.md` "fp16"). 학습의 `mixed_precision=fp16`은 가중치는 fp32로 두고 계산만 fp16으로 하지만 같은 앞단을 지난다. `--test`에서 loss가 `nan`이면 `--precision no`(fp32)로 돌린다. 느려지고 메모리를 더 쓴다. 러너에서는 fp32만 돌렸다. 집 PC(RTX 2060)에서는 이전 소스의 fp16 loss가 실제로 `nan`이었다. GRG 포크 `87f21ce`부터는 멜 변환과 손실을 fp32로 두어 fp16 학습이 되고(스텝당 약 10초, 최고 3.7GB, gradient checkpointing과 미니배치 2), `train.py`가 이를 켠다([MAPPER_GPU_SPEED.md](MAPPER_GPU_SPEED.md#lora-학습-t1t3)).
 
 ### 러너에서 끝까지 돌려 본 것
 
@@ -379,7 +379,7 @@ $py = "$rt\venv\Scripts\python.exe"
 
 **확인하지 못한 것**
 
-- 집 PC(GPU, fp16)의 채보와 학습: 메모리, 시간, fp16 학습에서 loss가 온전한지, CPU에서 만든 어댑터를 GPU fp16으로 읽을 때의 차이(PiSSA).
+- 집 PC(GPU, fp16)의 채보와 학습: 메모리·시간·fp16 loss는 2026-12-20에 확인했다(MAPPER_GPU_SPEED.md, T1·T3). 4K 90곡 600스텝은 보류 곡의 손실·시간 정확도를 올렸지만 실곡 품질 지표는 낮아 설치하지 않았다. CPU에서 만든 어댑터를 GPU fp16으로 읽을 때의 차이(PiSSA)는 아직이다.
 - LoRA가 실제로 8K의 열을 고르게 하는지. 긴 학습을 돌리지 않았다.
 - 공개된 v32 가중치가 `v32.yaml` 그대로(2024년까지, ranked만, 좌우 뒤집기 50%) 학습됐는지.
 - 모델이 8번 열을, 사람 채보는 1번 열을 비우는 까닭.
