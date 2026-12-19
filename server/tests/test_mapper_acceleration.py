@@ -139,12 +139,18 @@ def test_cuda_worker_has_its_own_v32_anchors():
     assert stars("6K", (8.5, 13.), _cpu=True) == (2.23, 2.71)
     # anything that changes what the model makes of the stars goes back to the original curve
     uncalibrated = {**cfg, "acceleratedStars": {}}
-    for option in (dict(parallel=True), dict(temperature=.9), dict(holdNoteRatio=0.), dict(lookback=.4),
+    for option in (dict(parallel=True), dict(temperature=.9), dict(holdNoteRatio=.3), dict(lookback=.4),
                    dict(lookahead=.2), dict(hitsounds=False), dict(conditions={"6K": {"cfgScale": 2}}),
                    dict(_lora={6: {"tag": "custom"}})):
         assert stars("6K", **option) == stars("6K", accelerate=False)
-    for option in (dict(parallel=True), dict(temperature=.9), dict(holdNoteRatio=0.)):
+    for option in (dict(parallel=True), dict(temperature=.9), dict(holdNoteRatio=.3)):
         assert charts.settings_tag({**cfg, **option}) == charts.settings_tag({**uncalibrated, **option})
+    # a hold share of 0-0.2 was checked on the CUDA worker (28 charts at 0.1, 14 each at 0 and 0.2)
+    for ratio in (0., .1, .2):
+        assert stars("4K", holdNoteRatio=ratio) == stars("4K") and stars("6K", holdNoteRatio=ratio) == stars("6K")
+        assert charts.settings_tag({**cfg, "holdNoteRatio": ratio}) != charts.settings_tag({**uncalibrated, "holdNoteRatio": ratio})
+    assert stars("4K", holdNoteRatio=.1, _cpu=True) == stars("4K", accelerate=False)
+    assert stars("6K", (8.5, 13.), holdNoteRatio=.1, _cpu=True) == stars("6K", (8.5, 13.), accelerate=False)
     # a CUDA worker's charts of the calibrated key counts are other charts than a CPU worker's
     for mode in ("4K", "4K+FX", "5K", "6K", "6K+FX", "8K"):
         cuda, cpu = (charts.chart_id({}, mode, "HARD", 13, 1, {**cfg, "_cpu": c}) for c in (False, True))

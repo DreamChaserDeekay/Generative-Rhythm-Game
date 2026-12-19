@@ -105,6 +105,20 @@ def layout_fit(cfg: dict[str, Any]) -> bool:
 cpu_layout_fit = layout_fit  # the name earlier builds and tests use
 
 
+#: the holdNoteRatio range the CUDA worker's v32 anchors were checked under (docs/MAPPER_GPU_SPEED.md,
+#: 2차): 0.0, 0.1 and 0.2 rated as the model's own hold share did at the same stars; the CPU worker's
+#: anchors and other ratios keep the original curve
+CUDA_HOLD_RATIOS = (0.0, 0.2)
+
+
+def _hold_ratio_calibrated(cfg: dict[str, Any]) -> bool:
+    ratio = cfg.get("holdNoteRatio")
+    if ratio is None:
+        return True
+    low, high = CUDA_HOLD_RATIOS
+    return not cfg.get("_cpu") and low <= float(ratio) <= high
+
+
 def calibrated_anchors(cfg: dict[str, Any], key_mode: str) -> list[list[float]]:
     # A lane-head adapter only changes the column logits. Preserve the base model's
     # difficulty calibration, including for +FX. General-purpose LoRAs may change density.
@@ -116,7 +130,7 @@ def calibrated_anchors(cfg: dict[str, Any], key_mode: str) -> list[list[float]]:
     model = cfg.get("model", "v32")
     if model == "v32" and (
         not cfg.get("hitsounds", True)
-        or cfg.get("holdNoteRatio") is not None or cfg.get("temperature") is not None
+        or not _hold_ratio_calibrated(cfg) or cfg.get("temperature") is not None
         or cfg.get("lookback", .5) != .5 or cfg.get("lookahead", .4) != .4
     ):
         return []
