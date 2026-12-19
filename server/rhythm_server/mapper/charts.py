@@ -900,6 +900,13 @@ def request_for(
             bpm = float(cues.get("bpm") or 145)
             ratio = max(.5, min(2., bpm / 145)) if math.isfinite(bpm) and bpm > 0 else 1.
             extra["density"] = density[min(len(density), max(1, round(level))) - 1] * ratio ** TEMPO_EXPONENT[mode]
+    gpu = cfg.get("gpuDecode") or {}
+    if (cfg.get("accelerate") and not cfg.get("parallel") and not cfg.get("_cpu") and gpu
+            and cfg.get("model", "v32") in gpu.get("models", ())):
+        # how a CUDA worker decodes (worker.Generator.args_for) the models it was measured with: like
+        # the precision, not part of the chart id; a source without it decodes as before
+        extra.update(gpuSegments=int(gpu.get("segments") or 1), gpuSegmentsMinGiB=float(gpu.get("minMemoryGiB") or 0),
+                     gpuGuardedEncoder=bool(gpu.get("guardedEncoder", False)))
     return {
         **extra,
         "endTime": None if end_ms is None else int(round(end_ms + float((cfg.get("silence") or {}).get("endPadMs", 200.0)))),

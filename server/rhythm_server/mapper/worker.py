@@ -464,6 +464,26 @@ def _cuda_ready() -> bool:
         return False
 
 
+def out_of_memory(error: BaseException) -> bool:
+    """The GPU had no room for an allocation (torch.OutOfMemoryError, or CUDA's own message)."""
+    return type(error).__name__ == "OutOfMemoryError" or "CUDA out of memory" in str(error)
+
+
+def _cuda_memory_gib() -> float:
+    """The first CUDA card's memory (GiB; a 6 GB card is about 6.0), 0 without one."""
+    try:
+        import torch
+
+        return torch.cuda.get_device_properties(0).total_memory / 2**30 if torch.cuda.is_available() else 0.
+    except Exception:
+        return 0.
+
+
+#: GRG_GUARDED_FP16 as the worker was started with it: set, it is the developer's and stays; unset,
+#: each request's gpuGuardedEncoder sets it (the fork reads it when it encodes)
+_GUARD_ENV = os.environ.get("GRG_GUARDED_FP16")
+
+
 def auto_precision(device: str = "auto") -> str:
     """What precision "auto" is on this machine. Mapperatorinator's own auto is bf16, fp32 where the
     GPU has no native bf16. On Volta and Turing (compute capability 7: RTX 20xx, GTX 16xx) fp16 runs
@@ -611,6 +631,22 @@ class Generator:
             args.precision = str(req["precision"])
         elif auto_precision(args.device) == "fp16":
             args.precision = "fp16"
+        # GRG fork since acde19c (docs/MAPPER_GPU_SPEED.md): on a CUDA card with gpuSegmentsMinGiB or
+        # more, a song of 90 s or more as gpuSegments stretches decoded side by side, each started
+        # with a full window and joined at a quiet window start (time-first mania at beam 1; the fork
+        # decodes it in one stretch where that does not hold); fp32 (also bf16 on a card without it,
+        # which Mapperatorinator makes fp32) is left as one stretch: its memory was not measured. An
+        # older source has no such argument and decodes as before.
+        if hasattr(args, "grg_macro_batch"):
+            rows = int(req.get("gpuSegments") or 1)
+            half = args.precision == "fp16" or (args.precision == "bf16" and auto_precision(args.device) == "bf16")
+            fits = (args.device != "cpu" and half and _cuda_ready()
+                    and _cuda_memory_gib() >= float(req.get("gpuSegmentsMinGiB") or 0))
+            args.grg_macro_batch = rows if 2 <= rows <= 4 and fits else 1
+        # the fp16 encoder under autocast on its fp32 weights (encoder_fp32), a chunk that turns
+        # non-finite encoded again in fp32: half the encoder's time (the fork's GRG_GUARDED_FP16)
+        if "gpuGuardedEncoder" in req and _GUARD_ENV is None:
+            os.environ["GRG_GUARDED_FP16"] = "1" if req["gpuGuardedEncoder"] else "0"
         if req.get("temperature") is not None:
             args.temperature = float(req["temperature"])
         # the model's other conditions (docs/MAPPER_LORA.md): the app sets none by default
@@ -749,6 +785,21 @@ class Generator:
         try:
             return self._generate(req)
         except Exception as e:
+            if out_of_memory(e) and int(req.get("gpuSegments") or 1) > 1 and not req.get("_fallback"):
+                # the stretches side by side did not fit next to what else holds the card now (the
+                # game, the stem separator): the same request in one stretch, as before acde19c
+                traceback.print_exc()
+                for model, _ in list(self.models.values()):
+                    _release_graphs(model)
+                try:
+                    import torch
+
+                    torch.cuda.empty_cache()
+                except Exception:
+                    pass
+                answer = self.generate({**req, "gpuSegments": 1, "_fallback": True})
+                answer["segmentsFallback"] = f"{type(e).__name__}: {e}"[:300]
+                return answer
             precision = req.get("precision") or "auto"
             if precision == "auto":
                 precision = auto_precision(str(req.get("device") or "auto"))

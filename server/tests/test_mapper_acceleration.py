@@ -318,6 +318,30 @@ def test_request_uses_analysis_only_and_preserves_controls(tmp_path):
     assert not {"cues", "density", "accelerate"} & request(accelerate=False).keys()
 
 
+def test_a_gpu_request_carries_the_configured_segments_and_guarded_encoder(tmp_path):
+    """mapper.json gpuDecode reaches a GPU worker's request (worker.args_for decides whether the card
+    and the source can use it); the CPU worker, parallel windows and the plain decoder get none of it.
+    It is not part of the chart id, like the precision."""
+    cfg = {**runtime.mapper_config(), "accelerate": True, "_cpu": False}
+    assert cfg["gpuDecode"]["segments"] == 4 and cfg["gpuDecode"]["guardedEncoder"] is True
+
+    def request(**extra):
+        return charts.request_for("4K", 12., 7, {**cfg, **extra}, Path("song.wav"), tmp_path, None, {})
+
+    got = request()
+    assert (got["gpuSegments"], got["gpuSegmentsMinGiB"], got["gpuGuardedEncoder"]) == (4, 5.5, True)
+    assert request(gpuDecode={"models": ["v32"], "segments": 2})["gpuSegments"] == 2
+    assert request(gpuDecode={"models": ["v32"], "segments": 2})["gpuGuardedEncoder"] is False
+    # only the models it was measured with (v32-mini: not yet)
+    for off in ({"_cpu": True}, {"parallel": True}, {"accelerate": False}, {"gpuDecode": None}, {"model": "v32-mini"},
+                {"gpuDecode": {"segments": 4}}):
+        assert not {"gpuSegments", "gpuSegmentsMinGiB", "gpuGuardedEncoder"} & request(**off).keys()
+    analysis = {"audioHash": "sha256:x"}
+    assert (charts.chart_id(analysis, "4K", "HARD", 12, 7, cfg)
+            == charts.chart_id(analysis, "4K", "HARD", 12, 7, {**cfg, "gpuDecode": {"segments": 1}}))
+    assert charts.settings_tag(cfg) == charts.settings_tag({**cfg, "gpuDecode": None})
+
+
 def test_boundary_notes_never_enter_a_negative_nps_bin():
     osu = "[Difficulty]\nCircleSize:4\n[HitObjects]\n" + "\n".join([
         "192,192,-110,1", "320,192,-31,1", "448,192,-300,128,0,500:0:0:0:0:",

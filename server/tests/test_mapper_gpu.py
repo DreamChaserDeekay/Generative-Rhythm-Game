@@ -1,7 +1,8 @@
 """The worker's GPU memory handling (worker.py runs in Mapperatorinator's own Python; these check its
 plumbing with small PyTorch modules on the CPU): the fp16 model's fp32 encoder made in place, the
-timing model parked off the GPU between its passes, and a fp16 decode that ran out of range made
-again in fp32. docs/MAPPER_GPU_SPEED.md."""
+timing model parked off the GPU between its passes, a fp16 decode that ran out of range made
+again in fp32, and the fork's segments and guarded encoder (acde19c) asked for where the card has
+room, made again in one stretch when it runs out. docs/MAPPER_GPU_SPEED.md."""
 
 from __future__ import annotations
 
@@ -214,3 +215,88 @@ def test_a_gpu_key_change_writes_the_merged_head_into_the_live_one(monkeypatch):
     model.transformer.proj_out = live
     worker._swap_lane_head(model, base, "6K")
     assert model.transformer.proj_out is merged
+
+
+def _args_generator(source_args):
+    """A Generator whose Hydra template is `source_args` (a fresh copy per request)."""
+    generator = _generator({})
+    generator._fresh_config = lambda name, reuse: types.SimpleNamespace(**source_args)
+    generator.ContextType = types.SimpleNamespace(MAP="map", SV="sv", TIMING="timing", NONE="none")
+    generator.inference = types.SimpleNamespace(compile_args=lambda args, verbose=False: None)
+    return generator
+
+
+SONG = {"audio": "a.wav", "out": "out", "keycount": 4, "difficulty": 2.5, "seed": 1}
+
+
+def test_a_long_song_is_decoded_in_segments_only_where_the_card_and_source_have_room(monkeypatch):
+    """gpuSegments reaches the fork (acde19c's grg_macro_batch) on a CUDA card of
+    gpuSegmentsMinGiB or more in fp16, or in bf16 where the card has it; fp32, the CPU, a smaller
+    card and a source without the argument decode in one stretch as before."""
+    monkeypatch.setattr(worker, "_cuda_ready", lambda: True)
+    monkeypatch.setattr(worker, "_cuda_memory_gib", lambda: 6.0)
+    monkeypatch.setattr(worker, "auto_precision", lambda device="auto": "fp16")
+    generator = _args_generator({"precision": "bf16", "grg_macro_batch": 1})
+    ask = {**SONG, "gpuSegments": 4, "gpuSegmentsMinGiB": 5.5}
+    assert generator.args_for(ask).grg_macro_batch == 4
+    assert generator.args_for({**ask, "gpuSegments": 2}).grg_macro_batch == 2
+    assert generator.args_for(SONG).grg_macro_batch == 1
+    assert generator.args_for({**ask, "gpuSegments": 8}).grg_macro_batch == 1
+    assert generator.args_for({**ask, "precision": "fp32"}).grg_macro_batch == 1
+    assert generator.args_for({**ask, "device": "cpu"}).grg_macro_batch == 1
+    monkeypatch.setattr(worker, "_cuda_memory_gib", lambda: 4.0)
+    assert generator.args_for(ask).grg_macro_batch == 1
+    monkeypatch.setattr(worker, "_cuda_memory_gib", lambda: 12.0)
+    # Ampere's auto stays Mapperatorinator's bf16; Pascal's bf16 would run as fp32
+    monkeypatch.setattr(worker, "auto_precision", lambda device="auto": "bf16")
+    assert generator.args_for(ask).grg_macro_batch == 4
+    monkeypatch.setattr(worker, "auto_precision", lambda device="auto": "fp32")
+    assert generator.args_for(ask).grg_macro_batch == 1
+    monkeypatch.setattr(worker, "_cuda_ready", lambda: False)
+    assert generator.args_for({**ask, "precision": "fp16"}).grg_macro_batch == 1
+    assert not hasattr(_args_generator({"precision": "bf16"}).args_for(ask), "grg_macro_batch")
+
+
+def test_the_guarded_encoder_follows_the_request_unless_the_developer_set_it(monkeypatch):
+    generator = _args_generator({"precision": "fp16"})
+    monkeypatch.setattr(worker, "_GUARD_ENV", None)
+    monkeypatch.delenv("GRG_GUARDED_FP16", raising=False)
+    generator.args_for(SONG)
+    assert "GRG_GUARDED_FP16" not in worker.os.environ
+    generator.args_for({**SONG, "gpuGuardedEncoder": True})
+    assert worker.os.environ["GRG_GUARDED_FP16"] == "1"
+    generator.args_for({**SONG, "gpuGuardedEncoder": False})
+    assert worker.os.environ["GRG_GUARDED_FP16"] == "0"
+    monkeypatch.setattr(worker, "_GUARD_ENV", "1")
+    monkeypatch.setenv("GRG_GUARDED_FP16", "1")
+    generator.args_for({**SONG, "gpuGuardedEncoder": False})
+    assert worker.os.environ["GRG_GUARDED_FP16"] == "1"
+
+
+def test_segments_that_run_out_of_gpu_memory_are_made_again_in_one_stretch(monkeypatch):
+    class OutOfMemoryError(RuntimeError):
+        pass
+
+    asked, released = [], []
+
+    def make(req):
+        asked.append(req.get("gpuSegments"))
+        if req.get("gpuSegments", 1) > 1:
+            raise OutOfMemoryError("CUDA out of memory. Tried to allocate 64.00 MiB")
+        return {"osu": "x.osu", "precision": "fp16"}
+
+    model = object()
+    generator = _generator({("v32",): (model, "tok")})
+    monkeypatch.setattr(generator, "_generate", make)
+    monkeypatch.setattr(worker, "_release_graphs", released.append)
+    answer = generator.generate({"precision": "fp16", "gpuSegments": 4})
+    assert asked == [4, 1] and released == [model]
+    assert "OutOfMemoryError" in answer["segmentsFallback"]
+    # in one stretch already, or another error: the request's error as before
+    for req, error in (({"gpuSegments": 1}, OutOfMemoryError("CUDA out of memory")),
+                       ({"gpuSegments": 4}, ValueError("bad window"))):
+        monkeypatch.setattr(generator, "_generate", lambda _req, e=error: (_ for _ in ()).throw(e))
+        with pytest.raises(type(error)):
+            generator.generate(req)
+    assert worker.out_of_memory(RuntimeError("CUDA out of memory. Tried to allocate 2.00 GiB"))
+    assert not worker.out_of_memory(RuntimeError("probability tensor contains nan"))
