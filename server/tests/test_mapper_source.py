@@ -205,11 +205,19 @@ def test_cpu_head_switch_declines_nonstandard_packs_and_changed_checkpoint(tmp_p
     _touch(ckpt / "model.safetensors")
     assert tag() != first
     assert worker._lane_source(args, str(tmp_path), False) is None
-    for attr, bad in (("device", "cuda"), ("precision", "fp16"), ("grg_lane_head", False),
+    for attr, bad in (("device", "mps"), ("precision", "fp16"), ("grg_lane_head", False),
                       ("grg_accelerate", False), ("model_path", "local-model")):
         with monkeypatch.context() as m:
             m.setattr(args, attr, bad)
             assert tag() is None
+    # a GPU keeps the backbone in fp32 or fp16 (the head is copied into the live one: _swap_lane_head)
+    with monkeypatch.context() as m:
+        m.setattr(args, "device", "cuda")
+        assert tag() == worker._lane_source(args, str(tmp_path), True) and tag()
+        m.setattr(args, "precision", "fp16")
+        assert tag()
+        m.setattr(args, "precision", "bf16")
+        assert tag() is None
     keys["encoder.weight"] = 1
     assert tag() is None
     del keys["encoder.weight"]

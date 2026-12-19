@@ -87,15 +87,22 @@ def stars_for(level: float, table: list[list[float]]) -> float:
     return pts[-1][1]
 
 
-CPU_LAYOUT_VERSION = 2
+LAYOUT_FIT_VERSION = 2
+CPU_LAYOUT_VERSION = LAYOUT_FIT_VERSION  # its name while only the CPU used it
 
 
-def cpu_layout_fit(cfg: dict[str, Any]) -> bool:
-    """Only use a second lane layout before a CPU retry with musicality v2."""
-    if not (cfg.get("_cpu") and cfg.get("accelerate") and not cfg.get("parallel")):
+def layout_fit(cfg: dict[str, Any]) -> bool:
+    """Before a retry, the same draw's second lane layout (musicality v2's neutral beam) for a chart
+    one level outside its tier, and the valid trims of earlier draws kept for the last resort
+    (Mapper._fitted). The CPU's since 153bb13; a GPU's too: a GPU decode is still tens of seconds a
+    song (docs/MAPPER_GPU_SPEED.md), the layout a moment of the server's CPU. Part of the chart id."""
+    if not (cfg.get("accelerate") and not cfg.get("parallel")):
         return False
     mus = musicality_settings(cfg)
     return bool(mus and int(mus["version"]) >= 2 and float(mus["patternWeight"]) > 0)
+
+
+cpu_layout_fit = layout_fit  # the name earlier builds and tests use
 
 
 def calibrated_anchors(cfg: dict[str, Any], key_mode: str) -> list[list[float]]:
@@ -170,8 +177,8 @@ def settings_tag(cfg: dict[str, Any]) -> str:
     if cfg.get("accelerate"):
         payload["accelerate"] = ACCELERATION_VERSION
         payload["density"] = density_tag()
-        if cpu_layout_fit(cfg):
-            payload["laneFit"] = CPU_LAYOUT_VERSION
+        if layout_fit(cfg):
+            payload["laneFit"] = LAYOUT_FIT_VERSION
         model = cfg.get("model", "v32")
         if model == "v32":
             # Keep the previous tag on GPU and on configurations that bypass
@@ -246,8 +253,8 @@ def chart_id(analysis: dict[str, Any], key_mode: str, difficulty: str, level: in
     if cfg.get("accelerate"):
         payload["accelerate"] = ACCELERATION_VERSION
         payload["density"] = density_tag(key_mode)
-        if cpu_layout_fit(cfg):
-            payload["laneFit"] = CPU_LAYOUT_VERSION
+        if layout_fit(cfg):
+            payload["laneFit"] = LAYOUT_FIT_VERSION
     lora, conditions = lora_of(key_mode, cfg), conditions_of(key_mode, cfg)
     if lora:
         payload["lora"] = lora["tag"]

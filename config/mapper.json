@@ -99,7 +99,7 @@
     "maxStars": 10.0
   },
   "runtime": {
-    "localSourceCommit": "ad003498dbb3b1eaba8cfc37be0fcae9ef79f06a",
+    "localSourceCommit": "e2da91fe5ac02e71cf4224dd7faa7889741436a4",
     "python": "3.11",
     "uv": {
       "version": "0.11.32",

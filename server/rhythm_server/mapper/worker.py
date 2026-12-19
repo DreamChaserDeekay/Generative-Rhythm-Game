@@ -69,6 +69,8 @@ def check() -> dict:
             info["bf16"] = bool(torch.cuda.is_bf16_supported(including_emulation=False))
         except TypeError:
             info["bf16"] = bool(torch.cuda.is_bf16_supported())
+    # what "auto" runs as here (auto_precision: fp16 on Volta and Turing)
+    info["autoPrecision"] = auto_precision()
     import inference  # every module a generation needs imports
 
     info["inference"] = inference.__name__
@@ -112,6 +114,46 @@ def _patch_precompute(server_module, processor_module, dtype) -> None:
     _PRECOMPUTE_PATCHED = True
 
 
+#: the encoder side's modules besides the encoder: the conditioning embedders and the input projection
+ENCODER_PARTS = ("style_embedder", "difficulty_embedder", "mapper_embedder", "song_pos_embedder", "encoder_embedder")
+
+
+def _encoder_moved():
+    from torch import nn
+
+    class EncoderMoved(nn.Module):
+        """Where a fp16 model's encoder was before encoder_fp32 took it: no weights (so the model's
+        dtype, its first floating parameter's, stays the decoder's fp16), and an error if anything
+        runs it in place of the fp32 stand-in."""
+
+        def forward(self, *args, **kwargs):
+            raise RuntimeError("encoder_fp32: the encoder runs through its fp32 stand-in")
+
+    return EncoderMoved()
+
+
+def encoder_to_fp32(model) -> tuple[object, dict]:
+    """The encoder side of a fp16 model turned to fp32 in place, not copied (encoder_fp32):
+
+    the encoder leaves the model's module tree (Hugging Face's model.dtype is its first floating
+    parameter's, the encoder's: fp32 there would turn the decoder's caches, CUDA graphs and inputs
+    fp32 too) and is returned; the embedders and the input projection, registered after the
+    backbone, are turned fp32 where they are. On a 6 GB GPU this is the fp16 copy of the encoder
+    (and its embedders) that a deepcopy kept resident for nothing: a whisper-small encoder per model,
+    the timing pass's and the notes'. The values are the fp16 weights' exactly, as the copy's were."""
+    from torch import nn
+
+    backbone = model.transformer.model
+    encoder32 = backbone.encoder.float().eval()
+    backbone.encoder = _encoder_moved()
+    parts = {}
+    for name in ENCODER_PARTS:
+        module = getattr(model, name, None)
+        if isinstance(module, nn.Module):
+            parts[name] = module.float().eval()
+    return encoder32, parts
+
+
 def encoder_fp32(model) -> None:
     """A fp16 model's encoder side in fp32; the decoder stays fp16.
 
@@ -125,11 +167,10 @@ def encoder_fp32(model) -> None:
 
     Two paths run the encoder, both covered: the sequential loop's precompute (osuT5's
     server.precompute_encoder_outputs, routed through a fp32 stand-in of the model) and HF generate's
-    model.get_encoder() (parallel mode; replaced on the instance by an encoder made of the fp32 copies
-    whose hidden states are cast to fp16).
+    model.get_encoder() (parallel mode; replaced on the instance by an encoder made of the fp32
+    modules whose hidden states are cast to fp16). The fp32 modules are the model's own, turned in
+    place (encoder_to_fp32): no second copy stays on the GPU.
     """
-    import copy
-
     import torch
     from torch import nn
     from osuT5.osuT5.inference import processor as processor_module
@@ -137,12 +178,10 @@ def encoder_fp32(model) -> None:
 
     if model.dtype != torch.float16 or id(model) in _ENCODERS32:
         return
-    encoder32 = copy.deepcopy(model.transformer.model.encoder).float().eval()
-    parts = {}
-    for name in ("style_embedder", "difficulty_embedder", "mapper_embedder", "song_pos_embedder", "encoder_embedder"):
-        module = getattr(model, name, None)
-        if isinstance(module, nn.Module):
-            parts[name] = copy.deepcopy(module).float().eval()
+    encoder32, parts = encoder_to_fp32(model)
+    # the encoder's weights, for the GRG fork's encoder cache key (encoder_cache._inputs); not a
+    # registered submodule (it would count in model.dtype and model.parameters())
+    object.__setattr__(model, "_grg_encoder32", encoder32)
     _ENCODERS32[id(model)] = encoder_shadow(model, encoder32, parts, torch.float32)
     _patch_precompute(server_module, processor_module, torch.float16)
 
@@ -260,10 +299,13 @@ def _check_lane_checkpoint(args, metadata, checkpoint, subfolder) -> None:
 
 
 def _lane_source(args, source: str, auto_select: bool) -> tuple | None:
-    """Only the local, single-output GRG pack can keep the CPU backbone in memory."""
+    """Only the local, single-output GRG pack can keep the backbone in memory: the CPU's in fp32, a
+    GPU's in fp32 or fp16 (the swap copies into the live head there: _swap_lane_head)."""
+    device = str(args.device)
     if not (auto_select and getattr(args, "grg_lane_head", False) and getattr(args, "grg_accelerate", False)
-            and args.gamemode == 3 and str(args.device) == "cpu" and args.precision == "fp32"
-            and args.model_path in _BACKBONES):
+            and args.gamemode == 3 and args.model_path in _BACKBONES
+            and ((device == "cpu" and args.precision == "fp32")
+                 or (device.startswith("cuda") and args.precision in ("fp32", "fp16")))):
         return None
     checkpoint = Path(source) / "gamemode=3"
     folder = Path(args.lora_path)
@@ -299,6 +341,26 @@ def _lane_projection(base, folder: str):
     return merged.transformer.proj_out.eval()
 
 
+def _swap_lane_head(model, base, folder: str) -> None:
+    """Another key count's lane head on a loaded model. The CPU worker makes a fresh decoder every
+    window, so the head is simply replaced. A GPU's CUDA graphs (the GRG fork's compiled_decode)
+    hold the head's weight by its device address: the merged head is copied into that same storage,
+    so the graphs and their static caches stay and replay with the new head. Both merge the same
+    adapter onto the same untouched base head (_lane_projection): the same weights, bit for bit, as
+    loading the model with the adapter."""
+    merged = _lane_projection(base, folder)
+    live = model.transformer.proj_out
+    if (getattr(getattr(model, "device", None), "type", None) == "cuda" and live is not base
+            and live.weight.shape == merged.weight.shape
+            and live.weight.dtype == merged.weight.dtype and getattr(live, "bias", None) is None):
+        import torch
+
+        with torch.no_grad():
+            live.weight.copy_(merged.weight)
+        return
+    model.transformer.proj_out = merged
+
+
 def _files_signature(folder: Path) -> tuple:
     """The adapter's two files as they are (size and modification time): a replaced file differs."""
     out = []
@@ -321,6 +383,20 @@ def _profiling() -> bool:
     return os.environ.get("GRG_PROFILE") == "1"
 
 
+def _memory_mark(stage: str) -> None:
+    """GRG_PROFILE: the GPU's memory after a stage, as the driver sees it (every process, the CUDA
+    context, the libraries' own allocations) next to PyTorch's reserved pool."""
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            free, total = torch.cuda.mem_get_info()
+            _STAGES[f"{stage}DeviceUsedMB"] = round((total - free) / 2**20)
+            _STAGES[f"{stage}ReservedMB"] = round(torch.cuda.memory_reserved() / 2**20)
+    except Exception:
+        pass
+
+
 def _sync() -> None:
     try:
         import torch
@@ -331,28 +407,39 @@ def _sync() -> None:
         pass
 
 
+#: called with the timing pass's model once that pass is done (Generator.generate sets it for a
+#: request: the model leaves the GPU before the notes' pass, see Generator._park)
+_AFTER_TIMING = None
+
+
 def _timed(name: str, fn):
     def wrapper(self, *args, **kwargs):
-        if not _profiling():
-            return fn(self, *args, **kwargs)
         stage = name
         if name == "decode":
             # the timing pass asks for TIMING alone; the notes' pass for MAP (and SV)
             contexts = kwargs.get("out_context") or []
             stage = "timingPass" if [getattr(c, "value", c) for c in contexts] == ["timing"] else "mapPass"
-        _sync()
+        profiling = _profiling()
+        if profiling:
+            _sync()
         t = time.perf_counter()
         try:
-            return fn(self, *args, **kwargs)
+            result = fn(self, *args, **kwargs)
         finally:
-            _sync()
-            _STAGES[stage] = _STAGES.get(stage, 0.0) + time.perf_counter() - t
+            if profiling:
+                _sync()
+                _STAGES[stage] = _STAGES.get(stage, 0.0) + time.perf_counter() - t
+                _memory_mark(stage)
+        if stage == "timingPass" and _AFTER_TIMING is not None:
+            _AFTER_TIMING(getattr(self, "model", None))
+        return result
     return wrapper
 
 
 def _patch_stages(inference) -> None:
     """Times Mapperatorinator's passes (Processor.generate: the timing pass and the notes' pass)
-    and its postprocessing, once per process; a no-op unless GRG_PROFILE=1 at call time."""
+    and its postprocessing when GRG_PROFILE=1 at call time, and calls _AFTER_TIMING once a timing
+    pass is done; once per process."""
     global _STAGES_PATCHED
     if _STAGES_PATCHED:
         return
@@ -362,6 +449,12 @@ def _patch_stages(inference) -> None:
     _STAGES_PATCHED = True
 
 
+def non_finite(error: BaseException) -> bool:
+    """A decode stopped on a NaN sampling distribution: the GRG fork's NonFiniteLogits, or
+    torch.multinomial's own refusal (the stock generate loop)."""
+    return type(error).__name__ == "NonFiniteLogits" or "probability tensor contains" in str(error)
+
+
 def _cuda_ready() -> bool:
     try:
         import torch
@@ -369,6 +462,31 @@ def _cuda_ready() -> bool:
         return bool(torch.cuda.is_available())
     except Exception:
         return False
+
+
+def auto_precision(device: str = "auto") -> str:
+    """What precision "auto" is on this machine. Mapperatorinator's own auto is bf16, fp32 where the
+    GPU has no native bf16. On Volta and Turing (compute capability 7: RTX 20xx, GTX 16xx) fp16 runs
+    at twice fp32's rate or more, and with the encoder in fp32 (encoder_fp32) and a decode that
+    fails on a NaN made again in fp32 (Generator.generate) it is "auto" there: on an RTX 2060 the same
+    requests took 32% less time and 27% less GPU memory than fp32, at the same quality (10 songs,
+    docs/MAPPER_GPU_SPEED.md). Pascal and older run fp16 slowly and stay fp32."""
+    if device not in ("auto", "cuda") and not device.startswith("cuda:"):
+        return "fp32"
+    try:
+        import torch
+
+        if not torch.cuda.is_available():
+            return "fp32"
+        try:
+            bf16 = torch.cuda.is_bf16_supported(including_emulation=False)
+        except TypeError:
+            bf16 = torch.cuda.is_bf16_supported()
+        if bf16:
+            return "bf16"
+        return "fp16" if torch.cuda.get_device_capability(0)[0] == 7 else "fp32"
+    except Exception:
+        return "fp32"
 
 
 def _decoder_profile(reset: bool = False) -> dict:
@@ -385,6 +503,18 @@ def _decoder_profile(reset: bool = False) -> dict:
         stats.clear()
         return {}
     return {k: round(v, 3) if isinstance(v, float) else v for k, v in stats.items()}
+
+
+def _move(model, device) -> None:
+    """A model, its encoder_fp32 stand-in's fp32 encoder (not in the model's module tree) and the
+    stand-in's device, to `device`; exact copies of the weights either way."""
+    model.to(device)
+    encoder32 = getattr(model, "_grg_encoder32", None)
+    if encoder32 is not None:
+        encoder32.to(device)
+    shadow = _ENCODERS32.get(id(model))
+    if shadow is not None:
+        shadow.device = model.device
 
 
 def _release_graphs(model) -> None:
@@ -479,6 +609,8 @@ class Generator:
         args.device = str(req.get("device") or "auto")
         if req.get("precision") not in (None, "", "auto"):
             args.precision = str(req["precision"])
+        elif auto_precision(args.device) == "fp16":
+            args.precision = "fp16"
         if req.get("temperature") is not None:
             args.temperature = float(req["temperature"])
         # the model's other conditions (docs/MAPPER_LORA.md): the app sets none by default
@@ -536,8 +668,7 @@ class Generator:
                 old, revision, base = previous
                 if old[:6] == key[:6] and revision == lane and old in self.models:
                     model, tokenizer = self.models[old]
-                    # The serial CPU worker creates a fresh decoder for every window.
-                    model.transformer.proj_out = _lane_projection(base, lora_path)
+                    _swap_lane_head(model, base, lora_path)
                     self.models[key] = self.models.pop(old)
                     self._lane_base = key, lane, base
                     args.grg_stats["laneHeadReused"] = True
@@ -571,7 +702,32 @@ class Generator:
             if args.precision == "fp16" and str(args.device).startswith("cuda"):
                 encoder_fp32(model)
             self.models[key] = (model, tokenizer)
+        model = self.models[key][0]
+        if str(args.device).startswith("cuda") and model.device.type == "cpu":
+            # parked after an earlier timing pass (_park): back to the GPU, a copy of what it was
+            _move(model, args.device)
+            if isinstance(getattr(args, "grg_stats", None), dict):
+                args.grg_stats["timingModelRestored"] = True
         return self.models[key]
+
+    def _park(self, model) -> None:
+        """The timing pass's model leaves the GPU once its pass is done: its CUDA graphs and their
+        static caches are let go and its weights wait in RAM, so the notes' pass (and the timing
+        model's next song) never holds both models, their encoders and both sets of graphs on a
+        6 GB card. Moving it back is a copy of its weights (_model); GRG_KEEP_TIMING_MODEL=1 keeps
+        it on the GPU as before."""
+        if model is None or getattr(model, "device", None) is None or model.device.type != "cuda":
+            return
+        if not any(entry[0] is model and key[5] is False for key, entry in self.models.items()):
+            return  # only the separate timing model: a model that also makes the notes stays
+        _release_graphs(model)
+        _move(model, "cpu")
+        try:
+            import torch
+
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
 
     def _lora_fits(self, args, auto_select: bool, source: str) -> None:
         """Mapperatorinator skips, with a printed line only, an adapter whose metadata names other
@@ -590,6 +746,22 @@ class Generator:
             _check_lane_checkpoint(args, metadata, ckpt, subfolder)
 
     def generate(self, req: dict) -> dict:
+        try:
+            return self._generate(req)
+        except Exception as e:
+            precision = req.get("precision") or "auto"
+            if precision == "auto":
+                precision = auto_precision(str(req.get("device") or "auto"))
+            if not (non_finite(e) and precision == "fp16" and _cuda_ready() and not req.get("_fallback")):
+                raise
+            # fp16's range ran out in the decoder (the encoder is fp32 already): the same request
+            # in fp32, slower and in more memory, rather than no chart
+            traceback.print_exc()
+            answer = self._generate({**req, "precision": "fp32", "_fallback": True})
+            answer["precisionFallback"] = {"from": "fp16", "reason": f"{type(e).__name__}: {e}"[:300]}
+            return answer
+
+    def _generate(self, req: dict) -> dict:
         t0 = time.time()
         profiling = _profiling()
         cuda = _cuda_ready()
@@ -620,6 +792,8 @@ class Generator:
         timing_model = timing_tokenizer = None
         if self.inference.should_load_separate_timing_model(args):
             timing_model, timing_tokenizer = self._model(args, False, lora=False)
+        global _AFTER_TIMING
+        _AFTER_TIMING = self._park if timing_model is not None and os.getenv("GRG_KEEP_TIMING_MODEL") != "1" else None
         if profiling:
             _sync()
             _STAGES["load"] = time.perf_counter() - loading
@@ -629,10 +803,13 @@ class Generator:
         from accelerate.utils import set_seed
 
         set_seed(args.seed)
-        _, path = self.inference.generate(
-            args, generation_config=generation_config, beatmap_config=beatmap_config, model=model, tokenizer=tokenizer,
-            timing_model=timing_model, timing_tokenizer=timing_tokenizer, verbose=False,
-        )
+        try:
+            _, path = self.inference.generate(
+                args, generation_config=generation_config, beatmap_config=beatmap_config, model=model, tokenizer=tokenizer,
+                timing_model=timing_model, timing_tokenizer=timing_tokenizer, verbose=False,
+            )
+        finally:
+            _AFTER_TIMING = None
         try:
             import torch
 

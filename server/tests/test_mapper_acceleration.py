@@ -352,9 +352,11 @@ def test_cpu_lane_fit_uses_same_draw_before_requesting_more_notes(monkeypatch):
     assert gen["fit"]["laneFit"] == {"level": 11, "rating": 11.27}
     assert gen["fit"]["tries"] == [{"stars": 3.29, "level": 10, "rating": 10.85}]
     assert charts.cpu_layout_fit(cfg)
-    for overrides in (dict(_cpu=False), dict(accelerate=False), dict(parallel=True),
+    # a GPU's retries are decodes too (docs/MAPPER_GPU_SPEED.md)
+    assert charts.layout_fit({**cfg, "_cpu": False})
+    for overrides in (dict(accelerate=False), dict(parallel=True),
                       dict(musicality={"patternWeight": 0}), dict(musicality={"enabled": False})):
-        assert not charts.cpu_layout_fit({**cfg, **overrides})
+        assert not charts.layout_fit({**cfg, **overrides})
 
 
 @pytest.mark.parametrize("invalid", ["hold", "range", "exception"])

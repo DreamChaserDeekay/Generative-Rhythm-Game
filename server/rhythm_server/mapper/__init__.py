@@ -243,7 +243,7 @@ class Mapper:
                     if fit.light_trim(current["notes"], candidate["notes"]):
                         accepted = candidate, text
                         break
-                    if charts.cpu_layout_fit(cfg):
+                    if charts.layout_fit(cfg):
                         trims[len(made) - 1] = candidate
             mini = cfg.get("model") == "v32-mini" and bool(charts.calibrated_anchors(cfg, key_mode))
             nxt = fit.retry_stars(tries, goal, rule, charts.stars_table(cfg, key_mode),
@@ -262,7 +262,7 @@ class Mapper:
             # Before paying for another neural decode, try the neutral beam once
             # on the same events. Never replace the normal retry on a failed fit.
             if (not layout_checked and current["meta"]["level"] in (window.lo - 1, window.hi + 1)
-                    and charts.cpu_layout_fit(cfg) and current["meta"].get("generator", {}).get("musicality")):
+                    and charts.layout_fit(cfg) and current["meta"].get("generator", {}).get("musicality")):
                 layout_checked = True
                 try:
                     candidate = again(text, ans, at, neutral_layout=True)

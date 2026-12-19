@@ -1809,13 +1809,19 @@ function MapperPanel({
   );
 }
 
-/** What precision "자동" comes to on the installed runtime's device (Mapperatorinator picks bf16, or fp32 where the GPU has no native bf16); null before the install. */
+/**
+ * What precision "자동" comes to on the installed runtime's device (the worker's auto_precision): bf16 where the GPU has it
+ * natively, fp16 on Volta and Turing (compute capability 7, no bf16: RTX 20xx, GTX 16xx), else fp32; null before the install.
+ */
 export function autoPrecision(status: MapperStatus): string | null {
   const rt = status.runtime;
   if (!rt) return null;
   if (rt.device !== 'cuda') return 'fp32';
+  if (rt.autoPrecision) return rt.autoPrecision;
   const bf16 = rt.bf16 ?? (rt.capability ? rt.capability[0] >= 8 : null);
-  return bf16 === null ? null : bf16 ? 'bf16' : 'fp32';
+  if (bf16 === null) return null;
+  if (bf16) return 'bf16';
+  return rt.capability?.[0] === 7 ? 'fp16' : 'fp32';
 }
 
 /**

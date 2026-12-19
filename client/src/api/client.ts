@@ -187,6 +187,8 @@ export interface MapperStatus {
     capability?: [number, number] | null;
     /** Whether the GPU runs bf16 natively (what precision "auto" means on it); absent in older installs. */
     bf16?: boolean | null;
+    /** What precision "auto" runs as on it (bf16, fp16 on Volta and Turing, fp32); absent in older installs. */
+    autoPrecision?: 'bf16' | 'fp16' | 'fp32' | null;
     torch?: string;
     model?: string;
   };
