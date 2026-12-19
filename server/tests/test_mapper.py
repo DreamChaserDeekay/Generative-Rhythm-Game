@@ -268,12 +268,17 @@ def test_the_settings_screen_settings_are_kept_and_make_other_charts(mapped: Tes
     sid = mapped.post("/api/songs/demo", json={"bpm": 128, "bars": 12, "seed": 2}).json()["song"]["id"]
     req = {"keyMode": "6K", "difficulty": "EXPERT", "brief": True}
     old = mapped.post(f"/api/songs/{sid}/charts", json=req).json()["meta"]
-    r = mapped.put("/api/mapper/settings", json={"starsScale": 1.25, "holdNoteRatio": 0.3, "precision": "fp16"})
-    assert r.status_code == 200 and r.json()["settings"] == {**before["settings"], "starsScale": 1.25, "holdNoteRatio": 0.3, "precision": "fp16"}
+    r = mapped.put("/api/mapper/settings", json={"starsScale": 1.25, "precision": "fp16"})
+    assert r.status_code == 200 and r.json()["settings"] == {**before["settings"], "starsScale": 1.25, "precision": "fp16"}
     assert json.loads(rt.settings_path().read_text(encoding="utf-8"))["starsScale"] == 1.25  # kept in the runtime folder
     new = mapped.post(f"/api/songs/{sid}/charts", json=req).json()["meta"]
     assert new["chartId"] != old["chartId"] and new["generator"]["stars"] == round(old["generator"]["stars"] * 1.25, 2)
     assert mapped.get("/api/health").json()["generator"] != tag  # the song select drops its old briefs
+    # a hold ratio of one's own makes other charts too (and leaves the calibrated anchors: charts.calibrated_anchors)
+    r = mapped.put("/api/mapper/settings", json={"holdNoteRatio": 0.3})
+    assert r.json()["settings"] == {**before["settings"], "starsScale": 1.25, "holdNoteRatio": 0.3, "precision": "fp16"}
+    held = mapped.post(f"/api/songs/{sid}/charts", json=req).json()["meta"]
+    assert held["chartId"] not in (old["chartId"], new["chartId"])
     for bad in ({"model": "v99"}, {"starsScale": 9}, {"nope": 1}, {"lookback": 0.6, "lookahead": 0.4}):
         assert mapped.put("/api/mapper/settings", json=bad).status_code == 400
     # settings of earlier builds (the old generator's switch, the app's beats) are taken and ignored

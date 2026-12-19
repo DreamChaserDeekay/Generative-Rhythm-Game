@@ -115,12 +115,15 @@ def calibrated_anchors(cfg: dict[str, Any], key_mode: str) -> list[list[float]]:
     mode = f"{len(columns(key_mode))}K"
     model = cfg.get("model", "v32")
     if model == "v32" and (
-        not cfg.get("_cpu") or not cfg.get("hitsounds", True)
+        not cfg.get("hitsounds", True)
         or cfg.get("holdNoteRatio") is not None or cfg.get("temperature") is not None
         or cfg.get("lookback", .5) != .5 or cfg.get("lookahead", .4) != .4
     ):
         return []
-    anchors = (cfg.get("acceleratedStars") or {}).get(model, {})
+    # v32's anchors were measured per device: the CPU worker's under "v32", a CUDA worker's
+    # (its fp16 and fp32 alike) under "v32@cuda"
+    stars = cfg.get("acceleratedStars") or {}
+    anchors = stars.get(model, {}) if model != "v32" or cfg.get("_cpu") else stars.get("v32@cuda", {})
     # FX holds and taps change the measured level. An explicit [] keeps the
     # original curve for this variant even when the key count has a new fit.
     return anchors.get(key_mode, anchors.get(mode, []))
@@ -181,8 +184,9 @@ def settings_tag(cfg: dict[str, Any]) -> str:
             payload["laneFit"] = LAYOUT_FIT_VERSION
         model = cfg.get("model", "v32")
         if model == "v32":
-            # Keep the previous tag on GPU and on configurations that bypass
-            # CPU calibration. The selection screen caches briefs under this tag.
+            # The anchors of the worker's device (calibrated_anchors); configurations
+            # that bypass calibration keep the previous tag. The selection screen
+            # caches briefs under this tag.
             payload["acceleratedStars"] = {
                 mode: anchors for mode in ("4K", "4K+FX", "5K", "6K", "6K+FX", "8K")
                 if (anchors := calibrated_anchors(cfg, mode))

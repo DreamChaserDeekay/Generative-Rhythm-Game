@@ -75,11 +75,16 @@
     "6K": [[1.0, 0.8], [3.5, 1.61], [8.5, 2.55], [13.0, 3.16], [17.0, 4.52], [20.0, 6.7], [21.0, 7.5]],
     "8K": [[1.0, 0.8], [3.5, 1.65], [8.5, 2.51], [13.0, 3.46], [17.0, 4.43], [20.0, 6.09], [21.0, 8.39]]
   },
-  "_acceleratedStars": "v32 CPU 6K uses two measured anchors under stock generation settings; 6K+FX keeps the original curve. v32-mini was calibrated around NORMAL and HARD on 8 songs with 4 additional 5K/8K NORMAL checks. Other rating anchors still come from starsForLevelByMode. Leave acceleration off for the original curves.",
+  "_acceleratedStars": "v32 CPU 6K uses two measured anchors under stock generation settings; 6K+FX keeps the original curve. v32@cuda is v32 on a CUDA worker (fp16 or fp32): NORMAL, HARD and EXPERT anchors at the middle of the half-star class v32 reads the stars as, from 42 full-song charts on an RTX 2060 (2 songs per key count and tier; the original curve overshot those tiers by about a tier); 4K+FX and 6K+FX use their key count's anchors, 8K, 5K NORMAL, EASY and ELITE already came out in their tiers at the first request and keep the original curve (docs/MAPPER_GPU_SPEED.md, G2). v32-mini was calibrated around NORMAL and HARD on 8 songs with 4 additional 5K/8K NORMAL checks. Other rating anchors still come from starsForLevelByMode. Leave acceleration off for the original curves.",
   "acceleratedStars": {
     "v32": {
       "6K": [[8.5, 2.23], [13.0, 2.71]],
       "6K+FX": []
+    },
+    "v32@cuda": {
+      "4K": [[8.5, 1.75], [13.0, 2.25], [17.0, 3.25]],
+      "5K": [[13.0, 2.75], [17.0, 3.25]],
+      "6K": [[8.5, 2.25], [13.0, 2.75], [17.0, 3.25]]
     },
     "v32-mini": {
       "4K": [[8.5, 1.97], [13.0, 2.56]],

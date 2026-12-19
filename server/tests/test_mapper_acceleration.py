@@ -82,10 +82,11 @@ def test_calibration_only_applies_to_measured_checkpoint_and_modes():
     assert charts.stars_of(8.5, cfg, "8K") == 2.10
     assert charts.stars_of(13., dict(cfg, starsScale=1.5), "4K") == 3.84
     for mode in DENSITY:
-        table = charts.stars_table(cfg, mode)
-        assert all(r < s and u < v for (r, u), (s, v) in zip(table, table[1:]))
+        for c in (cfg, dict(cfg, model="v32", _cpu=False), dict(cfg, model="v32", _cpu=True)):
+            table = charts.stars_table(c, mode)
+            assert all(r < s and u < v for (r, u), (s, v) in zip(table, table[1:]))
         assert len(DENSITY[mode]) == 20 and list(DENSITY[mode]) == sorted(DENSITY[mode])
-    for case in (dict(model="v32"), dict(accelerate=False), dict(_lora={4: {"tag": "new"}}),
+    for case in (dict(model="v32", _cpu=True), dict(accelerate=False), dict(_lora={4: {"tag": "new"}}),
                  dict(conditions={"4K": {"cfgScale": 2.}}), dict(parallel=True)):
         assert charts.stars_of(13., {**cfg, **case}, "4K") == 3.13
     changed = copy.deepcopy(cfg)
@@ -102,21 +103,52 @@ def test_cpu_curve_never_spills_into_fx_conditions_or_custom_weights():
 
     assert stars("6K") == (2.23, 2.71)
     assert stars("6K", _lora={6: {"laneHead": True}}) == stars("6K")
-    assert stars("6K+FX") == stars("6K", _cpu=False) == (2.55, 3.16)
+    assert stars("6K+FX") == stars("6K", accelerate=False) == (2.55, 3.16)
     assert stars("6K", conditions={"6K": {"cfgScale": 2}}) == stars("6K+FX")
     assert stars("6K", _lora={6: {"tag": "custom"}}) == stars("6K+FX")
     assert stars("6K", parallel=True) == stars("6K", accelerate=False) == stars("6K+FX")
     for mode in ("4K", "4K+FX", "5K", "6K+FX", "8K"):
-        assert stars(mode) == stars(mode, _cpu=False)
+        assert stars(mode) == stars(mode, accelerate=False)
     uncalibrated = {**cfg, "acceleratedStars": {}}
     assert charts.settings_tag(cfg) != charts.settings_tag(uncalibrated)
-    for option in (dict(_cpu=False), dict(parallel=True), dict(temperature=.9), dict(holdNoteRatio=0.),
+    for option in (dict(parallel=True), dict(temperature=.9), dict(holdNoteRatio=0.),
                    dict(lookback=.4), dict(lookahead=.2), dict(hitsounds=False)):
         assert stars("6K", **option) == stars("6K+FX")
         assert charts.settings_tag({**cfg, **option}) == charts.settings_tag({**uncalibrated, **option})
     for mode in ("4K", "4K+FX", "5K", "6K", "6K+FX", "8K"):
         ids = [charts.chart_id({}, mode, "HARD", 13, 1, c) for c in (cfg, uncalibrated)]
         assert (ids[0] != ids[1]) == (mode == "6K")
+
+
+def test_cuda_worker_has_its_own_v32_anchors():
+    cfg = dict(runtime.mapper_config(), model="v32", _cpu=False, accelerate=True)
+
+    def stars(mode, levels=(8.5, 13., 17.), **opts):
+        return tuple(charts.stars_of(level, {**cfg, **opts}, mode) for level in levels)
+
+    # NORMAL, HARD and EXPERT at the middle of a half-star class; +FX as its key count
+    assert stars("4K") == stars("4K+FX") == (1.75, 2.25, 3.25)
+    assert stars("5K") == (2.38, 2.75, 3.25)
+    assert stars("6K") == stars("6K+FX") == (2.25, 2.75, 3.25)
+    assert stars("6K", _lora={6: {"laneHead": True}}) == stars("6K")
+    # 8K, EASY and ELITE keep the original curve, and so does the CPU worker's 4K and 5K
+    assert stars("8K") == stars("8K", accelerate=False)
+    for mode in ("4K", "4K+FX", "5K", "6K", "6K+FX", "8K"):
+        assert stars(mode, (3.5, 20.)) == stars(mode, (3.5, 20.), accelerate=False)
+    assert stars("4K", _cpu=True) == stars("4K", accelerate=False)
+    assert stars("6K", (8.5, 13.), _cpu=True) == (2.23, 2.71)
+    # anything that changes what the model makes of the stars goes back to the original curve
+    uncalibrated = {**cfg, "acceleratedStars": {}}
+    for option in (dict(parallel=True), dict(temperature=.9), dict(holdNoteRatio=0.), dict(lookback=.4),
+                   dict(lookahead=.2), dict(hitsounds=False), dict(conditions={"6K": {"cfgScale": 2}}),
+                   dict(_lora={6: {"tag": "custom"}})):
+        assert stars("6K", **option) == stars("6K", accelerate=False)
+    for option in (dict(parallel=True), dict(temperature=.9), dict(holdNoteRatio=0.)):
+        assert charts.settings_tag({**cfg, **option}) == charts.settings_tag({**uncalibrated, **option})
+    # a CUDA worker's charts of the calibrated key counts are other charts than a CPU worker's
+    for mode in ("4K", "4K+FX", "5K", "6K", "6K+FX", "8K"):
+        cuda, cpu = (charts.chart_id({}, mode, "HARD", 13, 1, {**cfg, "_cpu": c}) for c in (False, True))
+        assert (cuda != cpu) == (mode != "8K")
 
 
 def test_refitting_one_curve_updates_only_the_affected_key_counts(monkeypatch):
