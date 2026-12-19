@@ -12,8 +12,8 @@
   "lookahead": 0.4,
   "parallel": false,
   "gpuDecode": {
-    "_comment": "How a CUDA worker of the GRG fork (acde19c and later) decodes the `models` it was measured with, with accelerate on and parallel off (worker.Generator.args_for, docs/MAPPER_GPU_SPEED.md): a song of 90 s or more as `segments` (2-4) stretches decoded side by side, on a card of minMemoryGiB or more in fp16/bf16, and guardedEncoder runs the fp16 encoder under autocast on its fp32 weights (a chunk that turns non-finite made again in fp32). On an RTX 2060 6 GB, 10 songs: the first requests 49% shorter, the same quality, rating and seams; the card's peak 4.9 GB with the desktop. A request that runs out of GPU memory is made again in one stretch. Not part of the chart id (like the precision); an older source decodes as before.",
-    "models": ["v32"],
+    "_comment": "How a CUDA worker of the GRG fork (acde19c and later) decodes the `models` it was measured with, with accelerate on and parallel off (worker.Generator.args_for, docs/MAPPER_GPU_SPEED.md): a song of 90 s or more as `segments` (2-4) stretches decoded side by side, on a card of minMemoryGiB or more in fp16/bf16, and guardedEncoder runs the fp16 encoder under autocast on its fp32 weights (a chunk that turns non-finite made again in fp32). On an RTX 2060 6 GB, 10 full songs: v32's first requests 49% shorter and v32-mini's 50%, each at the same quality, rating and seams; the card's peak 4.9 GB with the desktop (v32). A request that runs out of GPU memory is made again in one stretch. Not part of the chart id (like the precision); an older source decodes as before.",
+    "models": ["v32", "v32-mini"],
     "segments": 4,
     "minMemoryGiB": 5.5,
     "guardedEncoder": true
