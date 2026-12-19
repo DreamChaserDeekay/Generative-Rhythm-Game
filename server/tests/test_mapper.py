@@ -971,3 +971,17 @@ def test_the_models_other_conditions_reach_the_worker_and_make_other_charts() ->
     assert charts.settings_tag(cond) != charts.settings_tag(cfg)
     # with neither an adapter nor a condition the ids are what they were before there were any
     assert charts.settings_tag(cfg) == charts.settings_tag({k: v for k, v in cfg.items() if k not in ("lora", "conditions")})
+
+
+def test_a_found_timing_that_starts_with_a_short_bar_keeps_its_meter() -> None:
+    """Red lines half a beat apart at the start of a timing the model found make a first measure of
+    0.5 beats; the bar is the first whole measure's (R03 of docs/MAPPER_GPU_SPEED.md divided by 0)."""
+    from rhythm_server.mapper.steady import timing_of
+
+    timing = timing_of([(0.0, 500.0, 4), (250.0, 500.0, 4), (4250.0, 500.0, 3)])
+    assert timing["meter"][0]["beatsPerMeasure"] == 0.5
+    assert TempoMap(timing).beats_per_bar == 4
+    assert TempoMap({"offsetMs": 0.0, "tempoMap": [{"beat": 0, "bpm": 120}],
+                     "meter": [{"measure": 0, "beatsPerMeasure": 3}]}).beats_per_bar == 3
+    assert TempoMap({"offsetMs": 0.0, "tempoMap": [{"beat": 0, "bpm": 120}],
+                     "meter": [{"measure": 0, "beatsPerMeasure": 0.25}]}).beats_per_bar == 4
