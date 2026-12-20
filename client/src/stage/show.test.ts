@@ -32,6 +32,44 @@ function song(bpm = 120, level: StageLevel = 'standard', seed = 7, reducedFlash 
 const hitsOf = (show: Show, kind: string) => show.hits.filter((h) => h.kind === kind);
 const at = (show: Show, t: number) => sampleShow(show, t, restState());
 
+describe('jacket camera edit', () => {
+  it('uses the actual bars, holds the build target and lands on the wide print', () => {
+    const { show, bar } = song();
+    const verse = show.shots.filter(q => q.t0 >= 4 * bar && q.t0 < 12 * bar);
+    expect(verse.map(q => [q.t0 / bar, q.t1 / bar])).toEqual([[4, 8], [8, 12]]);
+    expect(verse.every(q => q.mode <= 3 && !q.whip && q.transMs === 750)).toBe(true);
+    expect(show.shots.find(q => q.framing === 'build')).toMatchObject({
+      poiFrom: verse[1].poiTo, poiTo: verse[1].poiTo, zoomFrom: 1.7, zoomTo: 2.55,
+    });
+    const first = show.shots.filter(q => q.t0 >= 16 * bar && q.t0 < 24 * bar);
+    expect(first.map(q => q.t0 / bar)).toEqual([16, 18, 20, 22]);
+    expect(first.every(q => q.mode >= 4 && q.mode <= 6 && q.whip && q.transMs === 175)).toBe(true);
+    expect(show.shots.at(-1)).toMatchObject({ framing: 'outro', poiTo: 5, zoomTo: 1.3 });
+  });
+
+  it('varies subjects and lenses without adjacent repeats or back-to-back grades', () => {
+    for (let seed = 0; seed < 20; seed++) {
+      const { show } = song(120, 'standard', seed);
+      const shots = show.shots;
+      for (let i = 1; i < shots.length; i++) {
+        expect(shots[i].mode).not.toBe(shots[i - 1].mode);
+        expect(shots[i].poiFrom).not.toBe(shots[i - 1].poiFrom);
+        expect(shots.slice(i - 1, i + 3).filter(q => q.grade > 0).length).toBeLessThanOrEqual(1);
+        expect(Math.hypot(shots[i].whipDirX, shots[i].whipDirY)).toBeCloseTo(1);
+      }
+    }
+  });
+
+  it('slows a quick two bars, preserves the 2400 ms boundary and softens flash-sensitive cuts', () => {
+    for (const bpm of [200, 240]) {
+      const { show, bar } = song(bpm);
+      const peak = show.shots.filter(q => q.t0 >= 16 * bar && q.t0 < 24 * bar);
+      expect(peak).toHaveLength(bpm === 200 ? 4 : 2);
+    }
+    expect(song(140, 'high', 41, true).show.shots.every(q => !q.whip && q.transMs >= 450 && q.grade <= 0.325)).toBe(true);
+  });
+});
+
 describe('a song’s show', () => {
   it('is the same every time for the same chart, and another song’s is its own', () => {
     expect(song().show).toEqual(song().show);

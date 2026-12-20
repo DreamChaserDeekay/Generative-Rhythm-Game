@@ -118,6 +118,30 @@ export interface BackdropCue {
   variant: number;
 }
 
+/** Indices are also the lens selectors in jacketArt.ts. */
+export const SHOT_MODES = ['tiltShiftDrift', 'lowAnglePlane', 'focusRack', 'parallaxOrbit',
+  'whipMacro', 'dollyParallax', 'curvedWide', 'dutchGrade', 'prismSweep'] as const;
+export type ShotMode = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+export interface ShotCue {
+  t0: number;
+  t1: number;
+  mode: ShotMode;
+  poiFrom: number;
+  poiTo: number;
+  zoomFrom: number;
+  zoomTo: number;
+  tiltX: number;
+  tiltY: number;
+  angleDeg: number;
+  grade: number;
+  transMs: number;
+  whip: boolean;
+  whipDirX: number;
+  whipDirY: number;
+  /** A build levels out. An outro uses drift's timing with a wide, sharp image. */
+  framing?: 'build' | 'outro';
+}
+
 /** A song's own way with the show, from its seed: which backdrop its scenes get, which way it leans first, the order of its drops' hits and its choruses' moves. */
 export interface Theme {
   seed: number;
@@ -136,6 +160,7 @@ export interface Show {
   /** In time order. */
   hits: Hit[];
   backdrops: BackdropCue[];
+  shots: ShotCue[];
   /** The longest a hit takes to pass (ms): how far back a reader looks for the hits still showing. */
   reachMs: number;
   /** The most the view holds for a stretch (not a moment's hit): what the HUD keeps clear of. */
@@ -222,12 +247,116 @@ function shuffled<T>(items: readonly T[], random: () => number): T[] {
   return out;
 }
 
+const LENS_ZOOMS = [[1.8, 2.3], [1.65, 2.05], [1.55, 1.85], [1.7, 2.15],
+  [2.1, 2.65], [1.75, 2.25], [1.4, 1.75], [1.65, 2.1], [1.8, 2.3]];
+
+/** Deal every available view before a repeat, including across a reshuffle. */
+function deck<T extends number>(items: readonly T[], random: () => number) {
+  let left: T[] = [];
+  return (exclude = -1, other = -1): T => {
+    const eligible = (v: T) => v !== exclude && v !== other;
+    let i = left.findIndex(eligible);
+    if (i < 0) {
+      left = shuffled(items, random);
+      i = left.findIndex(eligible);
+    }
+    return left.splice(i, 1)[0];
+  };
+}
+
+/** Cut on actual bar boundaries, including meter and tempo changes. No cover
+ * pixels or playback history are needed to reconstruct this timeline. */
+export function planShots(s: Structure, options: ShowOptions): ShotCue[] {
+  const shots: ShotCue[] = [];
+  if (options.visualProfile === 'classical') return shots;
+  const soft = options.reducedFlash || options.visualProfile === 'jazz_lounge';
+  const random = seeded(options.seed ^ 0x4d564341);
+  const verse = deck([0, 1, 2, 3] as const, random);
+  const first = deck([4, 5, 6] as const, random);
+  const reprise = deck([4, 5, 6, 7, 8] as const, random);
+  const subject = deck([0, 1, 2, 3, 4], random);
+  // An A→B move looks very similar in reverse. Prefer the least recently
+  // visited pair and avoid following a cut with the same starting subject.
+  const lastPair = new Int32Array(25).fill(-1);
+  function destination(from: number): number {
+    let to = -1, oldest = Infinity;
+    const start = Math.floor(random() * 5);
+    for (let i = 0; i < 5; i++) {
+      const candidate = (start + i) % 5;
+      const used = lastPair[5 * from + candidate];
+      if (candidate !== from && used < oldest) {
+        to = candidate;
+        oldest = used;
+      }
+    }
+    lastPair[5 * from + to] = lastPair[5 * to + from] = shots.length;
+    return to;
+  }
+  let firstMode = -1, firstPoi = -1, graded = -4, verseEnd = 0;
+  const { bars, tempo } = s;
+  for (const scene of s.scenes) {
+    const { kind, bar0, bar1 } = scene;
+    if (kind !== 'groove' && kind !== 'peak' && kind !== 'build' && kind !== 'outro') continue;
+    const peak = kind === 'peak';
+    const late = peak && ((scene.peak ?? 0) > 0 || scene.lastPeak === true);
+    const strength = late ? 1.15 : peak ? 0.75 : 1;
+    for (let b = bar0; b < bar1;) {
+      const t0 = bars[b].t0;
+      const beat = Math.max(1, tempo.beatToMs(bars[b].beat + 1) - t0);
+      const twoBars = b + 1 < bar1 && bars[b + 1].t1 - t0 >= 2400;
+      const count = peak && twoBars ? 2 : PHRASE_BARS;
+      const end = peak || kind === 'groove' ? Math.min(bar1, b + count) : bar1;
+      const prev = shots.at(-1);
+      const newVerse = kind === 'groove' && b === bar0;
+      let mode: ShotMode;
+      let from: number, to: number, z0: number, z1: number;
+      if (kind === 'build' || kind === 'outro') {
+        mode = prev?.mode === 1 ? 0 : 1;
+        let target = prev?.poiFrom === verseEnd ? prev.poiTo : verseEnd;
+        if (prev?.poiFrom === target) target = target === 0 ? 1 : 0;
+        from = to = kind === 'build' ? target : 5;
+        z0 = kind === 'build' ? 1.7 : 1.3;
+        z1 = kind === 'build' ? 2.55 : 1.3;
+      } else {
+        mode = peak ? (late ? reprise : first)(prev?.mode, shots.length - graded < 4 ? 7 : -1)
+          : verse(prev?.mode, newVerse ? firstMode : -1);
+        from = subject(prev?.poiFrom, newVerse ? firstPoi : -1);
+        to = destination(from);
+        if (newVerse) {
+          firstMode = mode;
+          firstPoi = from;
+        }
+        if (!peak) verseEnd = to;
+        [z0, z1] = LENS_ZOOMS[mode];
+        if (late) z1 += (z1 - z0) * 0.15;
+      }
+      if (mode === 7) graded = shots.length;
+      const direction = random() * 2 * Math.PI;
+      const sign = random() < 0.5 ? -1 : 1;
+      const planar = (mode === 1 || mode === 7) && kind !== 'outro';
+      const tilt = planar ? (0.6 + random() * 0.4) * Math.min(1, strength) : 0;
+      const angle = kind === 'outro' ? 0 : mode === 7 ? 9 + random() * 4 : (1 + random() * 3) * strength;
+      const trans = peak ? Math.max(130, Math.min(185, beat * 0.35)) : Math.max(550, Math.min(950, beat * 1.5));
+      shots.push({
+        t0, t1: bars[end - 1].t1, mode, poiFrom: from, poiTo: to, zoomFrom: z0, zoomTo: z1,
+        tiltX: sign * 0.36 * tilt, tiltY: (random() < 0.5 ? -0.32 : 0.32) * tilt,
+        angleDeg: sign * angle, grade: mode === 7 ? (soft ? 0.3 : 0.65) : 0,
+        transMs: soft ? Math.max(450, trans) : trans, whip: peak && !soft,
+        whipDirX: Math.cos(direction), whipDirY: Math.sin(direction),
+        framing: kind === 'build' || kind === 'outro' ? kind : undefined,
+      });
+      b = end;
+    }
+  }
+  return shots;
+}
+
 /** A song's theme from its seed and optional genre visual profile. */
 export function themeOf(seed: number, visualProfile: VisualProfile = 'electronic_cyber'): Theme {
   const random = seeded(seed);
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)];
   const spec = VISUAL_PROFILE_SPECS[visualProfile];
-  // a verse has the jacket folded or in panes, a peak something else again (the tunnel, most often);
+  // Verses and peaks use different jacket views when the profile allows it.
   // calmer genre profiles (classical / jazz_lounge) constrain scenes to serene drift & soft prism.
   const groove = pick(spec.grooveScenes);
   const peakPool = spec.peakScenes.filter((s) => s !== groove);
@@ -560,6 +689,7 @@ export function planShow(s: Structure, options: ShowOptions): Show {
     tracks: plan.tracks,
     hits,
     backdrops: plan.backdrops,
+    shots: planShots(s, options),
     reachMs: hits.reduce((m, h) => Math.max(m, reachOf(h)), 0),
     held: { roll: most('roll'), zoom: plan.tracks.zoom.reduce((m, k) => Math.max(m, k.v), 0), pitch: plan.tracks.pitch.reduce((m, k) => Math.max(m, k.v), 0) },
   };

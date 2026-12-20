@@ -64,6 +64,17 @@ describe('Genre-adaptive visual profile classification & show direction', () => 
     expect(classical.held.zoom).toBeLessThan(electronic.held.zoom * 0.45);
   });
 
+  it('routes verses to one print and pop/electronic peaks to the edited shots', () => {
+    for (const profile of ['melodic_pop', 'electronic_cyber'] as const) {
+      for (let seed = 0; seed < 12; seed++) {
+        expect(themeOf(seed, profile).backdrops).toMatchObject({
+          groove: 'prism', peak: 'kaleido', build: profile === 'electronic_cyber' ? 'tunnel' : 'prism',
+        });
+      }
+    }
+    expect(planShow(sampleStructure(), { level: 'high', seed: 2, visualProfile: 'classical' }).shots).toEqual([]);
+  });
+
   it('keeps jazz_lounge on drift/prism (never tunnel or kaleido) with zero spins/inverts/shakes', () => {
     const s = sampleStructure(108);
     for (let seed = 0; seed < 12; seed++) {
@@ -73,6 +84,8 @@ describe('Genre-adaptive visual profile classification & show direction', () => 
       }
     }
     const jazz = planShow(s, { level: 'high', seed: 9, visualProfile: 'jazz_lounge' });
+    expect(jazz.theme.backdrops).toMatchObject({ groove: 'prism', peak: 'prism' });
+    expect(jazz.shots.every((q) => !q.whip && q.transMs >= 450 && q.grade <= 0.325)).toBe(true);
     expect(jazz.hits.some((h) => h.kind === 'spin' || h.kind === 'invert' || h.kind === 'shake')).toBe(false);
     expect(VISUAL_PROFILE_SPECS.jazz_lounge.shaderIndex).toBe(1);
   });

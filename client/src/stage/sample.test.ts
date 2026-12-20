@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { eased, restState, sampleShow, settle, shakeNoise, spinTurn, trackAt } from './sample';
+import { packShots, SHOT_FLOATS } from './jacketArt';
 import { NEUTRAL, themeOf, TRACKS, type Hit, type Key, type Show, type TrackName } from './show';
 
 /** A show of these tracks and hits alone. */
@@ -7,6 +8,7 @@ function show(hits: Hit[], tracks: Partial<Record<TrackName, Key[]>> = {}): Show
   return {
     level: 'standard',
     theme: themeOf(1),
+    shots: [],
     tracks: { ...(Object.fromEntries(TRACKS.map((t) => [t, [] as Key[]])) as Record<TrackName, Key[]>), ...tracks },
     hits: [...hits].sort((a, b) => a.t - b.t),
     backdrops: [
@@ -18,6 +20,28 @@ function show(hits: Hit[], tracks: Partial<Record<TrackName, Key[]>> = {}): Show
   };
 }
 const at = (s: Show, t: number) => sampleShow(s, t, restState());
+
+it('reuses the shot state across seeks and packs stable camera endpoints', () => {
+  const s = show([]);
+  const state = restState();
+  const ref = state.shot;
+  const first = { ...ref.current, t0: 100, t1: 4100 };
+  const second = { ...first, t0: 4100, t1: 8100, mode: 5 as const, whip: true, transMs: 160 };
+  s.shots = [first, second];
+  const sample = (t: number) => sampleShow(s, t, state).shot;
+  expect(sample(4180)).toMatchObject({ current: second, previous: first, blend: 0.5, progress: 0.02, whipAmt: 1 });
+  const data = new Float32Array(SHOT_FLOATS);
+  packShots(data, ref, true, false);
+  expect([data[3], data[24], data[25]]).toEqual([0.5, 1, 0]);
+  packShots(data, ref, false, true);
+  expect(data[25]).toBe(0);
+  expect(sample(8200).progress).toBe(1);
+  expect(sample(-1)).toEqual(restState().shot);
+  expect(sample(4180)).toBe(ref);
+  expect(ref).toEqual(at(s, 4180).shot);
+  expect(ref.current).toBe(second);
+  expect(ref.previous).toBe(first);
+});
 
 describe('a track', () => {
   const keys: Key[] = [

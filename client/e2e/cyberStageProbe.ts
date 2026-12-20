@@ -8,7 +8,8 @@ import { BASE_SKIN, laneColorsFor } from '../src/render/skins';
 import { TrackRenderer } from '../src/render/TrackRenderer';
 import type { VfxTextureSet } from '../src/render/vfxTextures';
 import { restStageDirective, type StageDirective, type VisualProfile } from '../src/stage/aiDirector';
-import { restState, settle, shakeNoise, spinTurn, type StageState } from '../src/stage/sample';
+import { restState, sampleShot, settle, shakeNoise, spinTurn, type StageState } from '../src/stage/sample';
+import type { ShotCue } from '../src/stage/show';
 
 export interface CyberStageProbeResult {
   idleActive: boolean;
@@ -962,6 +963,8 @@ function highContrastJacketUrl(style: 'mixed' | 'checker'): string {
 }
 
 export interface StageVelocityWcagConfig {
+  /** Optional camera timeline for moving-cover stress cases. */
+  shots?: ShotCue[];
   name: string;
   scene: 'drift' | 'kaleido' | 'tunnel' | 'prism';
   cover: 'colors' | 'jacket';
@@ -1177,6 +1180,7 @@ export async function runDefaultBrightnessWcagGate(
       for (let i = 0; i < EQ_BAR_COUNT; i++) bars[i] = Math.min(1, audio.bass * (1 - i * 0.08) + 0.2);
 
       const st = restState();
+      if (cfg.shots) sampleShot(cfg.shots, t * 1000, st.shot);
       st.backdrop = cfg.scene;
       st.backdropFrom = cfg.scene;
       st.glow = 0.55;

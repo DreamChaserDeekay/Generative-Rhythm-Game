@@ -179,7 +179,7 @@ test('the backdrop turns the way the lane does: clockwise on the screen for a le
     const N = 120;
     const LEAN = 25;
     const shot = (roll: number): Uint8ClampedArray => {
-      // the jacket in slanted panes, standing still (the song is not moving: nothing flows between the two pictures)
+      // a single continuous print, standing still (the song is not moving: nothing flows between the two pictures)
       const state = { ...restState(), backdrop: 'prism' as const, backdropFrom: 'prism' as const, glow: 0.9, sat: 1, roll };
       for (let i = 0; i < 6; i++) backdrop.draw(state, i * 16, false);
       const copy = document.createElement('canvas');
