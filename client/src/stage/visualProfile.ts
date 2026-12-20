@@ -111,8 +111,8 @@ export const VISUAL_PROFILE_SPECS: Readonly<Record<VisualProfile, VisualProfileS
     particleSpeedMul: 1,
     minFadeMs: 0,
     grooveScenes: ['prism'],
-    buildScene: 'tunnel',
-    peakScenes: ['kaleido'],
+    buildScene: 'kaleido',
+    peakScenes: ['tunnel'],
   },
 };
 

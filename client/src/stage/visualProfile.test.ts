@@ -64,13 +64,14 @@ describe('Genre-adaptive visual profile classification & show direction', () => 
     expect(classical.held.zoom).toBeLessThan(electronic.held.zoom * 0.45);
   });
 
-  it('routes verses to one print and pop/electronic peaks to the edited shots', () => {
-    for (const profile of ['melodic_pop', 'electronic_cyber'] as const) {
-      for (let seed = 0; seed < 12; seed++) {
-        expect(themeOf(seed, profile).backdrops).toMatchObject({
-          groove: 'prism', peak: 'kaleido', build: profile === 'electronic_cyber' ? 'tunnel' : 'prism',
-        });
-      }
+  it('edits electronic builds before tunnel peaks and keeps pop edits on the peaks', () => {
+    for (let seed = 0; seed < 12; seed++) {
+      expect(themeOf(seed, 'electronic_cyber').backdrops).toMatchObject({
+        groove: 'prism', build: 'kaleido', peak: 'tunnel',
+      });
+      expect(themeOf(seed, 'melodic_pop').backdrops).toMatchObject({
+        groove: 'prism', build: 'prism', peak: 'kaleido',
+      });
     }
     expect(planShow(sampleStructure(), { level: 'high', seed: 2, visualProfile: 'classical' }).shots).toEqual([]);
   });

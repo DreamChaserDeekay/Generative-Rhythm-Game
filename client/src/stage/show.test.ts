@@ -33,8 +33,37 @@ const hitsOf = (show: Show, kind: string) => show.hits.filter((h) => h.kind === 
 const at = (show: Show, t: number) => sampleShow(show, t, restState());
 
 describe('jacket camera edit', () => {
-  it('uses the actual bars, holds the build target and lands on the wide print', () => {
-    const { show, bar } = song();
+  it('cuts on build bars, then hands every electronic chorus to the tunnel', () => {
+    const { s, show, bar } = song();
+    const build = show.shots.filter(q => q.t0 >= 12 * bar && q.t0 < 16 * bar);
+    expect(build.map(q => [q.t0 / bar, q.t1 / bar])).toEqual([[12, 14], [14, 16]]);
+    expect(build.every(q => q.mode >= 4 && q.whip && q.transMs === 175 && !q.framing)).toBe(true);
+    expect(at(show, 6 * bar).backdrop).toBe('prism');
+    expect(at(show, 13 * bar).backdrop).toBe('kaleido');
+    expect(at(show, 16 * bar)).toMatchObject({ backdropFrom: 'kaleido', backdrop: 'tunnel' });
+    for (const peak of s.scenes.filter(scene => scene.kind === 'peak')) {
+      expect(at(show, peak.t1 - 1)).toMatchObject({ backdrop: 'tunnel', backdropMix: 1 });
+      expect(show.shots.some(q => q.t0 < peak.t1 && q.t1 > peak.t0)).toBe(false);
+    }
+    expect(show.shots.at(-1)).toMatchObject({ framing: 'outro', poiTo: 5, zoomTo: 1.3 });
+  });
+
+  it('uses all five lenses across short electronic builds without spending cuts on tunnels', () => {
+    const { s, bar } = song();
+    const scenes = Array.from({ length: 10 }, (_, i) => ({
+      kind: i % 2 ? 'peak' as const : 'build' as const, energy: i % 2 ? 1 : 0.7,
+      bar0: i * 2, bar1: i * 2 + 2, t0: i * 2 * bar, t1: (i * 2 + 2) * bar,
+    }));
+    for (let seed = 0; seed < 20; seed++) {
+      const { shots } = planShow({ ...s, scenes }, { level: 'standard', seed });
+      expect(shots.map(q => q.t0 / bar)).toEqual([0, 4, 8, 12, 16]);
+      expect(shots.map(q => q.mode).sort()).toEqual([4, 5, 6, 7, 8]);
+    }
+  });
+
+  it('keeps the single build push-in and edited chorus in pop', () => {
+    const { s, bar } = song();
+    const show = planShow(s, { level: 'standard', seed: 7, visualProfile: 'melodic_pop' });
     const verse = show.shots.filter(q => q.t0 >= 4 * bar && q.t0 < 12 * bar);
     expect(verse.map(q => [q.t0 / bar, q.t1 / bar])).toEqual([[4, 8], [8, 12]]);
     expect(verse.every(q => q.mode <= 3 && !q.whip && q.transMs === 750)).toBe(true);
@@ -49,8 +78,8 @@ describe('jacket camera edit', () => {
 
   it('varies subjects and lenses without adjacent repeats or back-to-back grades', () => {
     for (let seed = 0; seed < 20; seed++) {
-      const { show } = song(120, 'standard', seed);
-      const shots = show.shots;
+      const { s } = song(120, 'standard', seed);
+      const { shots } = planShow(s, { level: 'standard', seed, visualProfile: 'melodic_pop' });
       for (let i = 1; i < shots.length; i++) {
         expect(shots[i].mode).not.toBe(shots[i - 1].mode);
         expect(shots[i].poiFrom).not.toBe(shots[i - 1].poiFrom);
@@ -63,8 +92,8 @@ describe('jacket camera edit', () => {
   it('slows a quick two bars, preserves the 2400 ms boundary and softens flash-sensitive cuts', () => {
     for (const bpm of [200, 240]) {
       const { show, bar } = song(bpm);
-      const peak = show.shots.filter(q => q.t0 >= 16 * bar && q.t0 < 24 * bar);
-      expect(peak).toHaveLength(bpm === 200 ? 4 : 2);
+      const build = show.shots.filter(q => q.t0 >= 12 * bar && q.t0 < 16 * bar);
+      expect(build).toHaveLength(bpm === 200 ? 2 : 1);
     }
     expect(song(140, 'high', 41, true).show.shots.every(q => !q.whip && q.transMs >= 450 && q.grade <= 0.325)).toBe(true);
   });
