@@ -257,7 +257,7 @@ v32는 별점을 0.5 단위 난이도 클래스로 읽는다(가속 경로의 �
 
 적용(`config/mapper.json`의 `gpuDecode`, `worker.Generator.args_for`):
 
-- 잰 모델(`gpuDecode.models`: v32, v32-mini)의 CUDA 워커, 가속 켬, 병렬 끔일 때 요청에 `gpuSegments: 4`, `gpuSegmentsMinGiB: 5.5`, `gpuGuardedEncoder: true`를 싣는다. 워커는 포크에 `grg_macro_batch`가 있고, 정밀도가 fp16(또는 카드가 지원하는 bf16)이고, 카드 메모리가 5.5GiB 이상일 때만 구간 4를 쓴다. fp32는 메모리를 재지 않아 한 구간이다. 이전 포크(공개 핀 포함)는 인자가 없어 예전처럼 디코드한다.
+- 잰 모델(`gpuDecode.models`: v32, v32-mini)의 CUDA 워커, 가속 켬, 병렬 끔일 때 요청에 `gpuSegments: 4`, `gpuSegmentsMinGiB: 5.5`, `gpuGuardedEncoder: true`를 싣는다. 워커는 포크에 `grg_macro_batch`가 있고, 정밀도가 fp16(또는 카드가 지원하는 bf16)이고, 카드 메모리가 5.5GiB 이상일 때만 구간 4를 쓴다. fp32는 메모리를 재지 않아 한 구간이다. `acde19c` 이전 포크는 인자가 없어 예전처럼 디코드한다.
 - 가드는 워커가 요청마다 `GRG_GUARDED_FP16`을 정한다. 개발자가 워커 시작 전에 이 변수를 정해 두었으면 그 값이 이긴다(`GRG_MACRO_BATCH`도 포크에서 같다).
 - 구간 디코드가 GPU 메모리 부족(OutOfMemoryError)으로 실패하면 CUDA 그래프를 놓고 같은 요청을 한 구간으로 다시 만든다(`segmentsFallback`). 게임 화면이나 다른 프로그램이 카드를 더 쓰고 있을 때를 위한 것이다.
 - 정밀도처럼 채보 id에는 넣지 않았다. 번들 소스가 `acde19c`로 바뀌어 id가 이미 바뀐다.
@@ -359,7 +359,7 @@ v32-mini는 whisper-base 기반(은닉 512, 6층, 헤드 8)이고 v32는 VarWhis
   - `C:\grg-ml-gpu\fork-patches\0001-*.patch`, `0002-*.patch`: `git am`용
 - 작업 클론은 `C:\grg-mapper-gpu`(브랜치 `grg/gpu-opt`)다. 포크 테스트: `python -m unittest grg.test_decode grg.test_repeats grg.test_acceleration`.
 
-2차에서 Codex가 `e2da91f` 위에 로컬 브랜치 `grg/gpu-opt-v2` 커밋 2개를 더했다. 역시 원격에는 올리지 않았다.
+2차에서 Codex가 `e2da91f` 위에 브랜치 `grg/gpu-opt-v2` 커밋 2개를 더했다. 2026-12-20 사용자 승인으로 이 브랜치(`ad00349` 위의 커밋 4개)를 원격에 올렸다.
 
 | 커밋 | 내용 |
 |---|---|
@@ -368,4 +368,4 @@ v32-mini는 whisper-base 기반(은닉 512, 6층, 헤드 8)이고 v32는 VarWhis
 
 - `packaging/vendor/mapperatorinator`를 `acde19c`로 다시 만들었다(`runtime.localSourceCommit` = `acde19cc6e602f54d27b9feb08f6b7a0ebd3a924`). 체크아웃은 번들을 클론한 `C:\grg-ml-gpu\src-v2`이고, 이전 `e2da91f` 번들 폴더는 `C:\grg-ml-gpu\vendor-e2da91f`로 옮겼다.
 - 번들: `C:\grg-ml-gpu\codex\gpu-opt-v2.bundle`(전체 이력, HEAD `acde19c`, SHA-256 `A4E75A0B…901D`). 포크 테스트 56개(`grg.test_decode grg.test_repeats grg.test_acceleration grg.test_gpu_opt`)가 통과했다.
-- 공개 핀(`runtime.source`)은 여전히 그대로다. 포크를 원격에 올리고 핀을 옮기기 전까지 Actions 설치본(번들 없음)에는 포크 쪽 변경(1차 디코더 개선, 가드 인코더, 구간 동시 디코드)이 들어가지 않는다. 그 소스는 `grg_macro_batch`가 없어 `gpuDecode` 요청을 무시한다. 게임 쪽 변경(fp16 자동, `v32@cuda` 앵커와 holdNoteRatio 0~0.2)은 들어간다.
+- 공개 핀(`runtime.source`)도 `acde19c`로 옮겼다(`localSourceCommit`과 같음). Actions의 Windows 빌드는 이 커밋을 동봉하고, 이미 설치한 실행 환경은 다음 채보 전에 `src/`만 이 커밋으로 바꾼다. 워크플로와 같은 방식(`git fetch --depth 1 <repo> acde19c`)으로 받은 트리가 이 번들과 `.grg-commit` 말고는 같았고, `zip` 주소도 응답했다. 공개 소스가 바뀌어 채보 id가 바뀌므로 곡을 다시 고르면 새로 만든다.

@@ -737,7 +737,7 @@ develop c2a128d가 위의 두 가지를 고쳤다: 7K+1S에서 v32의 마지막 
 
 요청: Mapperatorinator 자체를 고쳐 쓰려고 포크 [DreamChaserDeekay/Mapperatorinator-GRG](https://github.com/DreamChaserDeekay/Mapperatorinator-GRG)를 만들었다(MIT, 원본 이력 위에 디코더 변경. 원본에서의 차이는 포크의 `grg/README.md`). 앱은 이제 포크의 고정 커밋을 돈다.
 
-- **고정하는 곳.** `config/mapper.json`의 `runtime.source`(`repo` · `commit` · `zip`). 지금은 포크 `grg/cpu-speed`의 `ad00349`(2026-12-18, 사용자 승인: "ad00349로 올려서 푸시해줘". 그 전에는 `grg/decoder-v1`의 `1d23d70` = 원본 `5884d1b` + 원본의 CFG 방향 수정 `6e75eae` + 디코더 속도 변경). `ad00349`는 그 위에 CPU 블록 검증, 인코더 결과 재사용, 멜로디 · 반복 구간 유도를 더했다([MAPPER_CPU_SPEED.md](MAPPER_CPU_SPEED.md)). 원본은 `runtime.upstreamSource`에 남는다.
+- **고정하는 곳.** `config/mapper.json`의 `runtime.source`(`repo` · `commit` · `zip`). 지금은 포크 `grg/gpu-opt-v2`의 `acde19c`(2026-12-20, 사용자 승인: "포크 원격에 올리고 runtime.source 옮겨줘"). 그 전에는 `grg/cpu-speed`의 `ad00349`(2026-12-18, 사용자 승인: "ad00349로 올려서 푸시해줘"), 그 전에는 `grg/decoder-v1`의 `1d23d70` = 원본 `5884d1b` + 원본의 CFG 방향 수정 `6e75eae` + 디코더 속도 변경. `ad00349`는 그 위에 CPU 블록 검증, 인코더 결과 재사용, 멜로디 · 반복 구간 유도를 더했다([MAPPER_CPU_SPEED.md](MAPPER_CPU_SPEED.md)). `acde19c`는 다시 그 위에 GPU 디코드(버킷 이어쓰기, 인코더 배치 상한, 장치 쪽 NaN 검사), fp16 학습 수정, 가드 인코더와 구간 동시 디코드를 더했다([MAPPER_GPU_SPEED.md](MAPPER_GPU_SPEED.md)). 원본은 `runtime.upstreamSource`에 남는다.
 - **빌드.** `desktop-windows.yml`이 `runtime.source.repo`에서 그 커밋을 받아 동봉하고, 동봉한 사본에 `.grg-commit`(커밋)을 적는다. 앱은 동봉본이 고정 커밋과 같을 때만 쓰고, 아니면 `zip`에서 받는다.
 - **이미 설치한 실행 환경.** 설치 때만 소스를 넣던 것을, 채보를 만들기 전에 `src/.grg-commit`과 `state.json`의 `source`를 고정 커밋과 견주게 했다(`Runtime.ensure_source`). 다르면 `src/`만 고정 커밋으로 바꾸고(PyTorch · 패키지 · 모델은 그대로) 작업 프로세스를 다시 띄운다. 바꾼 기록은 `setup.log`에 남는다.
 - **되돌리기.** 환경 변수 `GRG_MAPPER_SOURCE=upstream`이면 원본 커밋을 쓴다(위와 같은 방식으로 `src/`가 바뀐다). 빌드를 다시 하지 않고 원본으로 돌아가는 비상구다.

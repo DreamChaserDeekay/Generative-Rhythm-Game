@@ -154,4 +154,4 @@ python scripts/mapper_benchmark.py ../private/cases.json --base-project ../game-
 
 ### 로컬 소스와 배포 구분
 
-`runtime.localSourceCommit`과 번들의 `.grg-commit`이 일치할 때만 새 포크를 불러온다. 로컬 시험에는 이 번들이 필요하다. 다른 PC에서는 `GRG_MAPPER_SRC`로 해당 포크 체크아웃을 지정할 수 있다. 공개 설치가 참조하는 `runtime.source`는 처음에 바꾸지 않았다. 2026-12-18 사용자 승인으로 `runtime.source`를 공개 브랜치 `grg/cpu-speed`의 `ad00349`로 올렸다. 이제 일반 Windows 빌드도 이 포크를 동봉하고, 이미 설치한 실행 환경은 다음 채보 전에 `src/`만 이 커밋으로 바꾼다. LoRA 학습 노트북(`scripts/lora/cloud_notebook.py`)의 고정 커밋도 같이 올렸다.
+`runtime.localSourceCommit`과 번들의 `.grg-commit`이 일치할 때만 새 포크를 불러온다. 로컬 시험에는 이 번들이 필요하다. 다른 PC에서는 `GRG_MAPPER_SRC`로 해당 포크 체크아웃을 지정할 수 있다. 공개 설치가 참조하는 `runtime.source`는 처음에 바꾸지 않았다. 2026-12-18 사용자 승인으로 `runtime.source`를 공개 브랜치 `grg/cpu-speed`의 `ad00349`로 올렸다. 이제 일반 Windows 빌드도 이 포크를 동봉하고, 이미 설치한 실행 환경은 다음 채보 전에 `src/`만 이 커밋으로 바꾼다. LoRA 학습 노트북(`scripts/lora/cloud_notebook.py`)의 고정 커밋도 같이 올렸다. 2026-12-20에는 그 후손인 `grg/gpu-opt-v2`의 `acde19c`로 다시 올렸다([MAPPER_GPU_SPEED.md](MAPPER_GPU_SPEED.md#포크와-번들)).
