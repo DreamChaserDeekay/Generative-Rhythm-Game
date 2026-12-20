@@ -131,8 +131,11 @@ def test_cuda_worker_has_its_own_v32_anchors():
     assert stars("5K") == (2.38, 2.75, 3.25)
     assert stars("6K") == stars("6K+FX") == (2.25, 2.75, 3.25)
     assert stars("6K", _lora={6: {"laneHead": True}}) == stars("6K")
-    # 8K, EASY and ELITE keep the original curve, and so does the CPU worker's 4K and 5K
-    assert stars("8K") == stars("8K", accelerate=False)
+    # 8K HARD already selects the fitted half-star class. Keep its exact value.
+    assert stars("8K") == stars("8K", holdNoteRatio=.1) == (2.25, 3.46, 3.75)
+    assert stars("8K", _cpu=True) == stars("8K", accelerate=False) == (2.51, 3.46, 4.43)
+    for option in (dict(hitsounds=False), dict(holdNoteRatio=.3), dict(_lora={8: {"tag": "custom"}})):
+        assert stars("8K", **option) == stars("8K", accelerate=False)
     for mode in ("4K", "4K+FX", "5K", "6K", "6K+FX", "8K"):
         assert stars(mode, (3.5, 20.)) == stars(mode, (3.5, 20.), accelerate=False)
     assert stars("4K", _cpu=True) == stars("4K", accelerate=False)
@@ -154,7 +157,17 @@ def test_cuda_worker_has_its_own_v32_anchors():
     # a CUDA worker's charts of the calibrated key counts are other charts than a CPU worker's
     for mode in ("4K", "4K+FX", "5K", "6K", "6K+FX", "8K"):
         cuda, cpu = (charts.chart_id({}, mode, "HARD", 13, 1, {**cfg, "_cpu": c}) for c in (False, True))
-        assert (cuda != cpu) == (mode != "8K")
+        assert cuda != cpu
+
+
+def test_cuda_8k_refit_changes_only_8k_chart_ids():
+    cfg = dict(runtime.mapper_config(), model="v32", _cpu=False, accelerate=True)
+    curves = cfg["acceleratedStars"]
+    prior = {k: v for k, v in curves["v32@cuda"].items() if k != "8K"}
+    old = dict(cfg, acceleratedStars={**curves, "v32@cuda": prior})
+    for mode in ("4K", "4K+FX", "5K", "6K", "6K+FX", "8K"):
+        before, after = (charts.chart_id({}, mode, "NORMAL", 8, 42, c) for c in (old, cfg))
+        assert (before != after) == (mode == "8K")
 
 
 def test_refitting_one_curve_updates_only_the_affected_key_counts(monkeypatch):
