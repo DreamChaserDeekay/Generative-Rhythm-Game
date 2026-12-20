@@ -54,7 +54,7 @@ HOLD_HARD_EPS_MS = 1.5
 WEAK_FINGER_PAIRS = ({2, 3}, {3, 4})
 
 
-def settings(cfg: dict[str, Any]) -> dict[str, Any] | None:
+def settings(cfg: dict[str, Any], key_mode: str | None = None) -> dict[str, Any] | None:
     """Normalized musicality settings, or None when explicitly disabled."""
     raw = cfg.get("musicality")
     if isinstance(raw, dict) and raw.get("enabled") is False:
@@ -65,12 +65,18 @@ def settings(cfg: dict[str, Any]) -> dict[str, Any] | None:
     for k in ("enabled", "version", "melodyWeight", "repeatWeight", "ergonomicWeight", "patternWeight", "lnOptimize", "beamWidth"):
         if k in raw and raw[k] is not None:
             out[k] = raw[k]
+    # Only 8K changes in v3. The global settings tag sees both versions.
+    if int(out["version"]) == 2 and raw.get("version8K") == 3:
+        if key_mode == "8K":
+            out["version"] = 3
+        elif key_mode is None:
+            out["version8K"] = 3
     return out if out.get("enabled", True) else None
 
 
-def settings_payload(cfg: dict[str, Any]) -> dict[str, Any] | None:
+def settings_payload(cfg: dict[str, Any], key_mode: str | None = None) -> dict[str, Any] | None:
     """Stable config subset included in chart_id / settings_tag when enabled."""
-    s = settings(cfg)
+    s = settings(cfg, key_mode)
     if not s:
         return None
     payload: dict[str, Any] = {
@@ -82,6 +88,8 @@ def settings_payload(cfg: dict[str, Any]) -> dict[str, Any] | None:
     if int(s["version"]) >= 2:
         payload["patternWeight"] = round(float(s["patternWeight"]), 3)
         payload["lnOptimize"] = bool(s["lnOptimize"])
+    if "version8K" in s:
+        payload["version8K"] = s["version8K"]
     return payload
 
 
@@ -762,7 +770,7 @@ def optimize_musicality(
     Returns `(optimized_notes, report)` where `report` is None when disabled or no audio analysis
     exists for the chart.
     """
-    m_cfg = settings(cfg)
+    m_cfg = settings(cfg, key_mode)
     if m_cfg is None or not notes:
         return notes, None
 
@@ -807,6 +815,12 @@ def optimize_musicality(
     w_rep = float(m_cfg["repeatWeight"])
     w_erg_base = float(m_cfg["ergonomicWeight"]) * float(style["ergoScale"])
     w_pat_base = float(m_cfg.get("patternWeight", DEFAULTS["patternWeight"])) * float(style["patScale"])
+    balance_8k = n_cols == 8 and int(m_cfg["version"]) >= 3
+    if balance_8k:
+        # Keep playable chord shapes competitive when the outer columns
+        # get a stronger pull. Verified repeats retain their own costs.
+        w_pat_base *= 5.0
+    register_weight = 4.0 if balance_8k else 1.05
     cfg_beam = max(6, min(32, int(m_cfg["beamWidth"])))
     beam_width = cfg_beam if n_cols < 8 else min(cfg_beam, 12)
     max_cand = 20 if n_cols >= 8 else 28
@@ -1261,7 +1275,7 @@ def optimize_musicality(
                                     step_cost += 0.75 * w_pair
 
                         if target_col is not None:
-                            step_cost += 1.05 * cue_pconf * w_mel * abs(mel_col - target_col) / max(1, n_cols - 1)
+                            step_cost += register_weight * cue_pconf * w_mel * abs(mel_col - target_col) / max(1, n_cols - 1)
 
                     # ── 3a. SoundGroup Consistency (Phase A) ──
                     if sg_pref_col is not None:
@@ -1297,7 +1311,13 @@ def optimize_musicality(
                                 if 0.0 < inst_t - rec < min_jack_ms:
                                     step_cost += fx_start_pen * w_erg
 
-                        if tot_notes_so_far >= n_cols * 2:
+                        if balance_8k:
+                            if mem_slot is None and tot_notes_so_far >= n_cols * 2:
+                                # Relative deviation from one eighth, smoothed
+                                # by 24 virtual notes per column in the intro.
+                                excess = (prev_counts[c] * n_cols - tot_notes_so_far) / (tot_notes_so_far + 192)
+                                step_cost += excess * 7.0 * w_erg
+                        elif tot_notes_so_far >= n_cols * 2:
                             share = prev_counts[c] / tot_notes_so_far
                             if share < low_share_thr:
                                 step_cost -= low_share_bonus * w_erg

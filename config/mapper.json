@@ -37,6 +37,7 @@
     "_comment": "Music-aware lane placement, CPU-trained EZ2ON/DJMAX pattern prior, genre/arc profile, and LN release-tail/surge optimizer (server/rhythm_server/mapper/musicality.py, ln_optimizer.py). Preserves exact note attack timings and counts while aligning melody contour, repeat memory, commercial hand patterns, and safe LN release clearances across 4K/5K/6K/8K. Included in the chart id; enabled false keeps raw model lanes.",
     "enabled": true,
     "version": 2,
+    "version8K": 3,
     "melodyWeight": 1.0,
     "repeatWeight": 1.0,
     "ergonomicWeight": 1.0,

@@ -340,7 +340,7 @@ class Mapper:
         cfg = self.config()
         lora = charts.lora_of(key_mode, cfg)
         cond = charts.conditions_of(key_mode, cfg)
-        mus = charts.musicality_payload(cfg)
+        mus = charts.musicality_payload(cfg, key_mode)
         mus_tag = f"m{mus['version']}" if mus else ""
         if cfg.get("accelerate"):
             mus_tag += f"+a{charts.ACCELERATION_VERSION}-{charts.density_tag(key_mode)}"

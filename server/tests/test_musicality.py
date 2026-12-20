@@ -25,7 +25,7 @@ from rhythm_server.difficulty.consistency import chart_consistency
 from rhythm_server.difficulty.patterns import pattern_profile
 from rhythm_server.formats.common import normalize_notes, structural_problems
 from rhythm_server.formats.osu import OSU_WIDTH
-from rhythm_server.mapper import charts
+from rhythm_server.mapper import Mapper, charts
 from rhythm_server.mapper.ln_optimizer import optimize_long_notes
 from rhythm_server.mapper.musicality import detect_style_profile, optimize_musicality
 from rhythm_server.mapper.pattern_model import ln_priors, prior_for
@@ -270,6 +270,48 @@ def test_phase_c_8k_lane_collapse_repaired_and_5k_thumb_balanced() -> None:
     assert set(counts_5k) == set(range(5)) and counts_5k[2] >= 20
 
 
+def test_8k_continuous_balance_reaches_beyond_the_old_threshold() -> None:
+    # Every column is populated. A moderate deficit must not need collapse recovery.
+    rng = random.Random(428)
+    times = [i * 300.0 for i in range(600)]
+    raw = [{"t": t, "lane": 7 if i % 16 == 0 else rng.randrange(7), "type": "tap"} for i, t in enumerate(times)]
+    onsets = [_melody_onset(t, rng.randint(60, 75), i % 5) for i, t in enumerate(times)]
+    analysis = _base_analysis(onsets, [], 180000.0)
+    tempo = TempoMap(analysis["timing"])
+    notes = normalize_notes(raw, tempo)
+
+    def counts(version: int) -> Counter[int]:
+        cfg = {"musicality": {"version8K": version}}
+        out, report = optimize_musicality(notes, analysis, [], "8K", "HARD", tempo, cfg)
+        assert report and not report["collapseRepaired"]
+        assert [n["t"] for n in out] == times
+        assert not structural_problems(out, 8)
+        return Counter(n["lane"] for n in out)
+
+    previous, current = counts(2), counts(3)
+    assert current[7] >= len(notes) * 0.10 and current[7] > previous[7]
+    assert min(current[i] for i in range(8)) > min(previous[i] for i in range(8))
+
+
+def test_balanced_layout_only_invalidates_8k_chart_and_fit_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = mapper_config()
+    legacy = {**cfg, "musicality": dict(cfg["musicality"])}
+    assert legacy["musicality"].pop("version8K") == 3
+    assert charts.settings_tag(cfg) != charts.settings_tag(legacy)
+    mapper = Mapper()
+    for mode in ("4K", "4K+FX", "5K", "6K", "6K+FX", "8K"):
+        args = ({"audioHash": "test"}, mode, "HARD", 12, 77)
+        changed = mode == "8K"
+        assert (charts.chart_id(*args, cfg) != charts.chart_id(*args, legacy)) == changed
+        monkeypatch.setattr(mapper, "config", lambda: legacy)
+        previous = mapper.fit_key(mode)
+        monkeypatch.setattr(mapper, "config", lambda: cfg)
+        assert (mapper.fit_key(mode) != previous) == changed
+    off = {**cfg, "musicality": {**cfg["musicality"], "enabled": False}}
+    assert charts.musicality_payload(off, "8K") is None
+    assert charts.settings_tag(off) == charts.settings_tag({**cfg, "musicality": {"enabled": False}})
+
+
 @pytest.mark.parametrize("key_mode", ["4K", "4K+FX", "5K", "6K", "6K+FX", "8K"])
 def test_phase_c_make_chart_fx_thinning_and_legacy_version_preservation(key_mode: str) -> None:
     a = {**_structured_analysis(136.0, 9), "audioHash": f"sha256:full-{key_mode}"}
@@ -302,7 +344,9 @@ def test_phase_c_make_chart_fx_thinning_and_legacy_version_preservation(key_mode
     cfg_noln = {**cfg_on, "musicality": {**cfg_on["musicality"], "lnOptimize": False}}
     noln_chart = charts.make_chart(a, key_mode, "HARD", 12, 77, cid_on + "n", cfg_noln, {"songId": None, "title": "S"}, osu_text, {"seconds": 1.0})
 
-    assert "+m2" in mus_chart["meta"]["generator"]["version"]
+    version = 3 if key_mode == "8K" else 2
+    assert f"+m{version}" in mus_chart["meta"]["generator"]["version"]
+    assert mus_chart["meta"]["generator"]["musicality"]["version"] == version
     assert "+m" not in raw_chart["meta"]["generator"]["version"]
     assert "musicality" in mus_chart["meta"]["generator"] and "musicality" not in raw_chart["meta"]["generator"]
     assert "qualityModel" in mus_chart["meta"]["generator"] and "qualityModel" not in raw_chart["meta"]["generator"]

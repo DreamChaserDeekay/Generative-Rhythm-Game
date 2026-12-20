@@ -278,7 +278,7 @@ def chart_id(analysis: dict[str, Any], key_mode: str, difficulty: str, level: in
         payload["lora"] = lora["tag"]
     if conditions:
         payload["conditions"] = conditions
-    mus = musicality_payload(cfg)
+    mus = musicality_payload(cfg, key_mode)
     if mus:
         payload["musicality"] = mus
     # charts of another Mapperatorinator source are other charts (the original's keep their ids)
@@ -795,7 +795,7 @@ def make_chart(
             "patternScore": qm["patternScore"],
             **({"worstSpans": qm["worstSpans"]} if qm.get("worstSpans") else {}),
         }
-    mus_tag = musicality_payload(cfg)
+    mus_tag = musicality_payload(cfg, key_mode)
     gen_version = f"mapperatorinator-{cfg.get('model', 'v32')}-{MAPPER_VERSION}" + (f"+m{mus_tag['version']}" if mus_tag else "")
     if cfg.get("accelerate"):
         gen_version += f"+a{ACCELERATION_VERSION}"
@@ -903,7 +903,7 @@ def request_for(
             extra["laneHead"] = True
     if cfg.get("accelerate"):
         extra["accelerate"] = True
-        mus = musicality_payload(cfg)
+        mus = musicality_payload(cfg, key_mode)
         if cues and not cfg.get("parallel") and mus:
             extra["useMelody"] = mus["melodyWeight"] > 0
             extra["useRepeats"] = mus["repeatWeight"] > 0 and cfg.get("holdNoteRatio") is None
