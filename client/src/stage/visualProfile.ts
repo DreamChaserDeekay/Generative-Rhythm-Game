@@ -39,6 +39,8 @@ export interface VisualProfileSpec {
   grooveScenes: readonly BackdropScene[];
   buildScene: BackdropScene;
   peakScenes: readonly BackdropScene[];
+  /** Every second distinct chorus can use a different backdrop. */
+  alternatePeak?: BackdropScene;
 }
 
 export const VISUAL_PROFILE_SPECS: Readonly<Record<VisualProfile, VisualProfileSpec>> = {
@@ -113,6 +115,7 @@ export const VISUAL_PROFILE_SPECS: Readonly<Record<VisualProfile, VisualProfileS
     grooveScenes: ['prism'],
     buildScene: 'kaleido',
     peakScenes: ['tunnel'],
+    alternatePeak: 'kaleido',
   },
 };
 

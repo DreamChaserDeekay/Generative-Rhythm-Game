@@ -64,11 +64,13 @@ describe('Genre-adaptive visual profile classification & show direction', () => 
     expect(classical.held.zoom).toBeLessThan(electronic.held.zoom * 0.45);
   });
 
-  it('edits electronic builds before tunnel peaks and keeps pop edits on the peaks', () => {
+  it('alternates only electronic peaks and keeps pop edits on the peaks', () => {
     for (let seed = 0; seed < 12; seed++) {
       expect(themeOf(seed, 'electronic_cyber').backdrops).toMatchObject({
         groove: 'prism', build: 'kaleido', peak: 'tunnel',
       });
+      expect(themeOf(seed, 'electronic_cyber').alternatePeak).toBe('kaleido');
+      expect(themeOf(seed, 'melodic_pop').alternatePeak).toBeUndefined();
       expect(themeOf(seed, 'melodic_pop').backdrops).toMatchObject({
         groove: 'prism', build: 'prism', peak: 'kaleido',
       });

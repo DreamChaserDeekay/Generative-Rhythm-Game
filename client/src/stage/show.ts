@@ -138,14 +138,15 @@ export interface ShotCue {
   whip: boolean;
   whipDirX: number;
   whipDirY: number;
-  /** A single push-in levels out. An outro uses drift's timing with a wide, sharp image. */
-  framing?: 'build' | 'outro';
+  /** Builds can level out, outros land wide, and chorus cuts alternate travel direction. */
+  framing?: 'build' | 'outro' | 'chorusIn' | 'chorusOut';
 }
 
 /** A song's own way with the show, from its seed: which backdrop its scenes get, which way it leans first, the order of its drops' hits and its choruses' moves. */
 export interface Theme {
   seed: number;
   backdrops: Record<SceneKind, BackdropScene>;
+  alternatePeak?: BackdropScene;
   dir: 1 | -1;
   drops: number[];
   moves: number[];
@@ -264,9 +265,26 @@ function deck<T extends number>(items: readonly T[], random: () => number) {
   };
 }
 
+/** Consecutive chorus/drop labels are often fragments of a single refrain.
+ * Start the next backdrop only after an intervening non-peak scene. */
+function sceneBackdrops(s: Structure, theme: Theme): BackdropScene[] {
+  let chorus = 0;
+  return s.scenes.map(({ kind }, i) => {
+    if (kind === 'peak' && s.scenes[i - 1]?.kind !== 'peak') chorus++;
+    if (kind === 'peak' && chorus % 2 === 0 && theme.alternatePeak) return theme.alternatePeak;
+    return theme.backdrops[kind];
+  });
+}
+
+function cutEnd(s: Structure, b: number, bar1: number, fast: boolean): number {
+  const twoBars = b + 1 < bar1 && s.bars[b + 1].t1 - s.bars[b].t0 >= 2400;
+  return Math.min(bar1, b + (fast && twoBars ? 2 : PHRASE_BARS));
+}
+
 /** Cut on actual bar boundaries, including meter and tempo changes. No cover
  * pixels or playback history are needed to reconstruct this timeline. */
-export function planShots(s: Structure, options: ShowOptions, theme = themeOf(options.seed, options.visualProfile)): ShotCue[] {
+export function planShots(s: Structure, options: ShowOptions, theme = themeOf(options.seed, options.visualProfile),
+  views = sceneBackdrops(s, theme)): ShotCue[] {
   const shots: ShotCue[] = [];
   if (options.visualProfile === 'classical') return shots;
   const soft = options.reducedFlash || options.visualProfile === 'jazz_lounge';
@@ -297,7 +315,7 @@ export function planShots(s: Structure, options: ShowOptions, theme = themeOf(op
   for (const scene of s.scenes) {
     const { kind, bar0, bar1 } = scene;
     if (kind !== 'groove' && kind !== 'peak' && kind !== 'build' && kind !== 'outro') continue;
-    // Keep the deck across builds. A tunnel consumes no cuts, even on repeated drops.
+    // Alternate choruses get a separate edit below, preserving every existing build and verse.
     const backdrop = theme.backdrops[kind];
     if (backdrop === 'tunnel') continue;
     const peak = kind === 'peak';
@@ -309,9 +327,7 @@ export function planShots(s: Structure, options: ShowOptions, theme = themeOf(op
     for (let b = bar0; b < bar1;) {
       const t0 = bars[b].t0;
       const beat = Math.max(1, tempo.beatToMs(bars[b].beat + 1) - t0);
-      const twoBars = b + 1 < bar1 && bars[b + 1].t1 - t0 >= 2400;
-      const count = fastCuts && twoBars ? 2 : PHRASE_BARS;
-      const end = framing ? bar1 : Math.min(bar1, b + count);
+      const end = framing ? bar1 : cutEnd(s, b, bar1, fastCuts);
       const prev = shots.at(-1);
       const newVerse = kind === 'groove' && b === bar0;
       let mode: ShotMode;
@@ -354,7 +370,53 @@ export function planShots(s: Structure, options: ShowOptions, theme = themeOf(op
       b = end;
     }
   }
+  if (theme.alternatePeak === 'kaleido') addChorusShots(s, options, views, shots);
   return shots;
+}
+
+/** Open on a close-up, pull back to reveal the print, then reverse on the
+ * following cut. Keep one camera rhythm across adjacent analysis segments. */
+function addChorusShots(s: Structure, options: ShowOptions, views: readonly BackdropScene[], shots: ShotCue[]): void {
+  const random = seeded(options.seed ^ 0x43484f52);
+  const lens = deck([4, 5, 6, 7, 8] as const, random);
+  const subject = deck([0, 1, 2, 3, 4], random);
+  const cuts: ShotCue[] = [];
+  let next = 0;
+  for (let i = 0; i < s.scenes.length; i++) {
+    const scene = s.scenes[i];
+    if (scene.kind !== 'peak' || views[i] !== 'kaleido') continue;
+    while (s.scenes[i + 1]?.kind === 'peak') i++;
+    const { bar1 } = s.scenes[i];
+    while (next < shots.length && shots[next].t0 < scene.t0) next++;
+    let prev = shots[next - 1];
+    let pull = true;
+    for (let b = scene.bar0; b < bar1;) {
+      const end = cutEnd(s, b, bar1, true);
+      const after = end === bar1 ? shots[next] : undefined;
+      const mode = lens(prev?.mode, after?.mode);
+      const from = subject(prev?.poiFrom, after?.poiFrom);
+      const to = subject(from);
+      const [zoomFrom, zoomTo] = LENS_ZOOMS[mode];
+      const { t0, beat } = s.bars[b];
+      const beatMs = s.tempo.beatToMs(beat + 1) - t0;
+      const sign = pull ? 1 : -1;
+      const dir = random() * 2 * Math.PI;
+      const soft = !!options.reducedFlash;
+      prev = {
+        t0, t1: s.bars[end - 1].t1, mode, poiFrom: from, poiTo: to, zoomFrom, zoomTo,
+        tiltX: mode === 7 ? sign * 0.32 : 0, tiltY: mode === 7 ? -sign * 0.24 : 0,
+        angleDeg: sign * (mode === 7 ? 11 : 3 + 2 * random()), grade: 0,
+        transMs: soft ? 450 : Math.max(130, Math.min(185, beatMs * 0.35)),
+        whip: !soft, whipDirX: Math.cos(dir), whipDirY: Math.sin(dir),
+        framing: pull ? 'chorusOut' : 'chorusIn',
+      };
+      cuts.push(prev);
+      b = end;
+      pull = !pull;
+    }
+  }
+  shots.push(...cuts);
+  shots.sort((a, b) => a.t0 - b.t0);
 }
 
 /** A song's theme from its seed and optional genre visual profile. */
@@ -370,6 +432,7 @@ export function themeOf(seed: number, visualProfile: VisualProfile = 'electronic
   return {
     seed,
     backdrops: { intro: 'drift', calm: 'drift', groove, build: spec.buildScene, peak, break: 'drift', outro: 'drift' },
+    alternatePeak: spec.alternatePeak,
     dir: random() < 0.5 ? 1 : -1,
     drops: shuffled([0, 1, 2, 3], random),
     moves: shuffled([0, 1, 2], random),
@@ -478,6 +541,7 @@ export function planShow(s: Structure, options: ShowOptions): Show {
     chroma: baseLevel.chroma * profSpec.chromaMul,
   };
   const theme = themeOf(options.seed, profile);
+  const views = sceneBackdrops(s, theme);
   const plan = new Plan();
   const cam = level.camera;
   const light = level.light * (options.reducedFlash ? 0.35 : 1);
@@ -514,7 +578,7 @@ export function planShow(s: Structure, options: ShowOptions): Show {
     plan.to('tremor', scene.t0, 0, 0);
     if (scene.kind === 'peak') plan.to('hue', scene.t0, scene.peak !== undefined && scene.peak % 2 === 1 ? -theme.hue : theme.hue, 0);
     // ── the backdrop: cut to on a rise, faded to on a fall; a peak's differs from the one before
-    const scenery = theme.backdrops[scene.kind];
+    const scenery = views[index];
     if (scene.kind === 'peak') backdropVariant++;
     const rawFadeMs = index === 0 ? 0 : up ? Math.min(200, beat / 2) : barMs;
     const fadeMs = index === 0 ? 0 : Math.max(rawFadeMs, profSpec.minFadeMs);
@@ -695,7 +759,7 @@ export function planShow(s: Structure, options: ShowOptions): Show {
     tracks: plan.tracks,
     hits,
     backdrops: plan.backdrops,
-    shots: planShots(s, options, theme),
+    shots: planShots(s, options, theme, views),
     reachMs: hits.reduce((m, h) => Math.max(m, reachOf(h)), 0),
     held: { roll: most('roll'), zoom: plan.tracks.zoom.reduce((m, k) => Math.max(m, k.v), 0), pitch: plan.tracks.pitch.reduce((m, k) => Math.max(m, k.v), 0) },
   };

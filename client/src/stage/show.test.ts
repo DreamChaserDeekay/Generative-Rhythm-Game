@@ -33,7 +33,7 @@ const hitsOf = (show: Show, kind: string) => show.hits.filter((h) => h.kind === 
 const at = (show: Show, t: number) => sampleShow(show, t, restState());
 
 describe('jacket camera edit', () => {
-  it('cuts on build bars, then hands every electronic chorus to the tunnel', () => {
+  it('starts with a tunnel, then keeps the edited camera across consecutive chorus labels', () => {
     const { s, show, bar } = song();
     const build = show.shots.filter(q => q.t0 >= 12 * bar && q.t0 < 16 * bar);
     expect(build.map(q => [q.t0 / bar, q.t1 / bar])).toEqual([[12, 14], [14, 16]]);
@@ -41,24 +41,47 @@ describe('jacket camera edit', () => {
     expect(at(show, 6 * bar).backdrop).toBe('prism');
     expect(at(show, 13 * bar).backdrop).toBe('kaleido');
     expect(at(show, 16 * bar)).toMatchObject({ backdropFrom: 'kaleido', backdrop: 'tunnel' });
-    for (const peak of s.scenes.filter(scene => scene.kind === 'peak')) {
-      expect(at(show, peak.t1 - 1)).toMatchObject({ backdrop: 'tunnel', backdropMix: 1 });
-      expect(show.shots.some(q => q.t0 < peak.t1 && q.t1 > peak.t0)).toBe(false);
-    }
+    const peaks = s.scenes.filter(scene => scene.kind === 'peak');
+    expect(peaks.map(p => at(show, p.t1 - 1).backdrop)).toEqual(['tunnel', 'kaleido', 'kaleido']);
+    expect(show.shots.some(q => q.t0 < 24 * bar && q.t1 > 16 * bar)).toBe(false);
+    const cuts = show.shots.filter(q => q.t0 >= 32 * bar && q.t0 < 48 * bar);
+    expect(cuts.map(q => q.t0 / bar)).toEqual([32, 34, 36, 38, 40, 42, 44, 46]);
+    expect(cuts.map(q => q.framing)).toEqual(Array(4).fill(['chorusOut', 'chorusIn']).flat());
+    expect(cuts.every(q => q.mode >= 4 && q.whip && q.grade === 0)).toBe(true);
+    expect(at(show, 43 * bar).shot.current).toBe(cuts[5]);
+    expect(at(show, 33 * bar).shot.current).toBe(cuts[0]);
     expect(show.shots.at(-1)).toMatchObject({ framing: 'outro', poiTo: 5, zoomTo: 1.3 });
   });
 
-  it('uses all five lenses across short electronic builds without spending cuts on tunnels', () => {
+  it('alternates five separate choruses without consuming the five build lenses', () => {
     const { s, bar } = song();
     const scenes = Array.from({ length: 10 }, (_, i) => ({
       kind: i % 2 ? 'peak' as const : 'build' as const, energy: i % 2 ? 1 : 0.7,
       bar0: i * 2, bar1: i * 2 + 2, t0: i * 2 * bar, t1: (i * 2 + 2) * bar,
     }));
     for (let seed = 0; seed < 20; seed++) {
-      const { shots } = planShow({ ...s, scenes }, { level: 'standard', seed });
-      expect(shots.map(q => q.t0 / bar)).toEqual([0, 4, 8, 12, 16]);
-      expect(shots.map(q => q.mode).sort()).toEqual([4, 5, 6, 7, 8]);
+      const { shots, backdrops } = planShow({ ...s, scenes }, { level: 'standard', seed });
+      expect(backdrops.filter((_, i) => i % 2).map(q => q.scene)).toEqual(['tunnel', 'kaleido', 'tunnel', 'kaleido', 'tunnel']);
+      expect(shots.filter(q => q.framing).map(q => q.t0 / bar)).toEqual([6, 14]);
+      const builds = shots.filter(q => !q.framing);
+      expect(builds.map(q => q.t0 / bar)).toEqual([0, 4, 8, 12, 16]);
+      expect(builds.map(q => q.mode).sort()).toEqual([4, 5, 6, 7, 8]);
+      for (let i = 1; i < shots.length; i++) {
+        expect(shots[i].mode).not.toBe(shots[i - 1].mode);
+        expect(shots[i].poiFrom).not.toBe(shots[i - 1].poiFrom);
+      }
     }
+  });
+
+  it('keeps the same shot across a label inside a camera chorus, even without a build', () => {
+    const { s, bar } = song();
+    const scenes = (['peak', 'groove', 'peak', 'peak', 'break', 'peak'] as const).map((kind, i) => ({
+      kind, energy: 1, bar0: i * 3, bar1: i * 3 + 3, t0: i * 3 * bar, t1: (i * 3 + 3) * bar,
+    }));
+    const show = planShow({ ...s, scenes }, { level: 'standard', seed: 2 });
+    expect(show.backdrops.map(q => q.scene)).toEqual(['tunnel', 'prism', 'kaleido', 'kaleido', 'drift', 'tunnel']);
+    expect(at(show, 9 * bar).shot).toMatchObject({ progress: 0.5, current: { framing: 'chorusIn' } });
+    expect(at(show, 9 * bar - 1).shot.current).toBe(at(show, 9 * bar + 1).shot.current);
   });
 
   it('keeps the single build push-in and edited chorus in pop', () => {
@@ -94,6 +117,8 @@ describe('jacket camera edit', () => {
       const { show, bar } = song(bpm);
       const build = show.shots.filter(q => q.t0 >= 12 * bar && q.t0 < 16 * bar);
       expect(build).toHaveLength(bpm === 200 ? 2 : 1);
+      const chorus = show.shots.filter(q => q.t0 >= 32 * bar && q.t0 < 48 * bar);
+      expect(chorus).toHaveLength(bpm === 200 ? 8 : 4);
     }
     expect(song(140, 'high', 41, true).show.shots.every(q => !q.whip && q.transMs >= 450 && q.grade <= 0.325)).toBe(true);
   });

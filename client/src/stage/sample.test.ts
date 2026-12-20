@@ -35,6 +35,10 @@ it('reuses the shot state across seeks and packs stable camera endpoints', () =>
   expect([data[3], data[24], data[25]]).toEqual([0.5, 1, 0]);
   packShots(data, ref, false, true);
   expect(data[25]).toBe(0);
+  packShots(data, {
+    ...ref, current: { ...second, framing: 'chorusIn' }, previous: { ...first, framing: 'chorusOut' },
+  }, false, false);
+  expect([data[11], data[23]]).toEqual([-1, -2]);
   expect(sample(8200).progress).toBe(1);
   expect(sample(-1)).toEqual(restState().shot);
   expect(sample(4180)).toBe(ref);

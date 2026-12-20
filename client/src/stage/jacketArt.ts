@@ -16,7 +16,9 @@ function packLens(data: Float32Array, offset: number, cue: Readonly<ShotCue>, pr
   data[offset + 8] = cue.angleDeg * Math.PI / 180;
   data[offset + 9] = cue.grade;
   data[offset + 10] = cue.framing === 'build' ? 1 : 0;
-  data[offset + 11] = cue.framing === 'outro' ? 1 : 0;
+  // Positive selects the wide outro in both renderers. Negative values
+  // distinguish the two directions of a chorus move without extra uniforms.
+  data[offset + 11] = cue.framing === 'outro' ? 1 : cue.framing === 'chorusIn' ? -1 : cue.framing === 'chorusOut' ? -2 : 0;
 }
 
 export function packShots(data: Float32Array, shot: ShotState, still: boolean, reduced: boolean): void {
@@ -59,14 +61,26 @@ vec3 renderShot(vec2 pos, int offset, vec2 blur, float beat, float high, out vec
   float reduced = uLens.y;
   float calm = max(reduced, uLens.z);
   float motion = (1.0 - 0.65 * calm) * (1.0 - 0.6 * high);
+  float chorus = step(0.5, -look.w) * (1.0 - calm) * (1.0 - high);
   float tilt = (1.0 - phase * look.z) * motion;
-  float angle = look.x * tilt;
+  // Bank through level as the camera crosses the print. The lane stays fixed.
+  float bank = clamp(look.x * 1.8, -0.22, 0.22) * (1.0 - 2.0 * phase);
+  float angle = mix(look.x * tilt, bank, chorus);
   mat2 roll = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
   // The 1.30 wide endpoint fills the long axis. A larger multiplier crops
   // into it without stretching square prints on 16:9 or ultrawide screens.
   float fit = max(1.0, uAspect / 1.30);
   vec2 p = roll * pos / fit;
   float zoom = mix(lens.x, lens.y, phase);
+  if (chorus > 0.0) {
+    // Front-load travel after the downbeat, then settle before the next cut.
+    float travel = phase * (2.0 - phase);
+    float wide = max(1.38, lens.x * 0.83);
+    float closeUp = clamp(lens.y * 1.18, 2.35, 2.95);
+    float scale = mix(wide, closeUp, look.w < -1.5 ? 1.0 - travel : travel);
+    zoom = mix(zoom, scale, chorus);
+    zoom *= 1.0 + chorus * beat * (mode == 5 ? 0.026 : 0.060);
+  }
   vec2 a = subjectAt(view.y), b = subjectAt(view.z);
   vec2 focus = mix(a, b, phase);
   vec2 axis = vec2(cos(uLens.x), -sin(uLens.x));
@@ -91,6 +105,9 @@ vec3 renderShot(vec2 pos, int offset, vec2 blur, float beat, float high, out vec
   vec2 target = mix(clamp(start, pad, 1.0 - pad), clamp(finish, pad, 1.0 - pad), track);
   vec2 arc = vec2(cos(view.w * PI), sin(view.w * PI));
   if (mode == 3) target += arc * (0.044 * motion);
+  // A short arc perpendicular to the pan. It vanishes at both shot endpoints.
+  vec2 delta = b - a;
+  target += vec2(-delta.y, delta.x) * (0.058 * chorus * arc.y / max(0.24, length(delta)));
   vec2 center = clamp(target, pad, 1.0 - pad);
   vec2 uv = center + p / zoom;
   if (mode == 3 || mode == 5) {

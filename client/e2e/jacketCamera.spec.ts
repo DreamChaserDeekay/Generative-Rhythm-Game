@@ -14,6 +14,9 @@ function lens(mode: ShotMode, t0: number, from: number, to: number): ShotCue {
 test('all nine lenses preserve a continuous left-to-right print across the lane', async ({ page }) => {
   await page.goto('/');
   const samples = Array.from({ length: 9 }, (_, i) => lens(i as ShotMode, 0, 5, 5));
+  for (const framing of ['chorusIn', 'chorusOut'] as const) {
+    for (const mode of [4, 5, 6, 7, 8] as const) samples.push({ ...lens(mode, 0, 5, 5), framing, grade: 0 });
+  }
   const views = await page.evaluate(async (samples) => {
     const { StageBackdrop } = (await import('/src/stage/backdrop.ts' as string)) as typeof import('../src/stage/backdrop');
     const { restState } = (await import('/src/stage/sample.ts' as string)) as typeof import('../src/stage/sample');
@@ -50,7 +53,7 @@ test('all nine lenses preserve a continuous left-to-right print across the lane'
           jump = Math.max(jump, Math.abs(red(x) - red(x-1)));
           if (x >= left + 16) reversal = Math.max(reversal, red(x) - red(x-16));
         }
-        return { mode: shot.mode, span: red(left) - red(right), jump, reversal, error: gl.getError() };
+        return { mode: shot.mode, framing: shot.framing, span: red(left) - red(right), jump, reversal, error: gl.getError() };
       });
     } finally {
       bg.dispose();
@@ -63,19 +66,31 @@ test('all nine lenses preserve a continuous left-to-right print across the lane'
     expect(v.jump, label).toBeLessThan(0.035);
     expect(v.reversal, label).toBeLessThan(0.035);
   }
+  // At 40% of a shot the pull-back should already reveal more of the print.
+  for (const v of views.filter(v => v.framing === 'chorusOut')) {
+    const push = views.find(p => p.mode === v.mode && p.framing === 'chorusIn')!;
+    expect(v.span, JSON.stringify([push, v])).toBeGreaterThan(push.span);
+  }
 });
 
 test('checkerboard during a beat zoom, pan and moving lens stays inside the flash limits', async ({ page }) => {
   test.setTimeout(600_000);
   await page.goto('/');
-  for (const [brightness, reducedFlash] of [[0.35, false], [1, false], [0.72, true]] as const) {
+  for (const [brightness, reducedFlash, chorus] of [
+    [0.35, false, false], [1, false, false], [0.72, true, false],
+    [0.35, false, true], [1, false, true], [0.72, true, true],
+  ] as const) {
     const shots = [lens(5, 0, 0, 3), lens(8, 2600, 2, 4)];
+    if (chorus) {
+      shots[0].framing = 'chorusOut';
+      shots[1].framing = 'chorusIn';
+    }
     if (reducedFlash) {
       shots[1].whip = false;
       shots[1].transMs = 450;
     }
     const cfg: StageVelocityWcagConfig = {
-      name: 'moving-cover-' + brightness, shots, brightness, reducedFlash, scene: 'kaleido',
+      name: (chorus ? 'chorus-cover-' : 'moving-cover-') + brightness, shots, brightness, reducedFlash, scene: 'kaleido',
       cover: 'jacket', jacket: 'checker', stageSpeed: 2.5, peakCamera: true, bpm: 180,
     };
     const report = await page.evaluate(async (cfg) => {
