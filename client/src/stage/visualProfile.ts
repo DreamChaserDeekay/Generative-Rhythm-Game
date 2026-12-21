@@ -39,6 +39,8 @@ export interface VisualProfileSpec {
   grooveScenes: readonly BackdropScene[];
   buildScene: BackdropScene;
   peakScenes: readonly BackdropScene[];
+  /** Every second distinct chorus can use a different backdrop. */
+  alternatePeak?: BackdropScene;
 }
 
 export const VISUAL_PROFILE_SPECS: Readonly<Record<VisualProfile, VisualProfileSpec>> = {
@@ -74,7 +76,7 @@ export const VISUAL_PROFILE_SPECS: Readonly<Record<VisualProfile, VisualProfileS
     slipCap: 0.68,
     particleSpeedMul: 0.72,
     minFadeMs: 650,
-    grooveScenes: ['drift'],
+    grooveScenes: ['prism'],
     buildScene: 'prism',
     peakScenes: ['prism'],
   },
@@ -92,9 +94,9 @@ export const VISUAL_PROFILE_SPECS: Readonly<Record<VisualProfile, VisualProfileS
     slipCap: 0.92,
     particleSpeedMul: 0.95,
     minFadeMs: 260,
-    grooveScenes: ['prism', 'kaleido'],
+    grooveScenes: ['prism'],
     buildScene: 'prism',
-    peakScenes: ['prism', 'kaleido', 'tunnel'],
+    peakScenes: ['kaleido'],
   },
   electronic_cyber: {
     id: 'electronic_cyber',
@@ -110,9 +112,10 @@ export const VISUAL_PROFILE_SPECS: Readonly<Record<VisualProfile, VisualProfileS
     slipCap: 1,
     particleSpeedMul: 1,
     minFadeMs: 0,
-    grooveScenes: ['kaleido', 'prism'],
-    buildScene: 'tunnel',
-    peakScenes: ['tunnel', 'tunnel', 'prism', 'kaleido'],
+    grooveScenes: ['prism'],
+    buildScene: 'kaleido',
+    peakScenes: ['tunnel'],
+    alternatePeak: 'kaleido',
   },
 };
 

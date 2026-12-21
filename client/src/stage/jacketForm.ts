@@ -15,6 +15,108 @@ export function materialOf(genre: string | null | undefined, profile: VisualProf
 
 export type StageMaterial = (typeof materials)[number];
 
+export type PoiKind = 'detail' | 'highlight' | 'color' | 'secondary' | 'wide';
+export interface JacketPoi {
+  /** Texture coordinates, with the origin at the bottom left. */
+  x: number;
+  y: number;
+  weight: number;
+  kind: PoiKind;
+}
+
+const POI_KINDS = ['detail', 'highlight', 'color', 'secondary', 'secondary', 'wide'] as const;
+const DEFAULT_POINTS = [[0.50, 0.52], [0.30, 0.64], [0.70, 0.38], [0.34, 0.34], [0.66, 0.66], [0.50, 0.50]];
+
+/** Analyse the same square crop as the texture once, when the jacket arrives. */
+export function jacketPois(rgba: Uint8ClampedArray, side: number): JacketPoi[] {
+  const points = DEFAULT_POINTS.map(([x, y], i) => ({ x, y, weight: 0, kind: POI_KINDS[i] }));
+  if (side < 5 || rgba.length < 4 * side * side) return points;
+  const size = side * side;
+  const luma = new Float32Array(size);
+  const color = new Float32Array(size);
+  let low = 1, high = 0, minColor = 1, maxColor = 0, total = 0, cx = 0, cy = 0;
+  for (let i = 0; i < size; i++) {
+    const r = rgba[4 * i] / 255, g = rgba[4 * i + 1] / 255, b = rgba[4 * i + 2] / 255;
+    const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const saturation = Math.max(r, g, b) - Math.min(r, g, b);
+    luma[i] = l;
+    color[i] = saturation * 4 * l * (1 - l);
+    low = Math.min(low, l);
+    high = Math.max(high, l);
+    minColor = Math.min(minColor, saturation);
+    maxColor = Math.max(maxColor, saturation);
+    const w = l * l * l;
+    total += w;
+    cx += (i % side + 0.5) * w;
+    cy += (Math.floor(i / side) + 0.5) * w;
+  }
+  if (high - low < 0.01 && maxColor - minColor < 0.01) return points;
+
+  // Five independent subjects, then one framing anchor. The anchor may coincide
+  // with a subject: moving it away from the light centroid would bias wide shots.
+  const detail = new Float32Array(size);
+  const highlight = new Float32Array(size);
+  const pigment = new Float32Array(size);
+  const margin = Math.max(1, Math.ceil(side * 0.15 - 0.5));
+  for (let y = margin; y < side - margin; y++) {
+    for (let x = margin; x < side - margin; x++) {
+      const i = x + y * side;
+      const a = i - side, b = i + side;
+      const dx = luma[a+1] - luma[a-1] + 2 * (luma[i+1] - luma[i-1]) + luma[b+1] - luma[b-1];
+      const dy = luma[b-1] - luma[a-1] + 2 * (luma[b] - luma[a]) + luma[b+1] - luma[a+1];
+      let sum = 0, square = 0, bright = 0, chroma = 0;
+      for (let row = a; row <= b; row += side) {
+        for (let p = row - 1; p <= row + 1; p++) {
+          const l = luma[p];
+          sum += l;
+          square += l * l;
+          bright += l * l * l;
+          chroma += color[p];
+        }
+      }
+      const contrast = Math.sqrt(Math.max(0, square / 9 - (sum / 9) ** 2));
+      detail[i] = Math.sqrt(dx * dx + dy * dy) * contrast;
+      highlight[i] = (bright / 9) * (0.68 + Math.min(0.32, contrast * 2));
+      pigment[i] = chroma / 9;
+    }
+  }
+  const scores = [detail, highlight, pigment, detail, detail];
+  for (let k = 0; k < scores.length; k++) {
+    const point = points[k];
+    const baseX = point.x, baseY = point.y;
+    let best = -Infinity;
+    for (let y = margin; y < side - margin; y++) {
+      for (let x = margin; x < side - margin; x++) {
+        const i = x + y * side;
+        const u = (x + 0.5) / side, v = 1 - (y + 0.5) / side;
+        const weight = scores[k][i] + (k === 4 ? 0.6 * pigment[i] : 0);
+        // On ties (including a monochrome picture's color slot), prefer a
+        // useful feature close to the default over the first pixel in the row.
+        const score = weight + 1e-4 * (detail[i] + highlight[i] - (u - baseX) ** 2 - (v - baseY) ** 2);
+        if (score <= best) continue;
+        let j = 0;
+        while (j < k && (u - points[j].x) ** 2 + (v - points[j].y) ** 2 >= 0.24 ** 2) j++;
+        if (j < k) continue;
+        best = score;
+        point.x = u;
+        point.y = v;
+        point.weight = weight;
+      }
+    }
+  }
+  if (total > 0) {
+    points[5].x = 0.35 + 0.3 * cx / (side * total);
+    points[5].y = 0.65 - 0.3 * cy / (side * total);
+    points[5].weight = total / size;
+  }
+  return points;
+}
+
+/** Two texture-space points per vec4. Both WebGL paths share this layout. */
+export function packedPois(rgba: Uint8ClampedArray = new Uint8ClampedArray(0), side = 0): Float32Array {
+  return new Float32Array(jacketPois(rgba, side).flatMap(({ x, y }) => [x, y]));
+}
+
 /** Rich offline visual geometry & colour features extracted from the song's album cover (Phase 4). */
 export interface JacketFeatures {
   /** Dominant edge orientation in radians (-pi/2 .. pi/2). */
@@ -35,6 +137,13 @@ export interface JacketFeatures {
   complexity: number;
   /** Normalized mean chroma (0 = monochrome/B&W film photo, 1 = vivid saturated art). */
   chroma: number;
+}
+
+/** Dense, high-contrast prints can flash when the camera travels across them.
+ * Neither a flat white sky nor a detailed but low-contrast photo needs this. */
+export function jacketMotionRisk(f: JacketFeatures): number {
+  const rise = (v: number) => Math.min(1, Math.max(0, v));
+  return rise((f.contrast - 0.72) / 0.24) * rise((f.complexity - 0.34) / 0.50);
 }
 
 /** Structure tensor of the cover swatch. The sign of the gradient must not depend on image inversion. */

@@ -1,4 +1,6 @@
 import { context2d, paintCanvas, type PaintCanvas } from '../render/paintCanvas';
+import { JACKET_ART, packShots, SHOT_FLOATS } from './jacketArt';
+import { jacketFeatures, jacketMotionRisk, packedPois } from './jacketForm';
 import { filterSat } from './layers';
 import { cssColor, paletteOf, seededPalette, turnHue, type Palette } from './palette';
 import type { StageState } from './sample';
@@ -15,9 +17,9 @@ import { BACKDROPS } from './show';
  * and each reading of it is turned), not a pass over the picture's pixels as the play starts.
  *
  *   drift    the jacket's colours as a soft field, flowing slowly, two slow lights in the song's colours
- *   kaleido  the jacket folded round the lane's far end, turning
+ *   kaleido  close-ups and moving perspectives on the same print
  *   tunnel   the jacket as the walls of a tunnel the lane flies through, rings of light coming up it
- *   prism    the jacket in slanted panes of glass, sliding past each other, their colours apart on the beat
+ *   prism    a full-screen take moving between details of the jacket
  *
  * Drawn with WebGL on a small canvas of its own, stretched over the screen (a backdrop is soft: it needs no
  * more than BACKDROP_PX across, and costs the graphics card a fraction of what the lane does). One program,
@@ -53,13 +55,15 @@ export interface BackdropOptions {
    * share (filterSat) and the backdrop the rest.
    */
   stageFilter?: boolean;
+  reducedFlash?: boolean;
+  still?: boolean;
 }
 
 /** The canvas is this many pixels across at most, and the jacket's picture this many a side. */
 export const BACKDROP_PX = 1920;
 const PICTURE_PX = 1024;
 /** The palette is read off a copy of the jacket this small. */
-const SWATCH_PX = 24;
+const SWATCH_PX = 48;
 /** How much of the lane's lean the backdrop takes. */
 const LEAN_SHARE = 0.6;
 /** How the backdrop is drawn, from its best down: how many pixels across at most, and every how many frames. */
@@ -165,22 +169,9 @@ uniform float uPicTurn;
 
 const float PI = 3.14159265;
 
-float hash(float n) { return fract(sin(n * 127.1 + uSeed * 31.7) * 43758.5453); }
-vec2 hash22(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx + uSeed * 13.7) * vec3(0.1031, 0.1030, 0.0973));
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.xx + p3.yz) * p3.zy);
-}
 float aaLine(float d, float halfWidth) {
   float w = max(fwidth(d), 0.0012);
   return 1.0 - smoothstep(halfWidth - w, halfWidth + w, abs(d));
-}
-float sdHex(vec2 p, float r) {
-  const vec3 k = vec3(-0.866025404, 0.5, 0.577350269);
-  p = abs(p);
-  p -= 2.0 * min(dot(k.xy, p), 0.0) * k.xy;
-  p -= vec2(clamp(p.x, -k.z * r, k.z * r), r);
-  return length(p) * sign(p.y);
 }
 float sdPolygon(vec2 p, float sides, float radius, float rot) {
   float a = atan(p.y, p.x) + rot;
@@ -203,6 +194,8 @@ vec3 turned(vec3 c) {
 // (all reads route through pic() for consistent hue turn and explicit LOD control)
 vec3 pic(vec2 uv, float lod) { return turned(textureLod(uTex, uv, lod).rgb); }
 
+${JACKET_ART}
+
 vec3 drift(vec2 p, float t) {
   float hiBright = smoothstep(0.72, 1.0, uBright);
   vec2 q = p * 0.26;
@@ -212,45 +205,17 @@ vec3 drift(vec2 p, float t) {
   vec2 b = vec2(0.85 * sin(t * 0.07 + 3.0), 0.42 * cos(t * 0.06 + 2.0));
   c += uColA * 0.20 * exp(-2.2 * dot(p - a, p - a));
   c += uColB * 0.18 * exp(-2.5 * dot(p - b, p - b));
-  float wingMask = smoothstep(0.10, 0.58, abs(p.x));
-  for (int i = 0; i < 3; i++) {
-    float fi = float(i);
-    float ph = fi * 2.15 + uSeed * 6.283;
-    float yRibbon = (fi - 1.0) * 0.24 + 0.15 * sin(p.x * (1.75 + 0.42 * fi) + t * (0.14 + 0.035 * fi) + ph);
-    float d = p.y - yRibbon;
-    c += mix(uColA, uColC, 0.52) * (exp(-abs(d) * (8.5 + 2.5 * fi)) * 0.14 + aaLine(d, 0.0020) * (0.20 + 0.30 * wingMask) * (1.0 - 0.55 * hiBright));
-  }
-  vec2 bp = p * 2.25 + vec2(t * 0.018, -t * 0.034);
-  vec2 id = floor(bp);
-  vec2 local = fract(bp) - 0.5;
-  vec2 rnd = hash22(id);
-  if (rnd.x > 0.46) {
-    float hd = sdHex(local - (rnd - 0.5) * 0.42, mix(0.11, 0.22, rnd.y));
-    float fill = (1.0 - smoothstep(-0.012, 0.014, hd)) * 0.18;
-    float rim = aaLine(hd, 0.0065) * 0.42 * (1.0 - 0.55 * hiBright);
-    c += mix(uColC, vec3(1.0), 0.35) * (fill + rim) * (0.45 + 0.55 * wingMask);
-  }
   return c;
 }
 
-vec3 kaleido(vec2 p, float t, float v) {
+vec3 chorusOutline(vec2 p, float t, float v) {
   float n = 6.0 + 2.0 * mod(v, 2.0);
-  float r = length(p);
   float spinDir = mod(v, 2.0) < 0.5 ? 1.0 : -1.0;
-  float aRaw = atan(p.y, p.x);
-  float a = aRaw + t * 0.036 * spinDir;
-  float seg = PI / n;
-  a = abs(mod(a, 2.0 * seg) - seg);
-  vec2 q = r * vec2(cos(a), sin(a));
-  q = q * (0.42 + 0.025 * sin(t * 0.20)) + vec2(0.37 + t * 0.010, 0.21 + t * 0.006);
   float hiBright = smoothstep(0.72, 1.0, uBright);
-  vec3 c = pic(q, 1.9 + 1.6 * smoothstep(0.25, 1.45, r) + 2.4 * hiBright);
   float dPoly1 = sdPolygon(p, n, 0.34, t * 0.06 * spinDir);
-  float dPoly2 = sdPolygon(p, n, 0.62, -t * 0.045 * spinDir + PI / n);
+  float dPoly2 = sdPolygon(p, n, 0.47, -t * 0.045 * spinDir + PI / n);
   float polyLine = aaLine(dPoly1, 0.0026) * 0.45 + aaLine(dPoly2, 0.0024) * 0.38;
-  c += mix(uColC, vec3(1.0), 0.35) * polyLine * (1.0 - 0.6 * hiBright);
-  c *= 0.55 + 0.45 * smoothstep(0.0, 0.24, r);
-  return c;
+  return 0.20 * mix(uColC, vec3(1.0), 0.35) * polyLine * (1.0 - 0.6 * hiBright);
 }
 
 vec3 tunnel(vec2 p, float t, float v) {
@@ -282,37 +247,10 @@ vec3 tunnel(vec2 p, float t, float v) {
   return c;
 }
 
-vec3 prism(vec2 p, float t, float v) {
-  float hiBright = smoothstep(0.72, 1.0, uBright);
-  float slant1 = mod(v, 2.0) < 0.5 ? 0.42 : -0.42;
-  float slant2 = -slant1 * 1.55;
-  float x1 = p.x + p.y * slant1;
-  float id1 = floor(x1 / 0.28);
-  float f1 = fract(x1 / 0.28);
-  float x2 = p.y * 0.82 + p.x * slant2;
-  float id2 = floor(x2 / 0.48);
-  float f2 = fract(x2 / 0.48);
-  float h = hash(id1 * 1.37 + id2 * 19.13);
-  float h2 = hash(id1 * 7.11 - id2 * 5.31);
-  float dir = mod(id1 + id2, 2.0) < 0.5 ? 1.0 : -1.0;
-  vec2 uv = vec2(p.x * 0.44 + 0.5, p.y * 0.44 + 0.5) + vec2((h - 0.5) * 0.42, (h2 - 0.5) * 0.36) + vec2(0.0, dir * t * mix(0.013, 0.006, hiBright) * (0.55 + 0.65 * h));
-  float pLod = 1.65 + 2.15 * hiBright;
-  float dEdge1 = min(f1, 1.0 - f1);
-  float dEdge2 = min(f2, 1.0 - f2);
-  float bevel = min(1.0, aaLine(dEdge1, 0.009) + aaLine(dEdge2, 0.0065) * 0.72);
-  float edgeFade = smoothstep(0.0, 0.032, dEdge1) * smoothstep(0.0, 0.026, dEdge2);
-  float split = (0.0018 + 0.0055 * uPulse) * (0.35 + 0.65 * (1.0 - edgeFade));
-  vec3 c = vec3(pic(uv + vec2(split, 0.0), pLod).r, pic(uv, pLod).g, pic(uv - vec2(split, 0.0), pLod).b);
-  c *= 0.62 + 0.38 * edgeFade;
-  c *= 0.72 + 0.42 * h;
-  c += mix(uColC, vec3(1.0), 0.42) * bevel * 0.34 * (1.0 - 0.58 * hiBright);
-  return c;
-}
-
-vec3 scene(int s, vec2 p, float t, float v) {
-  if (s == 1) return kaleido(p, t, v);
+vec3 scene(int s, vec2 p, float t, float v, vec3 art) {
+  if (s == 1) return art + chorusOutline(p, t, v);
   if (s == 2) return tunnel(p, t, v);
-  if (s == 3) return prism(p, t, v);
+  if (s == 3) return art;
   return drift(p, t);
 }
 
@@ -332,20 +270,25 @@ void main() {
   float sr = sin(uRoll);
   p = mat2(cr, sr, -sr, cr) * p;
   p /= 1.0 + 0.5 * uZoom + 0.035 * uPulse;
-  vec3 c = scene(uSceneB, p, uFlow, uVariant);
-  if (uMix < 0.999) c = mix(scene(uSceneA, p, uFlow, uVariantA), c, uMix);
+  // Both sides of a scene change share the same full-screen camera.
+  int sceneB = uCuts[2].w > 0.5 ? 3 : uSceneB;
+  vec3 art = vec3(0.0), glow = vec3(0.0);
+  if (sceneB == 1 || sceneB == 3 || (uMix < 0.999 && (uSceneA == 1 || uSceneA == 3))) {
+    art = jacketDirectorView(glow);
+  }
+  art += glow * 0.5;
+  vec3 c = scene(sceneB, p, uFlow, uVariant, art);
+  if (uMix < 0.999) c = mix(scene(uSceneA, p, uFlow, uVariantA, art), c, uMix);
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(vec3(l), c, uSat);
   c = hueTurn(c, uHue);
   c *= (0.42 + 0.95 * uGlow) * (1.0 + 0.2 * uPulse) * (1.0 - uDim);
-  // FEVER: streaks of light going up at the screen's sides
+  // FEVER raises the side lighting without drawing vertical bars.
   if (uFever > 0.001) {
-    float col = floor(vUv.x * 46.0);
-    float h = hash(col + 11.0);
-    float y = fract(vUv.y * (0.5 + 0.7 * h) - uFlow * (0.12 + 0.3 * h) + h * 7.0);
-    float streak = smoothstep(0.82, 1.0, 1.0 - abs(fract(vUv.x * 46.0) - 0.5) * 2.0) * smoothstep(0.0, 0.25, y) * smoothstep(1.0, 0.55, y) * step(0.55, h);
-    c += mix(uColC, vec3(1.0), 0.35) * streak * 0.5 * uFever * smoothstep(0.12, 0.42, abs(vUv.x - uCenter.x));
+    float wing = smoothstep(0.14, 0.48, abs(vUv.x - uCenter.x));
+    c += uColC * (0.12 * uFever * wing);
   }
+
   // a bright jacket does not glare: what is light is brought down, its colour kept
   c /= 1.0 + 0.7 * max(c.r, max(c.g, c.b));
   vec2 e = vUv - 0.5;
@@ -365,7 +308,7 @@ void main() {
   outColor = vec4(max(c, 0.0), 1.0);
 }`;
 
-const UNIFORMS = ['uTex', 'uColA', 'uColB', 'uColC', 'uAspect', 'uFlow', 'uPulse', 'uGlow', 'uSat', 'uHue', 'uDim', 'uBright', 'uSceneA', 'uSceneB', 'uMix', 'uVariant', 'uVariantA', 'uCenter', 'uRoll', 'uZoom', 'uSeed', 'uFever', 'uBurst', 'uBurstLight', 'uPicTurn'] as const;
+const UNIFORMS = ['uTex', 'uPois', 'uCuts', 'uLens', 'uColA', 'uColB', 'uColC', 'uAspect', 'uFlow', 'uPulse', 'uGlow', 'uSat', 'uHue', 'uDim', 'uBright', 'uSceneA', 'uSceneB', 'uMix', 'uVariant', 'uVariantA', 'uCenter', 'uRoll', 'uZoom', 'uSeed', 'uFever', 'uBurst', 'uBurstLight', 'uPicTurn'] as const;
 type Uniform = (typeof UNIFORMS)[number];
 
 /** How bright the backdrop is for 배경 밝기: nothing at 0, all of it at 1, and more than its share between (a backdrop at a third reads as a third of the jacket's still field did). */
@@ -430,6 +373,10 @@ export class StageBackdrop {
   private readonly at = {} as Record<Uniform, WebGLUniformLocation | null>;
   /** The jacket (or the house picture) as the backdrop reads it (kept: it is handed to the graphics card again after a loss). */
   private readonly picture: PaintCanvas;
+  private readonly cuts = new Float32Array(SHOT_FLOATS);
+  private pois = packedPois();
+  private printAngle = 0;
+  private motionRisk = 0;
   private palette: Palette;
   private readonly options: BackdropOptions;
   private flow: number;
@@ -591,6 +538,10 @@ export class StageBackdrop {
       // (the whole picture's colours are turned as it is drawn: uPicTurn. The few of the swatch here, for the song's colours.)
       this.pictureTurn = (((turn % 360) + 360) % 360) / 360;
       turnHue(colors, turn);
+      this.pois = packedPois(colors, SWATCH_PX);
+      const features = jacketFeatures(colors, SWATCH_PX);
+      this.printAngle = features.angle;
+      this.motionRisk = jacketMotionRisk(features);
       this.palette = paletteOf(colors, this.options.seed);
       this.options.onPalette?.(this.palette);
       this.canvas.dataset.picture = name;
@@ -642,7 +593,7 @@ export class StageBackdrop {
     const since = Number.isNaN(this.lastPerf) ? 0 : Math.max(0, perfNow - this.lastPerf);
     const dt = Math.min(100, since);
     this.lastPerf = perfNow;
-    if (moving) this.flow += (dt / 1000) * s.speed;
+    if (moving && !this.options.still) this.flow += (dt / 1000) * s.speed;
     // the frames' pace while the song goes on: slow for long enough, the backdrop steps down (and from its smallest, goes)
     if (!this.options.always && moving && since > 0 && since < 1000 && this.watch.frame(since, perfNow)) {
       this.setQuality(this.quality + 1);
@@ -664,7 +615,12 @@ export class StageBackdrop {
     gl.uniform3f(at.uColC, accent[0], accent[1], accent[2]);
     gl.uniform1f(at.uAspect, this.canvas.width / this.canvas.height);
     gl.uniform1f(at.uFlow, this.flow);
-    gl.uniform1f(at.uPulse, s.pulse);
+    const still = !!this.options.still, reduced = !!this.options.reducedFlash;
+    packShots(this.cuts, s.shot, still, reduced);
+    gl.uniform4fv(at.uPois, this.pois);
+    gl.uniform4fv(at.uCuts, this.cuts);
+    gl.uniform4f(at.uLens, this.printAngle, reduced ? 1 : 0, still ? 1 : 0, this.motionRisk);
+    gl.uniform1f(at.uPulse, still ? 0 : s.pulse);
     gl.uniform1f(at.uGlow, s.glow);
     // (the stage's own filter takes the colour down too: the two together come to the look's)
     gl.uniform1f(at.uSat, Math.min(2, this.options.stageFilter === false ? s.sat : s.sat / Math.max(0.05, filterSat(s.sat))));

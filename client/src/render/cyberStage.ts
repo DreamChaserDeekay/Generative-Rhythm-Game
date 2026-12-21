@@ -201,22 +201,21 @@ void main() {
   // Aerodynamic slipstream flare as particles whip past the judge line & gear body (z > -3.5)
   float sideSign = aAnchor.x >= 0.0 ? 1.0 : -1.0;
   float nearGear = smoothstep(-3.8, 5.2, z);
-  // Genre-specific particle motion vocabulary (Phase 6):
-  // water/brass float gently as luminous bokeh orbs; breaks cross-shear diagonally; silk drifts organically
-  float isBokeh = (uMaterial < 1.5) ? 1.0 : 0.0;
+  // Water and brass float gently, breaks shear diagonally and silk sways.
+  float floating = (uMaterial < 1.5) ? 1.0 : 0.0;
   float isSilk = (uMaterial > 1.5 && uMaterial < 2.5) ? 1.0 : 0.0;
   float isBreaks = (uMaterial > 6.5) ? 1.0 : 0.0;
-  float sway = (isBokeh * 0.42 + isSilk * 0.28) * sin(phase * 6.283 + aAnchor.z * 19.0);
+  float sway = (floating * 0.42 + isSilk * 0.28) * sin(phase * 6.283 + aAnchor.z * 19.0);
   float shearX = isBreaks * ((mod(floor(aAnchor.z * 100.0), 2.0) < 0.5 ? 1.0 : -1.0) * 0.36);
 
   float xCenter = aAnchor.x + sideSign * aMisc.y * nearGear * (0.45 + 0.55 * uStretch) + sway;
-  float yCenter = aAnchor.y + nearGear * 0.18 * (aMisc.z - 0.35) + isBokeh * 0.22 * cos(phase * 6.283 + aMisc.x * 12.0);
+  float yCenter = aAnchor.y + nearGear * 0.18 * (aMisc.z - 0.35) + floating * 0.22 * cos(phase * 6.283 + aMisc.x * 12.0);
 
-  // Velocity stretch scales cleanly with note speed & gear proximity (short rounded orbs for classical/jazz bokeh)
-  float len = isBokeh > 0.5
+  // Keep the speed cues local so streaks don't cut across the artwork.
+  float len = floating > 0.5
     ? aSpec.y * (3.6 + 1.8 * uStretch)
-    : aSpec.x * (0.55 + 2.25 * uStretch) * (0.7 + 0.65 * nearGear) * (isSilk > 0.5 ? 1.25 : 1.0);
-  float wid = aSpec.y * (0.85 + 0.35 * nearGear) * (isBokeh > 0.5 ? 2.4 : 1.0);
+    : aSpec.x * (0.11 + 0.20 * uStretch) * (0.7 + 0.65 * nearGear);
+  float wid = aSpec.y * (1.6 + 2.4 * uStretch + 0.45 * nearGear);
 
   vec3 worldPos = vec3(
     xCenter + position.x * wid + position.z * len * shearX,
@@ -252,14 +251,10 @@ void main() {
   float shape = 0.0;
   float coreHot = 0.0;
   if (uMaterial < 1.5) {
-    // 0=water (classical) & 1=brass (jazz): soft floating bokeh light orbs
+    // No hard discs or rims on the quiet profiles.
     vec2 d = (vUv - 0.5) * 2.0;
-    float r = length(d);
-    if (r >= 1.0) discard;
-    float disc = smoothstep(1.0, 0.35, r);
-    float rim = exp(-pow((r - 0.68) * 6.0, 2.0)) * 0.55;
-    shape = (disc * 0.65 + rim) * vAlpha;
-    coreHot = smoothstep(0.6, 0.0, r) * 0.45;
+    shape = exp(-5.0 * dot(d, d)) * vAlpha;
+    coreHot = shape * 0.45;
   } else {
     // vUv.y: 1 = leading comet head (toward camera/gear), 0 = trailing aerodynamic tail
     float across = abs(vUv.x - 0.5) * 2.0;
@@ -322,8 +317,8 @@ void main() {
   float zMax = 6.5;
   float z = mix(zMin, zMax, phase);
 
-  float len = aSpec.x * (0.65 + 2.10 * uStretch);
-  float wid = aSpec.y;
+  float len = aSpec.x * (0.05 + 0.11 * uStretch);
+  float wid = aSpec.y * 4.8;
 
   // Radial tangent orientation around the outer peripheral corridor
   vec2 rad = normalize(aAnchor.xy + vec2(0.0001));
