@@ -8,7 +8,7 @@ import { eventSpan, KeysoundVoices, type KeysoundBank } from '../audio/keysounds
 import { MUFFLED_CUTOFF_HZ } from '../audio/songPreview';
 import { createFxCore } from '../audio/fxCore';
 import { FxRack, planFx, type FxCue } from '../audio/fxRack';
-import { emptyPressNote, planStemKeysounds, StemKeysoundVoices, type StemKeysoundPlan } from '../audio/stemKeysounds';
+import { emptyPressNote, planStemKeysounds, StemKeysoundVoices, type MelodyRoute, type StemKeysoundPlan } from '../audio/stemKeysounds';
 import { AutoPlayer } from '../engine/autoplay';
 import { cameraConfig, gaugeRules, judgementConfig, keyModes, sideLanesOf } from '../engine/config';
 import { JudgementTable } from '../engine/judgement';
@@ -18,7 +18,7 @@ import { Ruleset, rulesetConfigs } from '../engine/ruleset';
 import { ScrollModel } from '../engine/scroll';
 import { GameSession, type SessionEvent, type SessionResult } from '../engine/session';
 import { TempoMap } from '../engine/tempo';
-import type { Chart, StemName } from '../engine/types';
+import type { AudioTrack, Chart } from '../engine/types';
 import { GamepadPoller, padCodeLabel, type PadEvent } from '../input/gamepad';
 import { InputManager } from '../input/InputManager';
 import { PadPlayControls, type PadPlayAction } from '../input/padPlay';
@@ -108,7 +108,8 @@ export interface PlaySetup {
   /** Decoded audio; null plays the chart silently (tests). */
   buffer: AudioBuffer | null;
   /** Stems a generated chart's keysounds play (same placement as `buffer`; empty = no keysounds). */
-  stems?: ReadonlyMap<StemName, AudioBuffer>;
+  stems?: ReadonlyMap<AudioTrack, AudioBuffer>;
+  melodyRoute?: MelodyRoute;
   /** Note keysounds of an imported chart (null = none). */
   keysounds?: KeysoundBank | null;
   /** Where the buffer sits on the song timeline (practice buffers are stretched segments). */
@@ -859,8 +860,8 @@ export class PlayController {
       this.pad = new GamepadPoller(this.onPad, { turntable: { steps: settings.turntableSteps, releaseMs: settings.turntableReleaseMs } });
       this.pad.start();
     }
-    const stems = this.setup.stems ?? new Map<StemName, AudioBuffer>();
-    this.stemPlan = stems.size > 0 && !this.voices ? planStemKeysounds(this.session.notes, this.durationMs, [...stems.keys()]) : null;
+    const stems = this.setup.stems ?? new Map<AudioTrack, AudioBuffer>();
+    this.stemPlan = stems.size > 0 && !this.voices ? planStemKeysounds(this.session.notes, this.durationMs, [...stems.keys()], undefined, this.setup.melodyRoute) : null;
     const plan = this.stemPlan;
     this.stemVoices = plan ? new StemKeysoundVoices(this.engine.ctx, this.engine.keysoundBus, plan, stems, bufferPlacement) : null;
     const cuts = plan ? plan.stems.map((stem) => ({ buffer: stems.get(stem) as AudioBuffer, ranges: plan.ranges[stem] ?? [] })) : [];
@@ -1099,7 +1100,7 @@ export class PlayController {
   private keysoundStems(): string[] {
     const stems = this.setup.stems;
     if (!stems || stems.size === 0 || this.voices) return [];
-    return planStemKeysounds(this.chart.notes, this.durationMs, [...stems.keys()])?.stems ?? [];
+    return planStemKeysounds(this.chart.notes, this.durationMs, [...stems.keys()], undefined, this.setup.melodyRoute)?.stems ?? [];
   }
 
   private rebuildScroll(): void {

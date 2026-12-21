@@ -26,6 +26,8 @@ import math
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from ..analysis.stems import STEM_NAMES
 from ..config import TIERS_SYSTEM, key_modes
 from ..difficulty.consistency import chart_consistency
@@ -39,11 +41,22 @@ from ..chart.keysounds import keysound_meta, mark_sound_ends
 from ..chart.lanes import lane_infos
 from ..chart.tempo import TempoMap
 from ..difficulty.tiers import resolve_tier
+from .audio_follow import VERSION as AUDIO_FOLLOW_VERSION
 from .fit import thinned
 from .fx import fx_notes
+from .ln_optimizer import optimize_long_notes
+from .musicality import (
+    detect_style_profile,
+    optimize_musicality,
+    settings as musicality_settings,
+    settings_payload as musicality_payload,
+)
+from .quality_model import score_notes as score_chart_quality
+from .density_prior import DENSITY, TEMPO_EXPONENT
 
 # the request and conversion's form; part of every chart id (a new one makes charts anew)
 MAPPER_VERSION = "3"
+ACCELERATION_VERSION = 1
 # a note within this of an analysed onset follows that onset's stem (keysounds)
 SRC_TOLERANCE_MS = 45.0
 # holds shorter than this are taps
@@ -74,13 +87,73 @@ def stars_for(level: float, table: list[list[float]]) -> float:
     return pts[-1][1]
 
 
+LAYOUT_FIT_VERSION = 2
+CPU_LAYOUT_VERSION = LAYOUT_FIT_VERSION  # its name while only the CPU used it
+
+
+def layout_fit(cfg: dict[str, Any]) -> bool:
+    """Before a retry, the same draw's second lane layout (musicality v2's neutral beam) for a chart
+    one level outside its tier, and the valid trims of earlier draws kept for the last resort
+    (Mapper._fitted). The CPU's since 153bb13; a GPU's too: a GPU decode is still tens of seconds a
+    song (docs/MAPPER_GPU_SPEED.md), the layout a moment of the server's CPU. Part of the chart id."""
+    if not (cfg.get("accelerate") and not cfg.get("parallel")):
+        return False
+    mus = musicality_settings(cfg)
+    return bool(mus and int(mus["version"]) >= 2 and float(mus["patternWeight"]) > 0)
+
+
+cpu_layout_fit = layout_fit  # the name earlier builds and tests use
+
+
+#: the holdNoteRatio range the CUDA worker's v32 anchors were checked under (docs/MAPPER_GPU_SPEED.md,
+#: 2차): 0.0, 0.1 and 0.2 rated as the model's own hold share did at the same stars; the CPU worker's
+#: anchors and other ratios keep the original curve
+CUDA_HOLD_RATIOS = (0.0, 0.2)
+
+
+def _hold_ratio_calibrated(cfg: dict[str, Any]) -> bool:
+    ratio = cfg.get("holdNoteRatio")
+    if ratio is None:
+        return True
+    low, high = CUDA_HOLD_RATIOS
+    return not cfg.get("_cpu") and low <= float(ratio) <= high
+
+
+def calibrated_anchors(cfg: dict[str, Any], key_mode: str) -> list[list[float]]:
+    # A lane-head adapter only changes the column logits. Preserve the base model's
+    # difficulty calibration, including for +FX. General-purpose LoRAs may change density.
+    adapter = lora_of(key_mode, cfg)
+    if (not cfg.get("accelerate") or cfg.get("parallel") or (adapter and not adapter.get("laneHead"))
+            or conditions_of(key_mode, cfg)):
+        return []
+    mode = f"{len(columns(key_mode))}K"
+    model = cfg.get("model", "v32")
+    if model == "v32" and (
+        not cfg.get("hitsounds", True)
+        or not _hold_ratio_calibrated(cfg) or cfg.get("temperature") is not None
+        or cfg.get("lookback", .5) != .5 or cfg.get("lookahead", .4) != .4
+    ):
+        return []
+    # v32's anchors were measured per device: the CPU worker's under "v32", a CUDA worker's
+    # (its fp16 and fp32 alike) under "v32@cuda"
+    stars = cfg.get("acceleratedStars") or {}
+    anchors = stars.get(model, {}) if model != "v32" or cfg.get("_cpu") else stars.get("v32@cuda", {})
+    # FX holds and taps change the measured level. An explicit [] keeps the
+    # original curve for this variant even when the key count has a new fit.
+    return anchors.get(key_mode, anchors.get(mode, []))
+
+
 def stars_table(cfg: dict[str, Any], key_mode: str | None = None) -> list[list[float]]:
     """The level -> star rating table of a key mode's charts: starsForLevelByMode of its key count
     (4K+FX and 6K+FX are made as 4K and 6K), else starsForLevel."""
     if key_mode is not None:
+        mode = f"{len(columns(key_mode))}K"
         by_mode = cfg.get("starsForLevelByMode") or {}
-        table = by_mode.get(f"{len(columns(key_mode))}K")
+        table = by_mode.get(mode)
         if table:
+            anchors = calibrated_anchors(cfg, key_mode)
+            if anchors:
+                return [[level, stars] for level, stars in sorted({**dict(table), **dict(anchors)}.items())]
             return table
     return cfg["starsForLevel"]
 
@@ -107,15 +180,54 @@ CHART_SETTINGS = (
 )
 
 
+def density_tag(mode: str | None = None) -> str:
+    """A retrained curve changes the repeat guidance, including for +FX."""
+    keys = f"{len(columns(mode))}K" if mode else None
+    inputs = (DENSITY[keys], TEMPO_EXPONENT[keys]) if keys else (DENSITY, TEMPO_EXPONENT)
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:12]
+
+
 def settings_tag(cfg: dict[str, Any]) -> str:
     payload = {k: cfg.get(k) for k in CHART_SETTINGS}
+    if cfg.get("audioFollow"):
+        payload["audioFollow"] = AUDIO_FOLLOW_VERSION
+    if cfg.get("accelerate"):
+        payload["accelerate"] = ACCELERATION_VERSION
+        payload["density"] = density_tag()
+        if layout_fit(cfg):
+            payload["laneFit"] = LAYOUT_FIT_VERSION
+        model = cfg.get("model", "v32")
+        if model == "v32":
+            # The anchors of the worker's device (calibrated_anchors); configurations
+            # that bypass calibration keep the previous tag. The selection screen
+            # caches briefs under this tag.
+            payload["acceleratedStars"] = {
+                mode: anchors for mode in ("4K", "4K+FX", "5K", "6K", "6K+FX", "8K")
+                if (anchors := calibrated_anchors(cfg, mode))
+            } or None
+        else:
+            payload["acceleratedStars"] = (cfg.get("acceleratedStars") or {}).get(model)
     # the adapters and conditions in use make other charts too (absent, the tag is what it was)
     if cfg.get("_lora"):
         payload["lora"] = {str(k): v["tag"] for k, v in sorted(cfg["_lora"].items())}
     conditions = {k: v for k, v in (cfg.get("conditions") or {}).items() if not k.startswith("_") and v}
     if conditions:
         payload["conditions"] = conditions
+    mus = musicality_payload(cfg)
+    if mus:
+        payload["musicality"] = mus
+    if cfg.get("_source"):
+        payload["source"] = cfg["_source"]
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:8]
+
+
+def source_tag(cfg: dict[str, Any]) -> str:
+    """The source of the charts in short (runtime.source_identity: Mapper.config puts it in the config
+    as `_source`): "<commit's 12 digits>", "dev-<fingerprint>", "" for the original."""
+    source = cfg.get("_source") or {}
+    if source.get("dev"):
+        return f"dev-{source['dev']}"
+    return str(source.get("commit") or "")[:12]
 
 
 def lora_of(key_mode: str, cfg: dict[str, Any]) -> dict[str, Any] | None:
@@ -154,11 +266,24 @@ def chart_id(analysis: dict[str, Any], key_mode: str, difficulty: str, level: in
         "camera": cfg.get("cameraFrom", "notes"),
     }
     # an adapter's or a condition's charts are other charts; without either the id is what it was
+    if cfg.get("audioFollow"):
+        payload["audioFollow"] = AUDIO_FOLLOW_VERSION
+    if cfg.get("accelerate"):
+        payload["accelerate"] = ACCELERATION_VERSION
+        payload["density"] = density_tag(key_mode)
+        if layout_fit(cfg):
+            payload["laneFit"] = LAYOUT_FIT_VERSION
     lora, conditions = lora_of(key_mode, cfg), conditions_of(key_mode, cfg)
     if lora:
         payload["lora"] = lora["tag"]
     if conditions:
         payload["conditions"] = conditions
+    mus = musicality_payload(cfg, key_mode)
+    if mus:
+        payload["musicality"] = mus
+    # charts of another Mapperatorinator source are other charts (the original's keep their ids)
+    if cfg.get("_source"):
+        payload["source"] = cfg["_source"]
     return "c" + hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:20]
 
 
@@ -374,17 +499,22 @@ def notes_from_osu(text: str, lanes: list[int]) -> list[dict[str, Any]]:
         if len(f) < 4:
             continue
         x, t, kind = float(f[0]), float(f[2]), int(f[3])
+        # A supplied beat grid can start just before sample zero. A negative
+        # bin would abort difficulty estimation after the entire decode.
+        if not math.isfinite(t) or not math.isfinite(x):
+            continue
+        head = max(0.0, t)
         column = min(keys - 1, max(0, int(math.floor(x * keys / OSU_WIDTH))))
         if column >= len(lanes):
             continue
         lane = lanes[column]
         if kind & 128 and len(f) > 5:
             end = float(f[5].split(":")[0])
-            if end - t >= MIN_HOLD_MS:
-                notes.append({"t": t, "lane": lane, "type": "hold", "endT": end})
+            if math.isfinite(end) and end - head >= MIN_HOLD_MS:
+                notes.append({"t": head, "lane": lane, "type": "hold", "endT": end})
                 continue
-        if kind & (1 | 128):
-            notes.append({"t": t, "lane": lane, "type": "tap"})
+        if t >= -50 and kind & (1 | 128):
+            notes.append({"t": head, "lane": lane, "type": "tap"})
     notes, _ = drop_conflicts(notes)
     return notes
 
@@ -482,12 +612,91 @@ def predicted_meta(
     }
 
 
+def _play_metrics(notes: list[dict[str, Any]], analysis: dict[str, Any], key_mode: str,
+                  sections: list[dict[str, Any]], tempo: TempoMap, params: Any) -> dict[str, Any]:
+    last = max(n.get("endT", n["t"]) for n in notes)
+    span = max(float(analysis["durationMs"]), last + 1.0)
+    est = estimate(notes, key_mode, len(lane_infos(key_mode)), span, params.min_jack_ms,
+                   params.level_table, params.level_factor)
+    return {
+        **est,
+        "noteCount": len(notes),
+        "patterns": pattern_summary(notes, key_mode),
+        "keysound": keysound_meta(notes),
+        "consistency": chart_consistency(notes, sections, key_mode, tempo.beats_per_bar),
+    }
+
+
+def _effects(notes, timing, sections, lanes, analysis, hits, cfg):
+    if cfg.get("cameraFrom") == "structure":
+        return camera_effects(sections, TempoMap(timing), notes, lanes, analysis.get("onsets", []), [])
+    return camera_from_notes(notes, timing, lanes, hits)
+
+
+def shared_timing(chart: dict[str, Any]) -> dict[str, Any]:
+    """The timing supplied to the generator before this particular chart's local delay."""
+    timing = chart["timing"]
+    gen = chart["meta"]["generator"]
+    report = gen.get("audioFollow") or {}
+    if report.get("phaseMs") and not gen.get("retimed"):
+        return {**timing, "offsetMs": report["inputOffsetMs"]}
+    return timing
+
+
+def follow_audio(chart: dict[str, Any], analysis: dict[str, Any], cfg: dict[str, Any],
+                 pcm: np.ndarray, sr: int, quiet: list[tuple[float, float]],
+                 osu_text: str, moves: Any = None) -> None:
+    """Apply local audio evidence only to the winning decode, including its own camera accents."""
+    from .audio_follow import align
+
+    meta = chart["meta"]
+    gen = meta["generator"]
+    mode = meta["keyMode"]
+    notes, moved, report = align(chart, analysis, cfg, pcm, sr, quiet)
+    gen["audioFollow"] = report
+    gen["version"] += f"+f{report['version']}"
+    delay = report.get("phaseMs", 0.)
+    if not moved and not report["relaned"] and not delay:
+        return
+    lanes = lane_infos(mode)
+    problems = structural_problems(notes, len(lanes))
+    if problems:
+        raise ValueError("채보 구조 오류 (음원 보정): " + "; ".join(problems[:5]))
+    if delay:
+        report["inputOffsetMs"] = chart["timing"]["offsetMs"]
+        chart["timing"] = {**chart["timing"], "offsetMs": round(report["inputOffsetMs"] + delay, 6)}
+        chart["sections"] = chart_sections(analysis, TempoMap(chart["timing"]))
+    if moved or delay:
+        # A global translation preserves the length of every hold. Rebind the
+        # keysounds against the actual PCM at the new times, including releases.
+        destinations = set(moved.values())
+        changed = [n for n in notes if delay or n["t"] in destinations]
+        for n in changed:
+            n.pop("src", None)
+            n.pop("srcEnd", None)
+        attach_sources(changed, analysis.get("onsets", []))
+        mark_sound_ends(changed, analysis)
+        if gen.get("fx"):
+            fx = gen["fx"]
+            fx["rate"] = round((fx["taps"] + fx["holds"]) / len({n["t"] for n in notes}), 4)
+
+    params = resolve_tier(mode, meta["difficulty"], gen["targetLevel"])
+    meta.update(_play_metrics(notes, analysis, mode, chart["sections"], TempoMap(chart["timing"]), params))
+    hits = hits_from_osu(osu_text)
+    if moves is not None and (gen.get("timingSteady") or {}).get("notesMoved"):
+        hits = [(moves.time(t), bits, v) for t, bits, v in hits]
+    hits = [(moved.get(round(t + delay, 3), t + delay), bits, v) for t, bits, v in hits]
+    chart["effects"] = _effects(notes, chart["timing"], chart["sections"], lanes, analysis, hits, cfg)
+    chart["notes"] = notes
+
+
 def make_chart(
     analysis: dict[str, Any], key_mode: str, difficulty: str, level: int, seed: int, cid: str, cfg: dict[str, Any], meta: dict[str, Any],
     osu_text: str, info: dict[str, Any], target_level: int | None = None, song_timing: dict[str, Any] | None = None,
     quiet: list[tuple[float, float]] | None = None, found_timing: dict[str, Any] | None = None,
     timing_fixed: list[dict[str, Any]] | None = None, timing_steady: dict[str, Any] | None = None, moves: Any = None,
     stars: float | None = None, max_level: int | None = None, fit: dict[str, Any] | None = None,
+    *, neutral_layout: bool = False,
 ) -> dict[str, Any]:
     """One of our charts from the .osu Mapperatorinator made (`target_level`: the level asked for,
     None for a tier's default chart; `song_timing`: the timing it was given, None when it found
@@ -513,6 +722,48 @@ def make_chart(
         raise ValueError("Mapperatorinator가 만든 채보에 노트가 없습니다")
     attach_sources(notes, analysis.get("onsets", []))
     notes = normalize_notes(notes, tempo)
+    sections = chart_sections(analysis, tempo)
+    m_cfg = musicality_settings(cfg)
+    ln_report: dict[str, Any] | None = None
+    if m_cfg is not None and bool(m_cfg.get("lnOptimize", True)):
+        style = detect_style_profile(analysis, tempo)
+        # Pre-musicality: clear physically impossible cross-lane hold congestion & short-sound surges
+        # while leaving same-lane tail checks until after lane reassignment (avoids unnecessary trims).
+        notes, ln_pre = optimize_long_notes(
+            notes,
+            analysis,
+            key_mode,
+            difficulty,
+            tempo,
+            explicit_hold_ratio=cfg.get("holdNoteRatio") is not None,
+            genre_ln_scale=float(style["lnScale"]),
+            same_lane=False,
+            congestion=True,
+        )
+        ln_report = dict(ln_pre)
+    notes, musicality_report = optimize_musicality(
+        notes, analysis, sections, key_mode, difficulty, tempo, cfg, neutral_layout=neutral_layout,
+    )
+    if m_cfg is not None and bool(m_cfg.get("lnOptimize", True)):
+        # Post-musicality: trim any remaining same-lane release traps on final lanes.
+        notes, ln_post = optimize_long_notes(
+            notes,
+            analysis,
+            key_mode,
+            difficulty,
+            tempo,
+            explicit_hold_ratio=True,
+            same_lane=True,
+            congestion=False,
+        )
+        if ln_report is not None:
+            ln_report["trimmed"] += ln_post["trimmed"]
+            ln_report["toTap"] += ln_post["toTap"]
+        if musicality_report is not None and ln_report is not None:
+            musicality_report["ln"] = ln_report
+    pre_fx_problems = structural_problems(notes, len(lanes))
+    if pre_fx_problems:
+        raise ValueError("채보 구조 오류 (FX 전): " + "; ".join(pre_fx_problems[:5]))
     hands = lane_hands(key_mode)
 
     def placed(ns: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
@@ -535,10 +786,19 @@ def make_chart(
     if problems:
         raise ValueError("채보 구조 오류: " + "; ".join(problems[:5]))
     mark_sound_ends(notes, analysis)
-    last = max(n.get("endT", n["t"]) for n in notes)
-    span = max(duration, last + 1.0)
-    est = estimate(notes, key_mode, len(lanes), span, params.min_jack_ms, params.level_table, params.level_factor)
-    sections = chart_sections(analysis, tempo)
+    quality_summary: dict[str, Any] | None = None
+    if m_cfg is not None:
+        qm = score_chart_quality(notes, key_mode, difficulty)
+        quality_summary = {
+            "version": qm["version"],
+            "score": qm["score"],
+            "patternScore": qm["patternScore"],
+            **({"worstSpans": qm["worstSpans"]} if qm.get("worstSpans") else {}),
+        }
+    mus_tag = musicality_payload(cfg, key_mode)
+    gen_version = f"mapperatorinator-{cfg.get('model', 'v32')}-{MAPPER_VERSION}" + (f"+m{mus_tag['version']}" if mus_tag else "")
+    if cfg.get("accelerate"):
+        gen_version += f"+a{ACCELERATION_VERSION}"
     return {
         "formatVersion": 1,
         "meta": {
@@ -551,22 +811,13 @@ def make_chart(
             "lanes": [l["id"] for l in key_modes()[key_mode]["lanes"]],
             "difficulty": difficulty,
             "difficultySystem": TIERS_SYSTEM,
-            "level": est["level"],
-            "rating": est["rating"],
+            **_play_metrics(notes, analysis, key_mode, sections, tempo, params),
             "durationMs": duration,
-            "noteCount": len(notes),
-            "nps": est["nps"],
-            "effectiveNps": est["effectiveNps"],
             "densityLimited": False,
-            "skillset": est["skillset"],
-            "handLoad": est["handLoad"],
-            "patterns": pattern_summary(notes, key_mode),
-            "keysound": keysound_meta(notes),
             "repeatConsistency": None,
-            "consistency": chart_consistency(notes, analysis.get("sections", []), key_mode, tempo.beats_per_bar),
             "generator": {
                 "name": "mapperatorinator",
-                "version": f"mapperatorinator-{cfg.get('model', 'v32')}-{MAPPER_VERSION}",
+                "version": gen_version,
                 "model": cfg.get("model", "v32"),
                 "analyzer": f"{analysis['analyzer']['name']}-{analysis['analyzer']['version']}",
                 "seed": seed,
@@ -575,13 +826,19 @@ def make_chart(
                 "targetLevel": level,
                 "stars": stars if stars is not None else stars_of(aim_of(key_mode, difficulty, target_level), cfg, key_mode),
                 "keycount": len(columns(key_mode)),
+                **({"acceleration": {**info["acceleration"], "densityTag": density_tag(key_mode)}}
+                   if info.get("acceleration") else {}),
                 # how the chart was kept in its tier's range (fit.py): the tries (stars, level, rating)
                 # and the notes taken out of the last
                 **({"fit": fit} if fit else {}),
                 **({"thinned": thinned_from} if thinned_from else {}),
                 # the LoRA adapter merged into the model for the notes (lora.py): its tag (of the
-                # weights file) and rank; absent for the base model
-                **({"lora": {"tag": lora_of(key_mode, cfg)["tag"], "r": lora_of(key_mode, cfg).get("r")}} if info.get("lora") and lora_of(key_mode, cfg) else {}),
+                # weights and the adapter's settings), rank and alpha; absent for the base model
+                **({"lora": {"tag": lora_of(key_mode, cfg)["tag"], "r": lora_of(key_mode, cfg).get("r"), "alpha": lora_of(key_mode, cfg).get("alpha")}}
+                   if info.get("lora") and lora_of(key_mode, cfg) else {}),
+                # Mapperatorinator's source when it is not the original (the GRG fork's commit, or a
+                # development checkout's fingerprint)
+                **({"source": cfg["_source"]} if cfg.get("_source") else {}),
                 # the model's other conditions it was made with (mapper.json conditions)
                 **({"conditions": conditions_of(key_mode, cfg)} if conditions_of(key_mode, cfg) else {}),
                 # "song": the timing of the song's first chart, given; "model": found for this chart
@@ -596,6 +853,10 @@ def make_chart(
                 # the key notes moved to the FX lanes (fx.fx_notes): their share of the note instants
                 # and the tier's, taps and holds, left and right
                 **({"fx": fx} if fx else {}),
+                # music-aware lane optimization & repeat memory (musicality.optimize_musicality)
+                **({"musicality": musicality_report} if musicality_report else {}),
+                # CPU-trained commercial playability score (quality_model.score_notes)
+                **({"qualityModel": quality_summary} if quality_summary else {}),
                 # notes the model put in a silence of the song (or past its end), dropped
                 "silentDropped": silent,
                 "seconds": info.get("seconds"),
@@ -609,23 +870,59 @@ def make_chart(
         "sections": sections,
         # the camera: from the chart's own notes and hitsounds (mapper.json cameraFrom "notes"), or
         # from the analysed sections as before ("structure")
-        "effects": (
-            camera_effects(sections, tempo, notes, lanes, analysis.get("onsets", []), [])
-            if cfg.get("cameraFrom") == "structure"
-            else camera_from_notes(notes, timing, lanes, hits)
-        ),
+        "effects": _effects(notes, timing, sections, lanes, analysis, hits, cfg),
         "notes": notes,
+    }
+
+
+def audio_cues(analysis: dict[str, Any]) -> dict[str, Any]:
+    """Send only the local audio features used by the fork, never a reference chart."""
+    waveform = analysis.get("waveform") or {}
+    return {
+        "durationMs": analysis.get("durationMs"),
+        "bpm": (analysis.get("tempo") or {}).get("bpm"),
+        "sections": analysis.get("sections") or [],
+        "waveform": {k: waveform[k] for k in ("peaks", "frameMs") if k in waveform},
+        "onsets": [{k: o[k] for k in ("t", "pitch", "melody", "harmonic", "source") if k in o}
+                   for o in analysis.get("onsets", []) if "t" in o],
     }
 
 
 def request_for(
     key_mode: str, level: float, seed: int, cfg: dict[str, Any], audio: Path, out: Path, beatmap: Path | None, meta: dict[str, Any],
-    end_ms: float | None = None, stars: float | None = None,
+    end_ms: float | None = None, stars: float | None = None, cues: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """`level`: the rating aimed at (its star rating: stars_of); `stars`: a star rating to ask for
     instead (a try of fit.py); `end_ms`: where the music ends when the song ends in a silence (the
     model stops there)."""
+    extra: dict[str, Any] = {}
+    adapter = lora_of(key_mode, cfg)
+    if adapter:
+        extra.update(lora=adapter["path"], loraTag=adapter["tag"])
+        if adapter.get("laneHead"):
+            extra["laneHead"] = True
+    if cfg.get("accelerate"):
+        extra["accelerate"] = True
+        mus = musicality_payload(cfg, key_mode)
+        if cues and not cfg.get("parallel") and mus:
+            extra["useMelody"] = mus["melodyWeight"] > 0
+            extra["useRepeats"] = mus["repeatWeight"] > 0 and cfg.get("holdNoteRatio") is None
+            if extra["useMelody"] or extra["useRepeats"]:
+                extra["cues"] = cues
+            mode = f"{len(columns(key_mode))}K"
+            density = DENSITY[mode]
+            bpm = float(cues.get("bpm") or 145)
+            ratio = max(.5, min(2., bpm / 145)) if math.isfinite(bpm) and bpm > 0 else 1.
+            extra["density"] = density[min(len(density), max(1, round(level))) - 1] * ratio ** TEMPO_EXPONENT[mode]
+    gpu = cfg.get("gpuDecode") or {}
+    if (cfg.get("accelerate") and not cfg.get("parallel") and not cfg.get("_cpu") and gpu
+            and cfg.get("model", "v32") in gpu.get("models", ())):
+        # how a CUDA worker decodes (worker.Generator.args_for) the models it was measured with: like
+        # the precision, not part of the chart id; a source without it decodes as before
+        extra.update(gpuSegments=int(gpu.get("segments") or 1), gpuSegmentsMinGiB=float(gpu.get("minMemoryGiB") or 0),
+                     gpuGuardedEncoder=bool(gpu.get("guardedEncoder", False)))
     return {
+        **extra,
         "endTime": None if end_ms is None else int(round(end_ms + float((cfg.get("silence") or {}).get("endPadMs", 200.0)))),
         "audio": str(audio), "out": str(out), "beatmap": str(beatmap) if beatmap else None, "model": cfg.get("model", "v32"),
         "keycount": len(columns(key_mode)), "difficulty": stars if stars is not None else stars_of(level, cfg, key_mode), "seed": int(seed),
@@ -635,5 +932,4 @@ def request_for(
         "precision": cfg.get("precision", "auto"), "device": "cpu" if cfg.get("_cpu") else "auto",
         "title": meta.get("title"), "artist": meta.get("artist"),
         **conditions_of(key_mode, cfg),
-        **({"lora": lora_of(key_mode, cfg)["path"]} if lora_of(key_mode, cfg) else {}),
     }

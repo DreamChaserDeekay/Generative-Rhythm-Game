@@ -29,7 +29,9 @@ class TempoMap:
             self.start_ms.append(ms)
             self.ms_per_beat.append(60000.0 / float(p["bpm"]))
         meter = timing.get("meter") or [{"measure": 0, "beatsPerMeasure": 4}]
-        self.beats_per_bar = int(meter[0]["beatsPerMeasure"])
+        # A first bar cut short (red lines a fraction of a beat apart at the start of a timing the
+        # model found: a measure of 0.5 beats) is no meter; the first whole one is.
+        self.beats_per_bar = next((int(m["beatsPerMeasure"]) for m in meter if float(m["beatsPerMeasure"]) >= 1), 4)
         stops = sorted((s for s in timing.get("stops") or [] if float(s["durationMs"]) > 0), key=lambda s: s["beat"])
         self.stop_beat = [float(s["beat"]) for s in stops]
         self.stop_ms = [float(s["durationMs"]) for s in stops]

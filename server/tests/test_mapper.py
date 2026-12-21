@@ -268,12 +268,17 @@ def test_the_settings_screen_settings_are_kept_and_make_other_charts(mapped: Tes
     sid = mapped.post("/api/songs/demo", json={"bpm": 128, "bars": 12, "seed": 2}).json()["song"]["id"]
     req = {"keyMode": "6K", "difficulty": "EXPERT", "brief": True}
     old = mapped.post(f"/api/songs/{sid}/charts", json=req).json()["meta"]
-    r = mapped.put("/api/mapper/settings", json={"starsScale": 1.25, "holdNoteRatio": 0.3, "precision": "fp16"})
-    assert r.status_code == 200 and r.json()["settings"] == {**before["settings"], "starsScale": 1.25, "holdNoteRatio": 0.3, "precision": "fp16"}
+    r = mapped.put("/api/mapper/settings", json={"starsScale": 1.25, "precision": "fp16"})
+    assert r.status_code == 200 and r.json()["settings"] == {**before["settings"], "starsScale": 1.25, "precision": "fp16"}
     assert json.loads(rt.settings_path().read_text(encoding="utf-8"))["starsScale"] == 1.25  # kept in the runtime folder
     new = mapped.post(f"/api/songs/{sid}/charts", json=req).json()["meta"]
     assert new["chartId"] != old["chartId"] and new["generator"]["stars"] == round(old["generator"]["stars"] * 1.25, 2)
     assert mapped.get("/api/health").json()["generator"] != tag  # the song select drops its old briefs
+    # a hold ratio of one's own makes other charts too (and leaves the calibrated anchors: charts.calibrated_anchors)
+    r = mapped.put("/api/mapper/settings", json={"holdNoteRatio": 0.3})
+    assert r.json()["settings"] == {**before["settings"], "starsScale": 1.25, "holdNoteRatio": 0.3, "precision": "fp16"}
+    held = mapped.post(f"/api/songs/{sid}/charts", json=req).json()["meta"]
+    assert held["chartId"] not in (old["chartId"], new["chartId"])
     for bad in ({"model": "v99"}, {"starsScale": 9}, {"nope": 1}, {"lookback": 0.6, "lookahead": 0.4}):
         assert mapped.put("/api/mapper/settings", json=bad).status_code == 400
     # settings of earlier builds (the old generator's switch, the app's beats) are taken and ignored
@@ -478,15 +483,20 @@ def test_a_first_chart_whose_timing_lost_the_beat_is_made_again_without_it(tmp_p
         kept = mapper.generate(_analysis(), "4K", "HARD", None, 1, meta, wav)
         assert "timingFixed" not in kept["meta"]["generator"] and [p["bpm"] for p in kept["timing"]["tempoMap"]] == [128.0, 3.0]
         monkeypatch.setattr(Mapper, "config", config)
+        # Worker timings omit setup and postprocessing. Count elapsed time once across retries.
+        clock = iter((2.0, 22.125, 23.0, 23.7))
+        monkeypatch.setattr("rhythm_server.mapper.perf_counter", lambda: next(clock))
         chart = mapper.generate(_analysis(), "4K", "HARD", None, 1, meta, wav)
         gen = chart["meta"]["generator"]
         assert gen["timing"] == "model" and [(d["why"], d["ms"]) for d in gen["timingFixed"]] == [("bounds", 20000.0)]
         assert [p["bpm"] for p in chart["timing"]["tempoMap"]] == [128.0]
         assert gen["seconds"] == pytest.approx(0.2)  # made twice: again on the timing without the lost beat
+        assert gen["wallSeconds"] == 20.125
         # a song's timing kept from before this check, with the lost beat, is checked as its next chart is made
         lost = timing_from_reds([(100.0, 468.75, 4), (20000.0, 20000.0, 4)])
         again = mapper.generate(_analysis(), "4K", "NORMAL", None, 1, meta, wav, lambda: lost)
         assert again["meta"]["generator"]["timing"] == "song" and again["meta"]["generator"]["timingFixed"]
+        assert again["meta"]["generator"]["wallSeconds"] == 0.7
         assert [p["bpm"] for p in again["timing"]["tempoMap"]] == [128.0] and again["meta"]["generator"]["seconds"] == pytest.approx(0.1)
     finally:
         mapper.close()
@@ -928,7 +938,9 @@ def test_a_key_counts_lora_adapter_makes_other_charts_that_say_so(mapped: TestCl
     assert mapper.config()["_lora"] == {}
     # an adapter for 6K in the runtime folder: 6K and 6K+FX (made as 6K) are other charts, 4K and 8K are not
     folder = _adapter(fake_mapper_runtime / "lora" / "6K")
-    assert lora.adapter(folder) == {"path": str(folder), "tag": hashlib.sha256(b"weights").hexdigest()[:12], "r": 64}
+    # its tag: the weights and the adapter's settings (lora.py)
+    settings = b"\0" + json.dumps({"peft_type": "LORA", "r": 64}, sort_keys=True, separators=(",", ":")).encode()
+    assert lora.adapter(folder) == {"path": str(folder), "tag": hashlib.sha256(b"weights" + settings).hexdigest()[:12], "r": 64, "alpha": None}
     with_lora = {m: mapped.post(f"/api/songs/{sid}/charts", json={"keyMode": m, "difficulty": "HARD", "brief": True}).json()["meta"]["chartId"] for m in base}
     assert {m for m in base if with_lora[m] != base[m]} == {"6K", "6K+FX"}
     assert mapped.get("/api/health").json()["generator"] != tag  # the song select drops its old briefs
@@ -936,7 +948,7 @@ def test_a_key_counts_lora_adapter_makes_other_charts_that_say_so(mapped: TestCl
     assert charts.request_for("6K", 6, 1, cfg, Path("a.wav"), Path("out"), None, {})["lora"] == str(folder)
     assert "lora" not in charts.request_for("8K", 6, 1, cfg, Path("a.wav"), Path("out"), None, {})
     chart = mapped.post(f"/api/songs/{sid}/charts", json={"keyMode": "6K", "difficulty": "HARD"}).json()["chart"]
-    assert chart["meta"]["chartId"] == with_lora["6K"] and chart["meta"]["generator"]["lora"] == {"tag": lora.adapter(folder)["tag"], "r": 64}
+    assert chart["meta"]["chartId"] == with_lora["6K"] and chart["meta"]["generator"]["lora"] == {"tag": lora.adapter(folder)["tag"], "r": 64, "alpha": None}
     assert installed  # PEFT was asked for before the worker
     # other weights are another adapter: other charts again
     (folder / "adapter_model.safetensors").write_bytes(b"trained longer")
@@ -964,3 +976,17 @@ def test_the_models_other_conditions_reach_the_worker_and_make_other_charts() ->
     assert charts.settings_tag(cond) != charts.settings_tag(cfg)
     # with neither an adapter nor a condition the ids are what they were before there were any
     assert charts.settings_tag(cfg) == charts.settings_tag({k: v for k, v in cfg.items() if k not in ("lora", "conditions")})
+
+
+def test_a_found_timing_that_starts_with_a_short_bar_keeps_its_meter() -> None:
+    """Red lines half a beat apart at the start of a timing the model found make a first measure of
+    0.5 beats; the bar is the first whole measure's (R03 of docs/MAPPER_GPU_SPEED.md divided by 0)."""
+    from rhythm_server.mapper.steady import timing_of
+
+    timing = timing_of([(0.0, 500.0, 4), (250.0, 500.0, 4), (4250.0, 500.0, 3)])
+    assert timing["meter"][0]["beatsPerMeasure"] == 0.5
+    assert TempoMap(timing).beats_per_bar == 4
+    assert TempoMap({"offsetMs": 0.0, "tempoMap": [{"beat": 0, "bpm": 120}],
+                     "meter": [{"measure": 0, "beatsPerMeasure": 3}]}).beats_per_bar == 3
+    assert TempoMap({"offsetMs": 0.0, "tempoMap": [{"beat": 0, "bpm": 120}],
+                     "meter": [{"measure": 0, "beatsPerMeasure": 0.25}]}).beats_per_bar == 4

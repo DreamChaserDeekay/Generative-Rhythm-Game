@@ -335,9 +335,23 @@ describe('a tier a song does not have', () => {
 });
 
 describe('what the chart info says about how an AI chart was made', () => {
+  it('shows generation time including cold start and keeps the worker time fallback', () => {
+    const meta = (wallSeconds: number) => ({
+      generator: { name: 'mapperatorinator', model: 'v32-mini', seconds: 12, wallSeconds },
+    }) as unknown as ServerChart['meta'];
+    expect(aiMakingLabel(meta(45.87))).toBe('v32-mini · 46초');
+    expect(aiMakingLabel(meta(NaN))).toBe('v32-mini · 12초');
+  });
+
   it('names the model, the precision (with the encoder when it differs) and the seconds', () => {
     const meta = (generator: Record<string, unknown>) => ({ chartId: 'c', level: 9, noteCount: 1, generator }) as unknown as ServerChart['meta'];
     expect(aiMakingLabel(meta({ name: 'grg', seed: 1 }))).toBeNull();
+    expect(aiMakingLabel(meta({ name: 'mapperatorinator', model: 'v32-mini', lora: { tag: 'local' }, seconds: 18 }))).toBe('v32-mini + LoRA · 18초');
+    expect(aiMakingLabel(meta({ name: 'mapperatorinator', model: 'v32-mini', lora: {} }))).toBe('v32-mini');
+    const adjusted = { version: 1, moved: 2, joined: 1, relaned: 0 };
+    expect(aiMakingLabel(meta({ name: 'mapperatorinator', model: 'v32-mini', lora: { tag: 'local' }, audioFollow: adjusted }))).toBe('v32-mini + LoRA · 음원 보정');
+    expect(aiMakingLabel(meta({ name: 'mapperatorinator', model: 'v32', audioFollow: { ...adjusted, moved: 0, joined: 0, relaned: 1 } }))).toBe('v32 · 음원 보정');
+    expect(aiMakingLabel(meta({ name: 'mapperatorinator', model: 'v32', audioFollow: { ...adjusted, moved: 0, joined: 0 } }))).toBe('v32 · 원안 유지');
     expect(aiMakingLabel(meta({ name: 'mapperatorinator', model: 'v32', precision: 'fp32', seconds: 83.4 }))).toBe('v32 · fp32 · 83초');
     // fp16 runs the encoder in fp32 (worker.encoder_fp32); the label tells such a chart from an older fp16 one
     expect(aiMakingLabel(meta({ name: 'mapperatorinator', model: 'v32', precision: 'fp16', encoder: 'fp32', seconds: 20.6 }))).toBe('v32 · fp16(인코더 fp32) · 21초');

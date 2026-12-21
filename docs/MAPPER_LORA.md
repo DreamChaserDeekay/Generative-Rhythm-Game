@@ -1,5 +1,7 @@
 # Mapperatorinator 5 · 6 · 8키 채보: LoRA 학습 준비 (2026-11-18, `claude/mapper-lora`)
 
+> **2026년 12월 16일 후속 실험** · [건반 배치 LoRA 학습과 적용](MAPPER_PATTERN_WEIGHTS.md)에서 CPU로 학습한 4·5·6·8키 가중치, 평가 결과와 설치 방법을 확인할 수 있다.
+
 요청: 백로그의 "mapperatorinator 5, 6, 8키 채보 학습". 이 문서는 학습 **전까지**의 준비다: 지금 무엇이 나쁜지의 숫자, 학습 없이 되는지, 데이터, 학습 절차와 Windows에서 되는지의 증명, 앱 연결, 사용자가 돌릴 것. 긴 학습은 돌리지 않았다(클라우드 세션과 GitHub 러너에는 GPU가 없다).
 
 - 클라우드 세션에서는 Mapperatorinator를 설치하거나 실행하지 않았다. 소스는 고정 커밋 `5884d1b`를 읽기만 했고, 실행은 GitHub Actions 러너에서만 했다.
@@ -251,7 +253,7 @@ Mapperatorinator의 가중치(`OliBomby/Mapperatorinator-v32`)는 카드에 `lic
 
 설정으로 줄일 수 **없는** 것: 시퀀스 길이(`src_seq_len` 2048 · `tgt_seq_len` 2560은 모델이 학습된 값이다), gradient checkpointing(모델 클래스는 지원한다고 표시하지만 학습 스크립트에 켜는 설정이 없다. 켜려면 업스트림 코드를 고쳐야 한다).
 
-**fp16의 위험.** 추론에서 fp16은 인코더 앞단이 큰 소리 구간에서 넘쳐 박자가 깨진 적이 있다(`docs/MAPPERATORINATOR.md` "fp16"). 학습의 `mixed_precision=fp16`은 가중치는 fp32로 두고 계산만 fp16으로 하지만 같은 앞단을 지난다. `--test`에서 loss가 `nan`이면 `--precision no`(fp32)로 돌린다. 느려지고 메모리를 더 쓴다. 러너에서는 fp32만 돌렸다.
+**fp16의 위험.** 추론에서 fp16은 인코더 앞단이 큰 소리 구간에서 넘쳐 박자가 깨진 적이 있다(`docs/MAPPERATORINATOR.md` "fp16"). 학습의 `mixed_precision=fp16`은 가중치는 fp32로 두고 계산만 fp16으로 하지만 같은 앞단을 지난다. `--test`에서 loss가 `nan`이면 `--precision no`(fp32)로 돌린다. 느려지고 메모리를 더 쓴다. 러너에서는 fp32만 돌렸다. 집 PC(RTX 2060)에서는 이전 소스의 fp16 loss가 실제로 `nan`이었다. GRG 포크 `87f21ce`부터는 멜 변환과 손실을 fp32로 두어 fp16 학습이 되고(스텝당 약 10초, 최고 3.7GB, gradient checkpointing과 미니배치 2), `train.py`가 이를 켠다([MAPPER_GPU_SPEED.md](MAPPER_GPU_SPEED.md#lora-학습-t1t3)).
 
 ### 러너에서 끝까지 돌려 본 것
 
@@ -277,7 +279,7 @@ Mapperatorinator의 가중치(`OliBomby/Mapperatorinator-v32`)는 카드에 `lic
 
 - **어댑터를 놓는 곳**: 실행 환경 폴더의 `lora/<N>K/`(`%LOCALAPPDATA%\Generative Rhythm\mapper\lora\8K\`). 그 폴더에 `adapter_config.json`과 `adapter_model.safetensors`가 있으면 그 키 수의 채보가 그 어댑터로 만들어진다. 4K+FX · 6K+FX는 4K · 6K로 만들므로 4K · 6K의 어댑터를 쓴다.
 - **설정**(`config/mapper.json`의 `lora`): `enabled`(false면 모든 키 수가 기본 모델), `adapters`(`{"8K": "8K-v2"}`처럼 키 수에 다른 폴더를 지정. `lora/` 아래의 이름이거나 절대 경로). 설정 화면에는 넣지 않았다.
-- **채보에 남는 것**: `meta.generator.lora = {"tag", "r"}`. `tag`는 가중치 파일(`adapter_model.safetensors`) sha256의 앞 12자리다. 워커가 실제로 합쳤다고 답한 채보에만 붙는다.
+- **채보에 남는 것**: `meta.generator.lora = {"tag", "r", "alpha"}`. `tag`는 가중치 파일(`adapter_model.safetensors`)과 `adapter_config.json`(JSON으로 읽어 키 순서 · 공백과 무관하게)을 함께 넣은 sha256의 앞 12자리다(2026-12-16, 처음에는 가중치 파일만이었다: `lora_alpha`만 바꾼 어댑터가 같은 채보 ID가 됐다). 워커가 실제로 합쳤다고 답한 채보에만 붙는다. 워커는 모델을 이 태그와 두 파일의 크기 · 수정 시각으로 구분해, 같은 폴더의 어댑터를 바꾸면 다시 올린다(`docs/MAPPERATORINATOR.md` "GRG 포크로 실행").
 - **채보 ID**: 어댑터가 있는 키 수의 채보는 ID 계산에 `lora: <tag>`가 더 들어간다. 그래서
   - 어댑터로 만든 채보와 기본 모델의 채보가 다른 채보다(둘 다 저장된 채 남는다).
   - 어댑터를 다시 학습해 파일이 바뀌면 또 다른 채보다.
@@ -340,7 +342,7 @@ $py = "$rt\venv\Scripts\python.exe"
 ### (b) 무료 · 유료 GPU
 
 - **Kaggle**(무료): P100 16GB 하나 또는 T4 16GB 둘, 주에 약 30시간(계정 설정 화면의 값이 기준이다), 세션은 12시간까지. 인터넷을 켤 수 있어 노트북 안에서 데이터를 받을 수 있다. **Colab**(무료)은 T4지만 세션 길이와 할당이 보장되지 않는다.
-- 노트북의 뼈대: `scripts/lora/cloud_notebook.py`(셀마다 `# %%`). 업스트림 소스를 고정 커밋으로 받고, 같은 두 스크립트로 데이터 → 10스텝 시험 → 학습 → 어댑터 zip까지 간다. **돌려 보지 않았다.** 받은 zip을 PC에서 풀어 `train.py --keys 8 --install <폴더>`로 놓는다.
+- 노트북의 뼈대: `scripts/lora/cloud_notebook.py`(셀마다 `# %%`). 게임 설정의 공개 포크 버전(`runtime.source.commit`)을 받고, 같은 두 스크립트로 데이터 → 10스텝 시험 → 학습 → 어댑터 zip까지 간다. **돌려 보지 않았다.** 받은 zip을 PC에서 풀어 `train.py --keys 8 --install <폴더>`로 놓는다.
 - T4도 bf16이 없어 fp16이나 fp32다. 16GB라 `--minibatch 2`(업스트림과 같다)로 시작한다.
 - **유료**: RTX 3090 · 4090(24GB, bf16 지원)이 시간당 약 0.2–0.7달러다(2026년 중반의 여러 글에서 본 값: RunPod 3090 0.22–0.39, 4090 0.34–0.69, Vast.ai 4090 0.27–0.50. 실시간 가격은 각 사이트에서 확인). 키 수 하나에 몇 시간이면 몇 달러다. 학습 시간을 모르므로 범위로만 적는다.
 
@@ -377,7 +379,7 @@ $py = "$rt\venv\Scripts\python.exe"
 
 **확인하지 못한 것**
 
-- 집 PC(GPU, fp16)의 채보와 학습: 메모리, 시간, fp16 학습에서 loss가 온전한지, CPU에서 만든 어댑터를 GPU fp16으로 읽을 때의 차이(PiSSA).
+- 집 PC(GPU, fp16)의 채보와 학습: 메모리·시간·fp16 loss는 2026-12-20에 확인했다(MAPPER_GPU_SPEED.md, T1·T3). 4K 90곡 600스텝은 보류 곡의 손실·시간 정확도를 올렸지만 실곡 품질 지표는 낮아 설치하지 않았다. CPU에서 만든 어댑터를 GPU fp16으로 읽을 때의 차이(PiSSA)는 아직이다.
 - LoRA가 실제로 8K의 열을 고르게 하는지. 긴 학습을 돌리지 않았다.
 - 공개된 v32 가중치가 `v32.yaml` 그대로(2024년까지, ranked만, 좌우 뒤집기 50%) 학습됐는지.
 - 모델이 8번 열을, 사람 채보는 1번 열을 비우는 까닭.

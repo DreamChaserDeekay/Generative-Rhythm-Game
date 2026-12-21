@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { api, EXPORT_LABELS, exportFormats, type SavedChart, type ScoreRecord, type ServerChart, type Song } from '../api/client';
-import { menuMusic } from '../audio/songPreview';
-import { keysoundStems } from '../audio/stemKeysounds';
+import { api, EXPORT_LABELS, exportFormats, type SavedChart, type ScoreRecord, type SeparationAction, type SeparationStatus, type ServerChart, type Song } from '../api/client';
+import { menuMusic, PREVIEW_VOLUME } from '../audio/songPreview';
+import { keysoundStems, STEM_LABELS as TRACK_LABELS } from '../audio/stemKeysounds';
 import { rulesetConfigs, type RulesetId } from '../engine/ruleset';
-import type { KeyModeId, PatternSummary, StemName } from '../engine/types';
-import type { Pattern, Settings } from '../settings/settings';
+import type { AudioTrack, KeyModeId, PatternSummary, StemName } from '../engine/types';
+import { musicLevel, type Pattern, type Settings } from '../settings/settings';
 import { failureReason } from './analysisError';
 import type { PracticeOptions } from './App';
 import { AnalysisView } from './AnalysisView';
@@ -304,6 +304,114 @@ function ToolsPage(props: Props & { onHelp: (help: string) => void }) {
   );
 }
 
+/** Opt-in for a single song. Its ordinary preview and keysounds work during inference. */
+function SeparationRow({ song, settings, onHelp }: { song: Song; settings: Settings; onHelp: (help: string) => void }) {
+  const [status, setStatus] = useState<SeparationStatus | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [solo, setSolo] = useState<AudioTrack | null>(null);
+  const [pollFailed, setPollFailed] = useState(false);
+
+  // A song change remounts SongTools. Only watch an actual job, and stop
+  // polling before sending an action so an old GET cannot undo a new state.
+  useEffect(() => {
+    if (pending || pollFailed || status?.state === 'ready' || (status?.state === 'idle' && !status.busy)) return;
+    let current = true;
+    const timer = window.setTimeout(() => {
+      api.separation(song.id).then((s) => {
+        if (current) setStatus(s);
+      }).catch(() => {
+        if (current) setPollFailed(true);
+      });
+    }, status ? 1200 : 0);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [song.id, status, pending, pollFailed]);
+
+  useEffect(() => () => menuMusic.solo(song.id, null), [song.id]);
+
+  const act = async (action: SeparationAction) => {
+    setPending(true);
+    setPollFailed(false);
+    setError('');
+    try {
+      setStatus(await api.separate(song.id, action));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '분리 요청이 실패했습니다.');
+    } finally {
+      setPending(false);
+    }
+  };
+  const audition = (track: AudioTrack | null) => {
+    if (status?.state !== 'ready') return;
+    if (!menuMusic.playing(song.id)) {
+      menuMusic.play(song.id, api.audioUrl(song.id), song.previewMs ?? 0, musicLevel(settings) * PREVIEW_VOLUME);
+    }
+    setError('');
+    setSolo(track);
+    menuMusic.solo(song.id, track ? api.trackUrl(song.id, track, status.revision) : null, () => {
+      setSolo(null);
+      setError('트랙을 재생할 수 없어 원곡으로 돌아왔습니다.');
+    });
+  };
+  const label = (name: AudioTrack) => name === 'other' ? '나머지' : TRACK_LABELS[name];
+  return (
+    <>
+      <Line label="트랙 분리" testId="stem-separation" onHelp={onHelp}
+        help="이 PC에서 BS-RoFormer SW를 사용합니다. 모델은 비상업용으로 취급합니다. 채보와 기록은 유지됩니다.">
+        {pollFailed && (
+          <button className="small" data-testid="separation-retry" onClick={() => setPollFailed(false)}>분리 상태 다시 확인</button>
+        )}
+        {!status && !pollFailed && <span className="stem-hint">확인 중…</span>}
+        {status?.state === 'idle' && (
+          <>
+            <button className="small" disabled={pending || !status.available || status.busy}
+              data-testid="separation-start" onClick={() => void act('start')}>6트랙 정밀 분리</button>
+            <span className="stem-hint">
+              {!status.available ? 'AI 채보 생성 환경을 먼저 설치하세요.' : status.busy ? '다른 곡 분리 중' :
+                `${status.device === 'cuda' ? 'GPU' : 'CPU · 장시간 소요'} · 최초 모델 다운로드 ${Math.ceil(status.downloadBytes / 1e6)} MB`}
+            </span>
+            {status.error && <span className="stem-hint error" role="alert">{status.error}</span>}
+          </>
+        )}
+        {status?.state === 'running' && (
+          <>
+            <span className="value" aria-live="polite">{status.step}</span>
+            <progress className="stem-progress" aria-label="트랙 분리 진행률" value={status.fraction} max={1} />
+            <span className="num">{Math.floor(status.fraction * 100)}%</span>
+            <button data-testid="separation-cancel" className="small" disabled={pending} onClick={() => void act('cancel')}>취소</button>
+          </>
+        )}
+        {status?.state === 'ready' && (
+          <>
+            <span className="value">24비트 FLAC</span>
+            <button className="small stem-choice" disabled={pending} aria-pressed={status.enabled}
+              data-testid="separation-use" onClick={() => void act(status.enabled ? 'disable' : 'enable')}>
+              {status.enabled ? '정밀 키음 켬' : '정밀 키음 끔'}
+            </button>
+            <a className="stem-save" data-testid="stems-download" href={api.tracksZipUrl(song.id, status.revision)}
+              download={`${song.title} - stems.zip`}>6트랙 ZIP 저장</a>
+            {solo && <a className="stem-save" data-testid="stem-download" href={api.trackUrl(song.id, solo, status.revision)}
+              download={`${song.title} - ${solo}.flac`}>{label(solo)} 저장</a>}
+            {status.enabled && !settings.keysound && <span className="stem-hint">플레이 설정에서 키음이 꺼져 있습니다.</span>}
+          </>
+        )}
+        {error && <span className="stem-hint error" role="alert">{error}</span>}
+      </Line>
+      {status?.state === 'ready' && (
+        <Line label="따로 듣기" testId="stem-solo" onHelp={onHelp} help="미리 듣던 위치에서 악기 하나만 듣습니다. 곡 설정을 닫으면 원곡이 재생됩니다.">
+          {([null, 'vocals', 'drums', 'bass', 'guitar', 'piano', 'other'] as const).map((track) => (
+            <button key={track ?? 'mix'} className="small stem-choice" data-testid={`solo-${track ?? 'mix'}`}
+              aria-pressed={solo === track} onClick={() => audition(track)}>{track ? label(track) : '원곡'}</button>
+          ))}
+        </Line>
+      )}
+    </>
+  );
+}
+
 /** 곡 설정: the song's analysis, its tempo and first beat, its own offset, its sections, and its removal. */
 function SongTools(props: Props & { song: Song; onHelp: (help: string) => void }) {
   const { song, onPatch, onHelp } = props;
@@ -329,6 +437,7 @@ function SongTools(props: Props & { song: Song; onHelp: (help: string) => void }
           )}
         </Line>
       )}
+      {ready && <SeparationRow song={song} settings={props.settings} onHelp={onHelp} />}
       {song.status === 'error' && (
         <>
           <Line label="분석" onHelp={onHelp} help={reanalyzeHelp}>

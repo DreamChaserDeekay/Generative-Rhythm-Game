@@ -1,0 +1,860 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+    />
+    <title>Generative Rhythm · 박자와 멜로디 비교</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --ink: #eff4fa;
+        --dim: #adbad1;
+        --line: #273140;
+        --a: #fab275;
+        --b: #66e3c8;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #090e16;
+        color: var(--ink);
+        font:
+          15px/1.55 'Pretendard',
+          'Segoe UI',
+          'Malgun Gothic',
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+        word-break: keep-all;
+      }
+      main {
+        width: min(1190px, 94%);
+        margin: 0 auto;
+        padding: 26px 0 30px;
+      }
+      header,
+      .row,
+      nav,
+      .current,
+      .pill,
+      .panel > div,
+      .controls,
+      .transport,
+      .sideHead,
+      .sideInfo {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      header,
+      .row,
+      .current,
+      .sideHead,
+      .sideInfo,
+      .panel > div {
+        justify-content: space-between;
+      }
+      .mark {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        color: var(--b);
+        letter-spacing: 2.5px;
+        font-size: 11px;
+        font-weight: 700;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(23px, 2.8vw, 32px);
+        letter-spacing: -1.2px;
+        font-weight: 750;
+      }
+      h2 {
+        font-size: 17px;
+        letter-spacing: -0.4px;
+      }
+      .mark svg {
+        width: 27px;
+        height: 18px;
+      }
+      small,
+      .dim,
+      p {
+        color: var(--dim);
+        font-size: 13px;
+      }
+      nav {
+        gap: 5px;
+        flex-wrap: wrap;
+      }
+      button,
+      select {
+        color: inherit;
+        border: 1px solid #374253;
+        font: inherit;
+        font-weight: 600;
+        font-size: 14px;
+        background: #172231;
+        border-radius: 9px;
+        cursor: pointer;
+        min-height: 40px;
+        padding: 0 15px;
+      }
+      button:hover,
+      select:hover {
+        filter: brightness(1.17);
+      }
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible {
+        outline: 3px solid #efefff;
+        outline-offset: 3px;
+      }
+      button[aria-pressed='true'] {
+        color: #0e1621;
+        background: #e9f0fc;
+        border-color: transparent;
+      }
+      section,
+      article {
+        border: 1px solid var(--line);
+        background: #111924;
+        border-radius: 15px;
+      }
+      .listen {
+        margin: 19px 0 13px;
+        padding: 16px 19px;
+      }
+      .current {
+        margin-bottom: 10px;
+        flex-wrap: wrap;
+      }
+      .current strong {
+        font-size: 19px;
+      }
+      .current div:first-child {
+        display: flex;
+        gap: 12px;
+        align-items: baseline;
+      }
+      .controls {
+        gap: 7px;
+        flex-wrap: wrap;
+      }
+      .controls small {
+        padding-right: 4px;
+      }
+      .switch.a[aria-pressed='true'] {
+        color: #271909;
+        background: var(--a);
+      }
+      .switch.b[aria-pressed='true'] {
+        color: #06251d;
+        background: var(--b);
+      }
+      .transport {
+        gap: 16px;
+      }
+      #play {
+        padding: 0;
+        background: var(--b);
+        color: #09231e;
+        border: none;
+        width: 46px;
+        min-height: 46px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        flex: none;
+      }
+      #play svg {
+        width: 23px;
+        height: 23px;
+      }
+      #title {
+        overflow-wrap: anywhere;
+      }
+      #clock {
+        font-size: 13px;
+        letter-spacing: 0.2px;
+        font-family: Consolas, monospace;
+        white-space: nowrap;
+      }
+      .track {
+        flex: 1;
+        position: relative;
+        min-width: 120px;
+      }
+      .track canvas {
+        height: 53px;
+      }
+      .track input {
+        opacity: 0;
+        cursor: pointer;
+        position: absolute;
+        inset: 0;
+        margin: 0;
+        width: 100%;
+        height: 100%;
+      }
+      .track:focus-within {
+        outline: 2px solid #eee;
+      }
+      canvas {
+        width: 100%;
+        display: block;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(280px, 0.87fr);
+        gap: 13px;
+      }
+      .panel {
+        --accent: var(--a);
+        overflow: hidden;
+        position: relative;
+        min-width: 0;
+      }
+      .panel:last-of-type {
+        --accent: var(--b);
+      }
+      .panel.active {
+        border-color: var(--accent);
+      }
+      .panel > div {
+        padding: 12px 16px 10px;
+      }
+      b.letter {
+        display: inline-grid;
+        place-items: center;
+        font:
+          800 13px/1 'Segoe UI',
+          sans-serif;
+        border-radius: 7px;
+        background: var(--accent);
+        color: #111924;
+        width: 25px;
+        height: 25px;
+        margin-right: 9px;
+      }
+      .panel small {
+        font-size: 12px;
+      }
+      .notes {
+        height: clamp(260px, 37.5vh, 445px);
+        background: #0d141f;
+        border-block: 1px solid var(--line);
+      }
+      .panel footer {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        padding: 10px 16px 14px;
+        color: var(--dim);
+        font-size: 13px;
+      }
+      .panel footer strong {
+        font-size: 18px;
+        color: var(--accent);
+      }
+      aside {
+        display: flex;
+        flex-direction: column;
+        gap: 13px;
+        min-width: 0;
+      }
+      aside section {
+        padding: 16px 17px;
+      }
+      aside section:last-child {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .phase {
+        height: 110px;
+        margin: 8px auto 5px;
+      }
+      .metric {
+        font-weight: 700;
+        font-size: 22px;
+        white-space: nowrap;
+      }
+      .sideHead small {
+        font-size: 12px;
+      }
+      .sideInfo {
+        font-size: 14px;
+        padding: 3px 0;
+      }
+      #jump {
+        width: 100%;
+        margin-top: auto;
+        min-height: 39px;
+      }
+      #jump:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      .keyNote {
+        font-size: 13px;
+        color: var(--dim);
+        margin: 16px 1px 0;
+        line-height: 1.7;
+      }
+      .msg {
+        color: var(--a);
+        font-size: 13px;
+      }
+      kbd {
+        border: 1px solid #3b4454;
+        border-radius: 5px;
+        background: #1b2734;
+        padding: 2px 6px;
+        font:
+          600 12px 'Segoe UI',
+          sans-serif;
+      }
+      @media (max-width: 940px) {
+        .layout {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        aside {
+          grid-column: 1/3;
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+        }
+        .notes {
+          height: 310px;
+        }
+        header {
+          align-items: flex-start;
+          flex-direction: column;
+        }
+        .current {
+          gap: 7px;
+        }
+      }
+      @media (max-width: 620px) {
+        main {
+          padding-top: 16px;
+        }
+        header,
+        nav {
+          gap: 7px;
+        }
+        button,
+        select {
+          padding: 0 9px;
+          font-size: 13px;
+        }
+        nav button {
+          min-height: 36px;
+        }
+        .listen {
+          padding: 12px;
+          margin: 13px 0 10px;
+        }
+        .controls small {
+          display: none;
+        }
+        .current div:first-child {
+          flex-wrap: wrap;
+          gap: 2px 9px;
+        }
+        .transport {
+          flex-wrap: wrap;
+          gap: 10px;
+        }
+        .track {
+          order: 4;
+          flex: 1 0 100%;
+        }
+        .track canvas {
+          height: 37px;
+        }
+        .layout {
+          gap: 8px;
+        }
+        .panel > div,
+        .panel footer {
+          padding: 10px 8px;
+          display: grid;
+          gap: 3px;
+        }
+        .panel h2 {
+          font-size: 15px;
+        }
+        b.letter {
+          width: 22px;
+          height: 22px;
+          margin-right: 5px;
+        }
+        .panel footer strong {
+          font-size: 15px;
+        }
+        .notes {
+          height: 238px;
+        }
+        aside {
+          grid-template-columns: 1fr;
+        }
+        .keyNote {
+          font-size: 12px;
+        }
+        .current div strong {
+          font-size: 16px;
+        }
+        select {
+          margin-left: auto;
+        }
+        .phase {
+          height: 90px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <div class="mark">
+            <svg
+              viewBox="0 0 27 17"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="3"
+              stroke-linecap="round"
+            >
+              <path d="M2 7v4M8 4v10M14 2v13M20 5v7M26 7v3" /></svg
+            >GENERATIVE RHYTHM
+          </div>
+          <h1>박자와 멜로디 비교</h1>
+        </div>
+        <strong id="mode"></strong>
+      </header>
+      <section class="listen">
+        <div class="current">
+          <div><strong id="title"></strong><small id="songInfo"></small></div>
+          <div class="controls" role="group" aria-label="들을 타격음">
+            <small>타격음</small>
+            <button data-side="0" class="switch a">A · 보정 전</button
+            ><button data-side="1" class="switch b" aria-pressed="true">B · 보정 후</button
+            ><button data-side="2" class="switch">음악만</button>
+          </div>
+        </div>
+        <div class="transport">
+          <button id="play" aria-label="재생"></button>
+          <time id="clock"></time>
+          <div class="track">
+            <canvas id="wave"></canvas
+            ><input id="seek" aria-label="재생 위치" type="range" min="0" step="1" value="0" />
+          </div>
+          <select id="speed" aria-label="재생 속도">
+            <option value="0.5">0.5×</option>
+            <option value="0.75">0.75×</option>
+            <option value="1" selected>1×</option>
+          </select>
+        </div>
+        <div id="message" class="msg" role="status"></div>
+      </section>
+      <div class="layout">
+        <article class="panel" id="card0">
+          <div>
+            <h2><b class="letter">A</b>보정 전</h2>
+            <small id="count0"></small>
+          </div>
+          <canvas id="lanes0" class="notes" aria-label="보정 전 채보"></canvas>
+          <footer>기준점 차이 <strong id="err0"></strong></footer>
+        </article>
+        <article class="panel" id="card1">
+          <div>
+            <h2><b class="letter">B</b>보정 후</h2>
+            <small id="count1"></small>
+          </div>
+          <canvas id="lanes1" class="notes" aria-label="보정 후 채보"></canvas>
+          <footer>기준점 차이 <strong id="err1"></strong></footer>
+        </article>
+        <aside>
+          <section>
+            <div class="sideHead">
+              <h2>파형 확대</h2>
+              <small id="reference"></small>
+            </div>
+            <canvas id="phase" class="phase" aria-label="파형과 보정 전후 위치"></canvas>
+            <div class="sideInfo">
+              <span id="direction"></span><strong class="metric" id="shift"></strong>
+            </div>
+            <p id="explain"></p>
+          </section>
+          <section>
+            <div class="sideHead">
+              <h2>개별 변경 노트</h2>
+              <strong class="metric" id="moved"></strong>
+            </div>
+            <p id="changeDesc"></p>
+            <button id="jump">다음 변경 지점으로 이동 →</button>
+          </section>
+        </aside>
+      </div>
+      <div class="keyNote">
+        같은 채보에서 음원 보정만 비교합니다. 오른쪽 건반일수록 비교용 타격음이 높습니다. 파일에 음원과 채보가
+        포함돼 있습니다.<br />
+        <kbd>Space</kbd> 재생 · 일시 정지　<kbd>A</kbd> <kbd>B</kbd> 타격음 전환　<kbd>←</kbd>
+        <kbd>→</kbd> 2초 이동　<kbd>N</kbd> 변경 지점
+      </div>
+    </main>
+    <!-- prettier-ignore -->
+    <script id="chart" type="application/json">@@CHART@@</script>
+    <script>
+      'use strict';
+      const data = JSON.parse(document.getElementById('chart').textContent);
+      // Audio and chart data stay in this file. No fetch is required at playback.
+      let track = '@@AUDIO@@';
+      const $ = (k) => document.getElementById(k);
+      const colors = ['#fab275', '#66e3c8'],
+        total = data.duration;
+      const startIcon = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 3.7v16.6L21 12Z"/></svg>';
+      const pauseIcon =
+        '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg>';
+      let ac,
+        decoded,
+        src = [],
+        gains = [],
+        position = 0,
+        origin = 0,
+        rate = 1,
+        side = 1,
+        playing = false,
+        busy = false,
+        buffers,
+        marks = [],
+        frame = 0;
+      const clock = (t) =>
+        Math.floor(t / 60000) +
+        ':' +
+        String(Math.floor(t / 1000) % 60).padStart(2, '0') +
+        '.' +
+        String(Math.floor((t % 1000) / 10)).padStart(2, '0');
+      const head = () =>
+        playing ? Math.min(total, position + Math.max(0, ac.currentTime - origin) * rate * 1000) : position;
+      // Mix both click tracks on the audio clock, independent of the drawing frame rate.
+      function clicks(notes) {
+        const sr = decoded.sampleRate,
+          buf = ac.createBuffer(1, decoded.length, sr),
+          x = buf.getChannelData(0);
+        for (const [ms, lane] of notes) {
+          const at = Math.round(0.001 * ms * sr),
+            freq = 790 * Math.pow(2, lane / 10);
+          for (let i = 0; i < sr * 0.051 && i + at < x.length; i++) {
+            const t = i / sr,
+              p = t * freq * 2 * Math.PI;
+            x[i + at] +=
+              0.27 * Math.min(1, 1800 * t) * Math.exp(-102 * t) * (Math.sin(p) + 0.26 * Math.sin(p * 2.38));
+          }
+        }
+        return buf;
+      }
+      function stop() {
+        if (!playing) return;
+        position = head();
+        playing = false;
+        src.forEach((s) => {
+          s.stop();
+          s.disconnect();
+        });
+        src = [];
+        gains.forEach((g) => g.disconnect());
+        gains = [];
+        cancelAnimationFrame(frame);
+        paint();
+      }
+      function play() {
+        if (playing) return;
+        if (position >= total - 1) position = 0;
+        buffers ??= [decoded, ...data.notes.map(clicks)];
+        origin = ac.currentTime + 0.035;
+        playing = true;
+        for (const [i, b] of buffers.entries()) {
+          const source = ac.createBufferSource(),
+            gain = ac.createGain();
+          source.buffer = b;
+          source.playbackRate.value = rate;
+          gain.gain.value = i === 0 ? 0.73 : side === i - 1 ? 1 : 0;
+          source.connect(gain).connect(ac.destination);
+          source.start(origin, position / 1000);
+          src.push(source);
+          gains.push(gain);
+        }
+        animate();
+      }
+      async function toggle() {
+        if (busy) return;
+        if (playing) {
+          stop();
+          return;
+        }
+        busy = true;
+        try {
+          ac ??= new AudioContext();
+          await ac.resume();
+          if (!decoded) {
+            $('message').textContent = '소리 준비 중…';
+            const raw = atob(track);
+            const bytes = new Uint8Array(raw.length);
+            for (let i = 0; i < raw.length; ++i) bytes[i] = raw.charCodeAt(i);
+            decoded = await ac.decodeAudioData(bytes.buffer);
+            track = '';
+          }
+          $('message').textContent = '';
+          play();
+        } catch (e) {
+          $('message').textContent = '음원을 열지 못했습니다. 최신 Chrome이나 Edge에서 다시 열어 주세요.';
+          console.error(e);
+        } finally {
+          busy = false;
+        }
+      }
+      function animate() {
+        if (!playing) return;
+        if (head() >= total) {
+          stop();
+          return;
+        }
+        paint();
+        frame = requestAnimationFrame(animate);
+      }
+      function seek(t, resume = playing) {
+        stop();
+        position = Math.min(total, Math.max(0, t));
+        if (resume && position < total) play();
+        else paint();
+      }
+      function selectSide(value) {
+        side = value;
+        document
+          .querySelectorAll('[data-side]')
+          .forEach((x, i) => x.setAttribute('aria-pressed', i === side));
+        for (let j = 0; j < 2; j++) {
+          $('card' + j).classList.toggle('active', j === side);
+          if (gains[j + 1]) gains[j + 1].gain.setTargetAtTime(j === side ? 1 : 0, ac.currentTime, 0.005);
+        }
+      }
+      function canvas(id) {
+        const c = $(id),
+          w = c.clientWidth,
+          h = c.clientHeight,
+          d = Math.min(2, devicePixelRatio || 1);
+        if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) {
+          c.width = Math.round(w * d);
+          c.height = Math.round(h * d);
+        }
+        const g = c.getContext('2d');
+        g.setTransform(d, 0, 0, d, 0, 0);
+        g.clearRect(0, 0, w, h);
+        return [g, w, h];
+      }
+      function wavePath(g, w, h, amp, center, before, color) {
+        let n = Math.ceil(w / 2.25);
+        for (let i = 0; i < n; i++) {
+          let x = (i * w) / n,
+            vol = 0;
+          for (let j = Math.floor((amp.length * i) / n); j < (amp.length * (i + 1)) / n; j++)
+            vol = Math.max(vol, amp[j]);
+          let y = Math.max(1, (vol * h) / 2100);
+          g.fillStyle = x < before ? color : '#4a5a70';
+          g.fillRect(x, center - y, 1.55, y * 2);
+        }
+      }
+      function drawPhase() {
+        const [g, w, h] = canvas('phase'),
+          y = h / 2;
+        wavePath(g, w, h * 0.64, data.peak, y, w + 1, '#65788e');
+        g.setLineDash([2, 4]);
+        g.strokeStyle = '#fff';
+        g.beginPath();
+        g.moveTo(w / 2, 0);
+        g.lineTo(w / 2, h);
+        g.stroke();
+        g.setLineDash([]);
+        for (let i = 0; i < 2; i++) {
+          const x = w * (0.5 + data.phase[i] / 224),
+            top = i === 0 ? 0 : h - 20;
+          g.fillStyle = colors[i];
+          g.fillRect(x - 1, top ? y - 12 : 14, 2, h / 2 - 3);
+          g.beginPath();
+          g.roundRect(x - 10, top, 20, 20, 5);
+          g.fill();
+          g.fillStyle = '#0e1723';
+          g.font = 'bold 12px Segoe UI,sans-serif';
+          g.textAlign = 'center';
+          g.fillText(i ? 'B' : 'A', x, top + 14);
+        }
+      }
+      function overview(t) {
+        const [g, w, h] = canvas('wave'),
+          x = (t / total) * w;
+        wavePath(g, w, h, data.mix, h / 2, x, colors[side] || '#e9f0fc');
+        g.fillStyle = '#ffc453';
+        for (const m of marks) g.fillRect((w * m) / total - 1, 0, 3, 5);
+        g.fillStyle = '#fff';
+        g.fillRect(Math.min(x, w - 2), 0, 2, h);
+      }
+      function lanes(j, t) {
+        const [g, w, h] = canvas('lanes' + j),
+          n = data.keys;
+        const line = h - 32,
+          pad = Math.max(5, w * 0.06),
+          span = w - 2 * pad,
+          unit = span / n;
+        const y = (at) => line + ((t - at) * (h - 32)) / 1900;
+        const accent = colors[j];
+        for (let i = 0; i < n; i++) {
+          g.fillStyle = i % 2 ? '#101b29' : '#152132';
+          g.fillRect(pad + unit * i, 0, unit - 1, h);
+        }
+        for (let b = 0; b < data.beats.length; b++) {
+          const v = y(data.beats[b]);
+          if (v < 0 || v > line + 4) continue;
+          g.fillStyle = b % 4 ? '#283446' : '#3b4c63';
+          g.fillRect(pad, v, span, 1);
+        }
+        const hit = new Set();
+        for (const [ms, key, end, diff] of data.notes[j]) {
+          if (y(ms) < -12) break;
+          if (t > end + 100) continue;
+          let x = pad + unit * key + 3,
+            width = Math.max(4, unit - 7),
+            sy = y(ms),
+            ey = y(end),
+            held = ms < end;
+          if (t >= ms && t < end + 77) hit.add(key);
+          if (held) {
+            g.fillStyle = accent + '4f';
+            g.fillRect(x + 2, ey, width - 4, Math.min(sy, line) - ey);
+            g.fillStyle = accent;
+            g.fillRect(x + 2, ey, width - 4, 3);
+          }
+          if (t > ms && !held) continue;
+          sy = Math.min(line, sy);
+          g.fillStyle = diff ? '#ffdf84' : accent;
+          g.beginPath();
+          g.roundRect(x, sy - 6, width, 9, 3);
+          g.fill();
+          if (diff) {
+            g.fillStyle = '#ffdf84';
+            g.beginPath();
+            g.arc(x + width / 2, sy - 15, 4, 0, Math.PI * 2);
+            g.fill();
+          }
+        }
+        g.fillStyle = '#0d141f';
+        g.fillRect(0, line, w, h - line);
+        g.fillStyle = accent;
+        g.fillRect(pad, line, span, 2);
+        g.font = '600 12px Segoe UI,sans-serif';
+        g.textAlign = 'center';
+        for (let i = 0; i < n; i++) {
+          let x = pad + i * unit;
+          if (hit.has(i)) {
+            g.fillStyle = accent + '40';
+            g.fillRect(x + 1, line + 2, unit - 2, h - line - 2);
+          }
+          g.fillStyle = hit.has(i) ? '#fff' : '#aab9cd';
+          g.fillText(data.labels[i], x + unit / 2, line + 21);
+        }
+      }
+      function paint() {
+        const t = head();
+        $('seek').value = t;
+        $('clock').textContent = clock(t) + ' / ' + clock(total);
+        overview(t);
+        lanes(0, t);
+        lanes(1, t);
+        const state = playing ? '일시 정지' : '재생';
+        if ($('play').getAttribute('aria-label') !== state || !$('play').firstChild) {
+          $('play').innerHTML = playing ? pauseIcon : startIcon;
+          $('play').setAttribute('aria-label', state);
+        }
+      }
+      function setup() {
+        marks = [...new Set(data.notes[1].filter((n) => n[3]).map((n) => n[0]))];
+        $('title').textContent = data.title;
+        $('mode').textContent = data.mode;
+        $('songInfo').textContent = 'Lv. ' + data.level + '　·　' + data.model;
+        $('reference').textContent = '기준 ' + (data.anchor / 1000).toFixed(3) + '초';
+        $('explain').textContent = data.tracked
+          ? '흰 점선은 음원 분석기가 찾은 박자입니다. 두 선은 그 박자에 해당하는 채보의 위치입니다.'
+          : '비교할 분석 박자가 없어 첫 노트를 기준으로 전체 이동량을 표시합니다.';
+        for (let i = 0; i < 2; i++) {
+          let d = data.phase[i];
+          $('err' + i).textContent =
+            d === 0 ? '일치' : Math.abs(d).toFixed(1) + ' ms ' + (d < 0 ? '빠름' : '늦음');
+          $('count' + i).textContent = data.notes[i].length + ' 노트';
+        }
+        $('shift').textContent = Math.abs(data.delta).toFixed(1) + ' ms';
+        $('direction').textContent =
+          data.delta === 0 ? '박자 유지' : data.delta > 0 ? '뒤로 조정' : '앞으로 조정';
+        const changes = data.notes[1].filter((n) => n[3]).length;
+        $('moved').textContent = changes + '개';
+        $('changeDesc').textContent = changes
+          ? '금색 노트는 개별 시점이나 건반이 바뀐 곳입니다. 곡 전체의 박자 이동은 제외했습니다.'
+          : '개별 노트의 배치가 같습니다. 타격음 A와 B를 번갈아 들어보세요.';
+        $('jump').disabled = !changes;
+        drawPhase();
+        paint();
+      }
+      function jump() {
+        if (!marks.length) return;
+        const ms = marks.find((x) => x > head() + 770) ?? marks[0];
+        seek(ms - 690, false);
+      }
+      $('play').onclick = toggle;
+      $('jump').onclick = jump;
+      $('speed').onchange = (e) => {
+        const was = playing;
+        stop();
+        rate = Number(e.target.value);
+        if (was) play();
+      };
+      $('seek').max = total;
+      $('seek').oninput = (e) => seek(Number(e.target.value));
+      document
+        .querySelectorAll('[data-side]')
+        .forEach((el) => (el.onclick = () => selectSide(Number(el.dataset.side))));
+      document.addEventListener('keydown', (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey || ['SELECT', 'INPUT'].includes(e.target.tagName)) return;
+        if (e.code === 'Space' && e.target.tagName === 'BUTTON' && e.target.matches(':focus-visible')) return;
+        const h = {
+          Space: toggle,
+          KeyN: jump,
+          KeyA: () => selectSide(0),
+          KeyB: () => selectSide(1),
+          ArrowLeft: () => seek(head() - 2000),
+          ArrowRight: () => seek(head() + 2000),
+        };
+        if (h[e.code]) {
+          e.preventDefault();
+          h[e.code]();
+        }
+      });
+      window.onresize = () => {
+        drawPhase();
+        paint();
+      };
+      selectSide(1);
+      setup();
+    </script>
+  </body>
+</html>

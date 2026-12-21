@@ -4,7 +4,7 @@ import { getAudioEngine, type BufferPlacement } from '../audio/AudioEngine';
 import type { KeysoundBank } from '../audio/keysounds';
 import { practiceAudio } from '../audio/practiceAudio';
 import { isReplay, type ReplayData } from '../engine/replay';
-import type { StemName } from '../engine/types';
+import type { AudioTrack } from '../engine/types';
 import { GamepadMenuBridge } from '../input/gamepad';
 import { disposeSkinArt, loadSkinArt } from '../render/skinArt';
 import { hudTypeFor } from '../render/gearHud';
@@ -107,7 +107,7 @@ export function PlayScreen({ request, settings, onSettingsChange, onFinish, onQu
           request.loadStems?.().catch(() => null) ?? Promise.resolve(null),
         ]);
         let buffer = loaded;
-        let stems = buffer && loadedStems ? loadedStems : new Map<StemName, AudioBuffer>();
+        let stems = buffer && loadedStems ? loadedStems.buffers : new Map<AudioTrack, AudioBuffer>();
         let bufferPlacement: BufferPlacement = { originMs: 0, rate: 1 };
         const practice = request.practice;
         if (practice && buffer) {
@@ -128,6 +128,7 @@ export function PlayScreen({ request, settings, onSettingsChange, onFinish, onQu
             request,
             buffer,
             stems,
+            melodyRoute: loadedStems?.route,
             keysounds,
             bufferPlacement,
             settings,

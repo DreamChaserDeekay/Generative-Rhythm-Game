@@ -4,7 +4,8 @@ import type { KeysoundBank } from '../audio/keysounds';
 import { menuMusic, PREVIEW_VOLUME } from '../audio/songPreview';
 import type { ReplayData } from '../engine/replay';
 import { GamepadMenuBridge, RESULT_PAD_KEYS, SELECT_PAD_KEYS, setPadMenuKeys, SHOULDER_KEYS } from '../input/gamepad';
-import type { Chart, StemName } from '../engine/types';
+import type { Chart } from '../engine/types';
+import type { LoadedStems } from '../audio/bufferCache';
 import { loadSettings, musicLevel, padMenuKeysFor, resetSettings, saveSettings, sfxLevel, withEntry, type Settings, type SettingsChange } from '../settings/settings';
 import { setUiSoundLevel, watchUi } from './uiSound';
 import { CalibrationScreen, type CalibrationStep } from './CalibrationScreen';
@@ -61,7 +62,7 @@ export interface PlayRequest {
    */
   placementSeed?: number;
   /** Keysounds of a generated chart: loads the stems its notes play (same length as the song audio). */
-  loadStems?: () => Promise<Map<StemName, AudioBuffer>>;
+  loadStems?: () => Promise<LoadedStems>;
   /** Background layer: blurred jacket and the user's video. */
   background?: { coverUrl: string | null; bgaUrl: string | null; bgaYoutube?: string | null; bgaOffsetMs: number };
   /** Imported keysound chart: the sounds the notes play (`loadAudio` gives the rendered background). */

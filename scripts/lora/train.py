@@ -9,7 +9,7 @@ lora_v32) with the settings a mania adapter and a Windows PC need; nothing of th
 Run with the Python of the app's Mapperatorinator runtime (%LOCALAPPDATA%\\Generative Rhythm\\mapper\\
 venv\\Scripts\\python.exe), after `uv pip install peft==0.18.1 soundfile av` into it; --runtime names
 another runtime folder. The work folder (--work, default <data>\\run) gets Mapperatorinator's
-checkpoints: a full copy of the model and the optimizer each (about 2 GB, the last two are kept).
+checkpoints: a full copy of the model and the optimizer each (about 1 GB, the last one is kept).
 Only the `lora` folder in the last one is the adapter (adapter_config.json,
 adapter_model.safetensors, mapperatorinator_lora_metadata.json); it is copied to
 <runtime>\\lora\\<keys>K, where a folder already there is kept under another name.
@@ -20,9 +20,19 @@ What is changed from lora_v32 and why:
   compile=false, attn_implementation=sdpa, dataloader.num_workers=0, logging.mode=disabled
       no torch.compile (needs a C compiler on Windows), no flash-attention (no Windows build), the
       data read in the training process, nothing sent to Weights & Biases
-  optim.batch_size and grad_acc: `--minibatch` sequences at a time on the GPU (1 for 6 GB), still 32
-      a step as in lora_v32
+  optim.batch_size and grad_acc: `--minibatch` sequences at a time on the GPU, still 32 a step as in
+      lora_v32: 2 where the source checkpoints the gradients (below), else 1 (6 GB)
   mixed_precision: `--precision` (fp16 for GPUs without bf16 such as RTX 20xx, bf16, or no = fp32)
+  checkpoint.local_total_limit=1
+      one checkpoint on disk, not two
+  gradient_checkpointing=true, dataloader.trim_decoder_padding=true
+      where the source has them (the GRG fork since 87f21ce, which also keeps the mel spectrogram and
+      the loss in fp32 under fp16 and checks the loss): an RTX 2060 trained in fp16 at 13.8 s a step,
+      3.9 GB, against 37.5 s and 4.6 GB in fp32 (docs/MAPPER_GPU_SPEED.md); fp16 in an older source
+      gives a NaN loss on such a card
+  --val-songs N
+      the last N songs (by set id) are left out of the training and evaluated (eval.*); 0 trains on all
+Overrides given after the options replace these (key=value, the same key).
 """
 
 from __future__ import annotations
@@ -78,7 +88,8 @@ def main() -> None:
     ap.add_argument("--data", type=Path, help="the dataset make_dataset.py made")
     ap.add_argument("--steps", type=int, default=1000)
     ap.add_argument("--test", action="store_true", help="10 steps, nothing installed: whether it fits the GPU and how long a step takes")
-    ap.add_argument("--minibatch", type=int, default=1, choices=(1, 2, 4, 8))
+    ap.add_argument("--minibatch", type=int, choices=(1, 2, 4, 8), help="default 2 with gradient checkpointing, else 1")
+    ap.add_argument("--val-songs", type=int, default=0, help="songs held out for evaluation (the last ones by set id)")
     ap.add_argument("--batch", type=int, default=32, help="sequences a step (lora_v32: 32); smaller only to try the pipeline")
     ap.add_argument("--precision", default="fp16", choices=("fp16", "bf16", "no"))
     ap.add_argument("--rank", type=int, default=64)
@@ -100,21 +111,35 @@ def main() -> None:
     import pandas as pd
 
     songs = int(pd.read_parquet(a.data / "metadata.parquet", columns=["BeatmapSetId"])["BeatmapSetId"].nunique())
+    if not 0 <= a.val_songs < songs:
+        sys.exit(f"--val-songs must leave songs to train on ({songs} songs)")
+    train_end = songs - a.val_songs
+    # the GRG fork's training fixes (87f21ce): gradient checkpointing, padding trimmed, fp16-safe mel and loss
+    fast = "gradient_checkpointing" in (src / "osuT5" / "osuT5" / "config.py").read_text(encoding="utf-8")
+    if a.minibatch is None:
+        a.minibatch = 2 if fast else 1
     steps = 10 if a.test else a.steps
     work = (a.work or a.data / "run").resolve() / time.strftime("%Y%m%d-%H%M%S")
     data = a.data.resolve().as_posix()
     overrides = [
         "pretrained_gamemode=3", "data.gamemodes=[3]", 'lora_metadata.ckpt_subfolders=["gamemode=3"]',
         f'data.train_dataset_path="{data}"', f'data.test_dataset_path="{data}"',
-        "data.train_dataset_start=0", f"data.train_dataset_end={songs}", "data.test_dataset_start=0", "data.test_dataset_end=0",
+        "data.train_dataset_start=0", f"data.train_dataset_end={train_end}",
+        f"data.test_dataset_start={train_end if a.val_songs else 0}", f"data.test_dataset_end={songs if a.val_songs else 0}",
         "compile=false", "attn_implementation=sdpa", f"device={a.device}", f"mixed_precision={a.precision}",
         "dataloader.num_workers=0", "logging.mode=disabled", "checkpoint.cleanup_wandb_cache_before_save=false",
         f"optim.batch_size={a.batch}", f"optim.grad_acc={max(1, a.batch // a.minibatch)}", f"optim.total_steps={steps}",
         f"lora.r={a.rank}", f"lora.lora_alpha={2 * a.rank}",
-        f'hydra.run.dir="{work.as_posix()}"', *a.extra,
+        "checkpoint.local_total_limit=1", f'hydra.run.dir="{work.as_posix()}"',
     ]
+    if fast:
+        overrides += ["gradient_checkpointing=true", "dataloader.trim_decoder_padding=true"]
+    # an override given on the command line replaces ours of the same key (each key once in the command)
+    given = {e.split("=", 1)[0].lstrip("+~") for e in a.extra}
+    overrides = [o for o in overrides if o.split("=", 1)[0] not in given] + list(a.extra)
     cmd = [sys.executable, str(src / "osuT5" / "train.py"), "-cn", "lora_v32", *overrides]
-    print(f"{songs} songs, {steps} steps of {a.batch} sequences, {a.minibatch} at a time, {a.precision}\n$ " + " ".join(cmd), flush=True)
+    print(f"{train_end} songs ({a.val_songs} held out), {steps} steps of {a.batch} sequences, {a.minibatch} at a time, {a.precision}"
+          f"{', gradient checkpointing' if fast else ''}\n$ " + " ".join(cmd), flush=True)
     env = {**os.environ, "WANDB_MODE": "disabled", "PYTHONUTF8": "1", "HF_HOME": os.environ.get("HF_HOME") or str(a.runtime / "hf")}
     stop, peak = threading.Event(), [0]
     threading.Thread(target=watch_gpu, args=(stop, peak), daemon=True).start()

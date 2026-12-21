@@ -131,6 +131,20 @@ function formatTime(ms: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+/** Only the clock re-renders. Avoid a screen reader announcement every second. */
+function GenerationElapsed({ requestKey }: { requestKey: string }) {
+  const since = chartStore.makingSince(requestKey);
+  const [now, setNow] = useState(() => performance.now());
+  useEffect(() => {
+    if (since === null) return;
+    const timer = window.setInterval(() => setNow(performance.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [since]);
+  if (since === null) return null;
+  const elapsed = Math.floor(Math.max(0, now - since) / 1000) * 1000;
+  return <span aria-hidden="true" data-testid="generation-elapsed" className="num">{formatTime(elapsed)} · </span>;
+}
+
 /**
  * How large a song's name is set beside its jacket: a short one large, a long one smaller (three
  * sizes, three lines at most). A Hangul or kanji letter counts one, a Latin one about half.
@@ -161,7 +175,7 @@ export function SongSelectScreen(props: Props) {
   // store, so their plates still say so after a visit to another screen (the server goes on)
   const markMaking = (key: string, on: boolean) => chartStore.markMaking(key, on);
   // a word about a chart Mapperatorinator is making, or has made, under the song list
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | { key: string; message: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [panel, setPanel] = useState<Panel>('none');
@@ -644,12 +658,12 @@ export function SongSelectScreen(props: Props) {
   const makeAi = async (song: Song, tier: string, key: string, spec: ChartSpec) => {
     const name = `${song.title} ${tier}`;
     if (chartStore.isMaking(key)) {
-      setNotice(`${name} 채보는 만들고 있습니다. 다 되면 Enter로 플레이합니다.`);
+      setNotice({ key, message: `${name} 채보 생성 중 · 준비되면 Enter로 플레이합니다.` });
       return;
     }
     markMaking(key, true);
     setError(null);
-    setNotice(`채보를 만들고 있습니다: ${name} (곡 길이에 따라 1–3분). 다른 채보는 그동안 플레이할 수 있습니다.`);
+    setNotice({ key, message: `${name} 채보 생성 중 · 다른 채보를 플레이해도 됩니다.` });
     try {
       const c = await chartStore.loadChart(spec, true);
       if (c) setNotice(`${name} 채보가 준비되었습니다 (레벨 ${c.meta.level}${aiMakingLabel(c.meta) ? `, ${aiMakingLabel(c.meta)}` : ''}). Enter로 플레이합니다.`);
@@ -707,7 +721,7 @@ export function SongSelectScreen(props: Props) {
     const ai = chartStore.aiCharts;
     if (ai) {
       if (chartStore.isMaking(plate)) return;
-      setNotice(`새 패턴을 만들고 있습니다: ${selected.title} ${difficulty} (곡 길이에 따라 1–3분).`);
+      setNotice({ key: plate, message: `${selected.title} ${difficulty} 새 패턴 생성 중` });
     } else setBusy('새 패턴 만드는 중…');
     markMaking(plate, true);
     setError(null);
@@ -1443,10 +1457,10 @@ export function SongSelectScreen(props: Props) {
         ? '채보를 만들지 못했습니다. Enter를 누르면 다시 만들고 이유를 알려 줍니다.'
         : entryBrief?.predicted
           ? entryBrief.making || (entryChartKey !== null && chartStore.isMaking(entryChartKey))
-            ? '이 채보를 만들고 있습니다 (곡 길이에 따라 1–3분).'
+            ? <>{entryChartKey && <GenerationElapsed requestKey={entryChartKey} />}채보 생성 중 · 준비되면 Enter로 플레이합니다.</>
             : entryBrief.queued
               ? '이 채보는 지금 만들고 있는 채보 다음에 만듭니다.'
-              : '이 채보는 Enter를 누르면 만들기 시작합니다 (곡 길이에 따라 1–3분).'
+              : 'Enter로 채보를 만듭니다. 준비되면 다시 Enter로 플레이합니다.'
           : '채보를 계산하는 중…';
   const other = selected && entryBrief && !entryRecord ? otherBest(recordsOn(selected, keyMode), difficulty, entryBrief.chartId) : null;
   // an error, or what is being done: said by whichever part of the screen is in front (the song's
@@ -1845,7 +1859,11 @@ export function SongSelectScreen(props: Props) {
               {status ? (
                 status
               ) : notice ? (
-                <span data-testid="ai-notice">{notice}</span>
+                <span data-testid="ai-notice">
+                  {typeof notice === 'string' ? notice : (
+                    <><GenerationElapsed requestKey={notice.key} />{notice.message}</>
+                  )}
+                </span>
               ) : said ? (
                 <span data-testid="said">{said}</span>
               ) : entryNote ? (

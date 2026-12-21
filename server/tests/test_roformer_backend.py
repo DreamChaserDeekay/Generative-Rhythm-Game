@@ -47,6 +47,20 @@ TINY = dict(dim=16, depth=1, stereo=True, num_stems=6, time_transformer_depth=1,
 NAMES = ["bass", "drums", "other", "vocals", "guitar", "piano"]
 
 
+def test_desktop_position_encoding_matches_the_ml_backend():
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("einops")
+    rotary = pytest.importorskip("rotary_embedding_torch")
+    from rhythm_server.analysis.backends.bs_roformer import InferenceRoPE
+
+    reference = rotary.RotaryEmbedding(64)
+    desktop = InferenceRoPE(64)
+    desktop.load_state_dict(reference.state_dict(), strict=True)
+    for n in (1, 61, 1150):
+        x = torch.linspace(-1, 1, n * 64).reshape(1, 1, n, 64)
+        torch.testing.assert_close(desktop.rotate_queries_or_keys(x), reference.rotate_queries_or_keys(x))
+
+
 def _tiny(tmp_path, monkeypatch, device: str) -> dict:
     torch = pytest.importorskip("torch")
     pytest.importorskip("einops")
@@ -110,6 +124,9 @@ def test_the_stems_go_to_demucs_when_the_model_does_not_suit_the_machine(monkeyp
     monkeypatch.setattr(be, "ml_config", lambda: cfg)
     monkeypatch.setattr(be, "installed", lambda name: True)
     monkeypatch.setattr(rb, "_accelerator", lambda _o: None)
+    monkeypatch.setenv("GRG_ML", "0")
+    assert be.detect() == {}
+    monkeypatch.setenv("GRG_ML", "1")
     stems = be.detect()["stems"]
     assert stems.name == "demucs" and stems.fallback is None and stems.options["model"] == "htdemucs_6s"
     assert [r["name"] for r in be.status() if r["kind"] == "stems"] == ["demucs"]

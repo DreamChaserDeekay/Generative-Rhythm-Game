@@ -22,7 +22,7 @@ export function buildPlayRequest(
     song,
     loadAudio: keysounded ? () => keysoundBgm(songId, chart) : () => songBuffer(songId),
     loadKeysounds: keysounded ? () => keysoundBank(songId) : undefined,
-    loadStems: stems.length > 0 ? () => stemBuffers(songId, stems) : undefined,
+    loadStems: stems.length > 0 ? () => stemBuffers(songId, stems, chart.notes) : undefined,
     background: {
       coverUrl: song.hasCover ? api.coverUrl(song) : null,
       bgaUrl: song.hasBga ? api.bgaUrl(songId) : null,

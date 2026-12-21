@@ -9,6 +9,21 @@ function notes(spec: [number, StemName | undefined][]) {
 }
 
 describe('stem keysounds', () => {
+  it('uses the active melody instrument without changing the saved note or cutting off the other voice', () => {
+    const list = notes([[0, 'other'], [200, 'other'], [200, 'other'], [300, 'bass'], [400, 'other'], [600, 'other']]);
+    const route = { melody: 'ggppgo', hopMs: 100 };
+    const plan = planStemKeysounds(list, 800, ['bass', 'other', 'guitar', 'piano'], OPTIONS, route)!;
+    expect(plan.stems).toEqual(['bass', 'other', 'guitar', 'piano']);
+    expect(plan.ranges.guitar).toEqual([[0, 800]]);
+    expect(plan.ranges.piano).toEqual([[200, 800]]);
+    expect(plan.ranges.other).toEqual([[600, 800]]);
+    expect(plan.noteSlice[1]).toBe(plan.noteSlice[2]);
+    expect(list.map((n) => n.src)).toEqual(['other', 'other', 'other', 'bass', 'other', 'other']);
+    const normal = planStemKeysounds(list, 800, ['bass', 'other'], OPTIONS)!;
+    expect(normal.stems).toEqual(['bass', 'other']);
+    expect(normal.ranges.other).toEqual([[0, 800]]);
+  });
+
   it('keysounds the stems enough notes follow', () => {
     const list = notes([
       ...Array.from({ length: 10 }, (_, i): [number, StemName] => [i * 100, 'vocals']),

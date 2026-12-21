@@ -1,9 +1,15 @@
 import type { ReplayData } from '../engine/replay';
 import { keyModes, type JudgementModeId } from '../engine/config';
-import type { Chart, ChartSection, KeyModeId, StemName } from '../engine/types';
+import type { AudioTrack, Chart, ChartSection, KeyModeId, StemName } from '../engine/types';
 import type { StageScript, VisualProfile } from '../stage/aiDirector';
 
 export type SongStatus = 'queued' | 'analyzing' | 'ready' | 'error';
+
+export type SeparationAction = 'start' | 'cancel' | 'enable' | 'disable';
+export type SeparationStatus =
+  | { state: 'idle'; available: boolean; busy: boolean; device?: string; downloadBytes: number; error?: string }
+  | { state: 'running'; step: string; fraction: number; device: string }
+  | { state: 'ready'; names: AudioTrack[]; enabled: boolean; revision: string; device: string; melody?: string; hopMs?: number };
 
 export interface ScoreRecord {
   chartId: string;
@@ -181,9 +187,13 @@ export interface MapperStatus {
     capability?: [number, number] | null;
     /** Whether the GPU runs bf16 natively (what precision "auto" means on it); absent in older installs. */
     bf16?: boolean | null;
+    /** What precision "auto" runs as on it (bf16, fp16 on Volta and Turing, fp32); absent in older installs. */
+    autoPrecision?: 'bf16' | 'fp16' | 'fp32' | null;
     torch?: string;
     model?: string;
   };
+  /** Key counts with a checked lane adapter for the selected model. */
+  patternKeys?: number[];
   /** The last chart Mapperatorinator failed on (its request was answered with the error; asking again tries again). */
   lastError?: { chart: string; error: string; at: number } | null;
   /** The settings screen's settings (kept in the runtime folder). */
@@ -194,6 +204,11 @@ export interface MapperSettings {
   /** Retired: always true (sending it changes nothing). */
   enabled: boolean;
   model: 'v32' | 'v32-mini';
+  /** Optional for servers predating CPU setup and the GRG accelerator. */
+  allowCpu?: boolean;
+  accelerate?: boolean;
+  patternWeights?: boolean;
+  audioFollow?: boolean;
   precision: 'auto' | 'fp32' | 'fp16';
   /** The star rating asked for, times this (1: the level table's). */
   starsScale: number;
@@ -202,7 +217,7 @@ export interface MapperSettings {
   temperature: number | null;
   /** Retired: always false, the timing is the model's (sending it changes nothing). */
   useAppTiming: boolean;
-  /** Hitsound tokens (two of a note's five): off is faster. */
+  /** Whether the model conditions the chart on hitsound and volume tokens. */
   hitsounds: boolean;
   /** How much of a 16.4 s window is the previous notes (context) and a look ahead; the window advances by the rest. */
   lookback: number;
@@ -385,6 +400,10 @@ export const api = {
   replay: (scoreId: number) => request<ReplayData>(`/api/scores/${scoreId}/replay`),
   reanalyze: async (id: string) => (await request<{ song: Song }>(`/api/songs/${id}/reanalyze`, { method: 'POST' })).song,
   stemsStatus: (id: string) => request<{ names: StemName[]; cached: boolean; method: string }>(`/api/songs/${id}/stems`),
+  separation: (id: string, routes = false) => request<SeparationStatus>(`/api/songs/${id}/separation${routes ? '?routes=true' : ''}`),
+  separate: (id: string, action: SeparationAction) => request<SeparationStatus>(`/api/songs/${id}/separation`, json({ action })),
+  trackUrl: (id: string, track: AudioTrack, revision: string) => `/api/songs/${id}/separation/${track}?rev=${encodeURIComponent(revision)}`,
+  tracksZipUrl: (id: string, revision: string) => `/api/songs/${id}/separation/tracks.zip?rev=${encodeURIComponent(revision)}`,
   uploadBga: async (id: string, file: File) => {
     const form = new FormData();
     form.append('file', file);

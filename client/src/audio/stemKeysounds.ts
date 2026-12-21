@@ -1,5 +1,5 @@
 import instrumentsJson from '@config/instruments.json';
-import { STEM_NAMES, type StemName } from '../engine/types';
+import { AUDIO_TRACKS, STEM_NAMES, type AudioTrack, type StemName } from '../engine/types';
 import type { BufferPlacement } from './AudioEngine';
 
 /** Keysounds of generated charts (config/instruments.json). */
@@ -22,12 +22,17 @@ export interface StemKeysoundOptions {
 
 export const STEM_KEYSOUND: StemKeysoundOptions = instrumentsJson.keysound;
 
-export const STEM_LABELS: Record<StemName, string> = { drums: '드럼', bass: '베이스', vocals: '보컬', other: '멜로디' };
+export const STEM_LABELS: Record<AudioTrack, string> = { drums: '드럼', bass: '베이스', vocals: '보컬', other: '멜로디', guitar: '기타', piano: '피아노' };
+
+export interface MelodyRoute {
+  melody: string;
+  hopMs: number;
+}
 
 /** The part of a stem one hit plays: from its note to the end of its sound (`srcEnd`) or the next
  * note of that stem, whichever comes first. */
 export interface StemSlice {
-  stem: StemName;
+  stem: AudioTrack;
   startMs: number;
   endMs: number;
 }
@@ -41,12 +46,12 @@ export interface StemSlice {
  * Charts without `srcEnd` (older generators) slice from note to note.
  */
 export interface StemKeysoundPlan {
-  stems: StemName[];
+  stems: AudioTrack[];
   slices: StemSlice[];
   /** Slice per note (by index into the notes given); null = no keysound, it stays in the mix. */
   noteSlice: (number | null)[];
   /** Song-ms ranges per stem where the stem leaves the background (its slices, merged). */
-  ranges: Partial<Record<StemName, [number, number][]>>;
+  ranges: Partial<Record<AudioTrack, [number, number][]>>;
 }
 
 interface NoteLike {
@@ -54,6 +59,13 @@ interface NoteLike {
   src?: StemName;
   /** Song ms where the note's own sound in its stem ends (generated charts, 0.9.51). */
   srcEnd?: number;
+}
+
+/** Keep note identity, judging and replays untouched when upgrading the audio. */
+export function audioTrack(note: NoteLike, route?: MelodyRoute): AudioTrack | undefined {
+  if (note.src !== 'other' || !route) return note.src;
+  const name = route.melody[Math.floor(note.t / route.hopMs)];
+  return name === 'g' ? 'guitar' : name === 'p' ? 'piano' : 'other';
 }
 
 /** Stems with enough notes to be keysounded (the others stay in the background). */
@@ -68,16 +80,18 @@ export function keysoundStems(notes: readonly NoteLike[], options: StemKeysoundO
 export function planStemKeysounds(
   notes: readonly NoteLike[],
   durationMs: number,
-  stems: readonly StemName[] = keysoundStems(notes),
+  stems: readonly AudioTrack[] = keysoundStems(notes),
   options: StemKeysoundOptions = STEM_KEYSOUND,
+  route?: MelodyRoute,
 ): StemKeysoundPlan | null {
-  const used = STEM_NAMES.filter((s) => stems.includes(s) && notes.some((n) => n.src === s));
+  const source = notes.map((n) => audioTrack(n, route));
+  const used = AUDIO_TRACKS.filter((s) => stems.includes(s) && source.includes(s));
   if (used.length === 0) return null;
   const slices: StemSlice[] = [];
   const noteSlice: (number | null)[] = notes.map(() => null);
-  const ranges: Partial<Record<StemName, [number, number][]>> = {};
+  const ranges: Partial<Record<AudioTrack, [number, number][]>> = {};
   for (const stem of used) {
-    const order = notes.map((_, i) => i).filter((i) => notes[i].src === stem);
+    const order = notes.map((_, i) => i).filter((i) => source[i] === stem);
     order.sort((a, b) => notes[a].t - notes[b].t);
     // chords: notes close together share the slice of the first one
     const groups: number[][] = [];
@@ -157,12 +171,12 @@ interface Voice {
  * one still playing; a slice already playing (another note of the same chord) is not restarted.
  */
 export class StemKeysoundVoices {
-  private readonly playing = new Map<StemName, Voice>();
-  private readonly ghosts = new Map<StemName, Voice>();
+  private readonly playing = new Map<AudioTrack, Voice>();
+  private readonly ghosts = new Map<AudioTrack, Voice>();
   private readonly ctx: BaseAudioContext;
   private readonly destination: AudioNode;
   private readonly plan: StemKeysoundPlan;
-  private readonly buffers: ReadonlyMap<StemName, AudioBuffer>;
+  private readonly buffers: ReadonlyMap<AudioTrack, AudioBuffer>;
   private readonly placement: BufferPlacement;
   private readonly fade: number;
   private readonly ghostLength: number;
@@ -171,7 +185,7 @@ export class StemKeysoundVoices {
     ctx: BaseAudioContext,
     destination: AudioNode,
     plan: StemKeysoundPlan,
-    buffers: ReadonlyMap<StemName, AudioBuffer>,
+    buffers: ReadonlyMap<AudioTrack, AudioBuffer>,
     placement: BufferPlacement,
     options: StemKeysoundOptions = STEM_KEYSOUND,
   ) {

@@ -1,6 +1,6 @@
 # Mapperatorinator: 채보 생성
 
-채보는 Mapperatorinator(OliBomby/Mapperatorinator, osu!mania용 AI)가 사용자 PC의 NVIDIA GPU에서 만든다. 다른 생성기는 없다.
+Mapperatorinator가 사용자 PC에서 채보를 만든다. NVIDIA GPU가 없으면 설정 → 채보 생성기에서 CPU와 v32-mini를 선택할 수 있다. [빠른 생성 문서](MAPPER_ACCELERATION.md)에 설치, 실험 환경, 측정 결과와 원복 방법을 정리했다. 아래 날짜별 기록의 GPU 전용 설명은 당시 버전을 가리킨다.
 
 - 2026-11-09 `claude/mapperatorinator` 브랜치에서 시작했다(요청: "generative rhythm에서 브랜치 따로 파서 이 mapperatorinator를 적용한 버전으로 새로 하나 빌드해줄래?"). 모든 키 모드를 Mapperatorinator로 만들고, 7K+1S는 8K로 만들어 맨 왼쪽 열을 스크래치로 쓴다.
 - 2026-11-11 `claude/mapper-only` 브랜치에서 예전의 규칙 기반 생성기를 지웠다(사용자 결정). 지운 것과 남은 일은 이 문서 끝의 "mapper 전용 정리"에 있다.
@@ -11,19 +11,19 @@
 ## 무엇이 바뀌었나
 
 - **채보 생성**
-  - 곡을 열면 그 채보를 Mapperatorinator(OliBomby/Mapperatorinator, 코드 MIT)가 만든다. 가중치는 `OliBomby/Mapperatorinator-v32`의 mania 전용 `gamemode=3`(MIT)이다.
-  - 분석기는 키음 스템(스템 분리 · 온셋)과 구간 표시에 쓰인다. 박자(BPM · 마디선)는 분석기가 아니라 모델의 것을 쓴다.
+  - 곡을 열면 Mapperatorinator의 GRG Fork가 채보를 만든다. 기본 모델은 `OliBomby/Mapperatorinator-v32`다. CPU로 사용을 선택하면 `v32-mini`를 사용한다. 노트 생성에는 mania 전용 `gamemode=3` 가중치를 쓴다.
+  - 분석기는 키음 스템과 구간 표시, 멜로디 방향과 반복 구간 확인에 쓰인다. 모델이 찾은 박자(BPM · 마디선)는 곡별로 저장한다.
 - **실행 환경**
   - CUDA용 PyTorch는 2GB가 넘어 NSIS 설치 파일에 들어가지 않는다.
   - 그래서 앱이 처음 쓸 때 사용자 폴더(`%LOCALAPPDATA%\Generative Rhythm\mapper`)에 따로 Python 환경을 만든다. 들어가는 것은 다음과 같다.
     - uv(PyPI 휠, sha256 확인)
     - Python 3.11
-    - PyTorch 2.10 + CUDA 12.6
+    - PyTorch 2.10(CUDA 12.6 또는 CPU)
     - Mapperatorinator의 추론 패키지(requirements.txt와 같은 버전)
-    - 소스(설치 파일에 들어 있는 고정 커밋 5884d1b)
-    - 가중치(Hugging Face, 약 0.9GB)
-  - 모두 합쳐 약 4GB를 내려받는다.
-  - **설정 → 고급 → AI 채보 (Mapperatorinator)**의 **설치** 버튼으로 시작하고, 진행률이 그 자리에 나온다.
+    - 소스(`config/mapper.json`의 `runtime.source` 또는 같은 버전의 동봉 소스, 로컬 시험판은 `runtime.localSourceCommit`)
+    - 가중치(Hugging Face, 선택한 모델의 박자용과 mania용)
+  - CUDA 설치 시 약 4GB를 내려받는다. 모델과 장치에 따라 크기가 달라진다.
+  - **설정 → 채보 생성기**에서 **설치**를 누르면 진행률이 나온다. NVIDIA GPU가 없는 PC에서는 먼저 **CPU로 사용 · v32-mini**를 선택하고 **CPU용 설치**를 누른다.
 - **채보를 만드는 방식** (`server/rhythm_server/mapper/`)
   1. 서버가 곡의 오디오(WAV)를 넘긴다.
   2. 박자는 모델이 찾는다. 곡의 첫 채보는 타이밍 없이 요청해서, 모델이 곡 전체를 한 번 지나며 박자를 찾고(TIMING 패스) 이어서 노트를 만든다. 그 박자를 곡에 남겨 두고(`songs/<곡>/mapper_timing.json`, 모델별), 그 곡의 다른 채보를 만들 때는 타이밍만 있는 `.osu`로 넘긴다(`in_context=[TIMING]`). 그래서 티어끼리 BPM과 마디선이 같고, 두 번째 채보부터는 박자 패스를 건너뛰어 빠르다. 곡 목록의 BPM은 이 박자에서 나온다(가장 오래 이어진 템포). 첫 채보가 생기기 전에는 비어 있다.
@@ -72,12 +72,13 @@
 
   | 항목 | 값 | 기본 |
   |---|---|---|
-  | 모델 | v32 · v32-mini(작고 빠름, 처음 쓸 때 약 0.2GB 받음) | v32 |
+  | 모델 | v32 · v32-mini | v32 |
+  | 빠른 생성 | 난이도 보정과 지원되는 디코더의 블록 검증, 인코더 재사용, 멜로디·반복 유도 | 켬 |
   | 연산 정밀도 | 자동 · fp16 · fp32. 자동은 bf16을 지원하면 bf16, 아니면 fp32이고, RTX 20xx는 fp32다(설정 화면이 이 PC의 자동값을 보여 준다). fp16은 RTX 20xx에서 몇 배 빠르지만 인코더는 fp32로 돈다(아래 "fp16") | 자동 |
   | 난이도 배율 | ×0.5–×2.0. 티어 레벨을 바꾼 별점(`starsForLevel`)에 곱한다 | ×1.00 |
   | 롱노트 비율 | 자동 · 0–100% | 자동(모델이 정함) |
   | 다양성(temperature) | 자동 · 0.30–1.50 | 자동(v32는 0.9) |
-  | 히트사운드 생성 | 켬 · 끔. 끄면 노트 하나의 토큰 5개 가운데 히트사운드 · 볼륨 2개를 만들지 않아 디코딩이 그만큼 짧다. 히트사운드는 카메라 연출의 강세로 쓴다(아래 "카메라") | 켬 |
+  | 히트사운드 생성 | 켬 · 끔. 끄면 히트사운드와 볼륨을 생략한다. 패턴과 노트 수가 달라져 실제 소요 시간이 늘기도 한다. 히트사운드는 카메라 연출의 강세로 쓴다(아래 "카메라") | 켬 |
   | 이전 문맥 | 30–80%. 16.4초 창의 앞부분을 이미 만든 노트로 채우는 몫 | 50% |
   | 앞 미리보기 | 0–60%. 창의 뒷부분을 노트 없이 보여 주는 몫. 둘을 합쳐 90%까지이고, 나머지만큼 창이 나아간다(기본값이면 1.6초씩, 4분 곡에 창 약 146개) | 40% |
   | 병렬 생성 | 켬 · 끔. 창을 독립적으로 8개씩 묶어 만든다. 빠르지만 창 사이 문맥이 없다 | 끔 |
@@ -87,10 +88,10 @@
 
 - **GPU가 없거나 실패할 때**
   - 다른 생성기가 없으므로, 채보를 만들 수 없으면 이유를 보여 주고 다시 시도하게 한다. 곡 선택 화면에서 Enter를 다시 누르면 다시 요청한다.
-  - 실행 환경을 아직 설치하지 않았으면 "설정에서 설치해 주세요", 설치 중이면 "설치가 끝난 뒤 다시", NVIDIA GPU가 없는 PC(회사 PC)에서는 "NVIDIA GPU가 없어 AI 채보를 만들 수 없습니다"가 나온다(서버 응답 503).
+  - 실행 환경이 준비되기 전에는 설치, 설치 완료 대기 또는 CPU 사용 선택을 안내한다(서버 응답 503).
   - 생성이 실패하면(메모리 부족 등) 작업 프로세스의 오류와 "다시 시도해 주세요"가 나온다(502). 설정 화면에도 마지막 실패가 남는다.
   - 티어 칸의 "AI · 열면 만듦"(목표 레벨)은 실행 환경이 없어도 나온다.
-  - NVIDIA GPU가 없는 PC에서 CPU로 만들게 할지(v32-mini)는 아직 정하지 않았다. 지금은 만들지 않는다. 서버 쪽 길은 있다(`GRG_MAPPER_ALLOW_CPU=1`, 빌드의 CPU 시험이 쓴다).
+  - CPU 사용은 설정에서 명시적으로 선택한다. 빌드 시험이나 개발 환경에서는 `GRG_MAPPER_ALLOW_CPU=1`로 허용할 수 있다.
 
 ## 빌드 결과물 받기
 
@@ -103,7 +104,7 @@
 
 ## 알려진 한계
 
-- **실제 실행은 아직 CPU 시험 한 번뿐이다.**
+- **초기 빌드 당시의 CPU 시험 기록**. 이후 측정은 [빠른 생성 실험](MAPPER_ACCELERATION.md)에 있다.
   - 클라우드 세션에서는 Mapperatorinator를 돌리지 못한다. 외부 코드를 내려받아 실행하는 것이 안전 장치에 막혔고 GPU도 없다. 그래서 코드를 읽어 연결했고, 서버 흐름은 가짜 작업 프로세스로 시험한다(`server/tests/test_mapper.py`, `server/tests/fakes.py`).
   - 처음 실제로 돈 것은 Windows 빌드(실행 293, 기본판 작업)의 CPU 단계다. GPU가 없는 GitHub 러너에서 v32-mini로 돌렸다.
 
@@ -187,7 +188,8 @@
 | `server/rhythm_server/mapper/charts.py` | 요청·타이밍 `.osu`·변환·차트 ID·곡의 BPM |
 | `server/rhythm_server/mapper/steady.py` | 정박 곡의 박자를 템포 하나로(구역 나누기, BPM 반올림, 마디 자리, 노트 옮기기) |
 | `server/rhythm_server/mapper/fx.py` | 4K+FX · 6K+FX의 FX 노트(건반 노트를 FX 레인으로 옮기는 규칙) |
-| `server/rhythm_server/mapper/lora.py` | 키 수별 LoRA 어댑터(실행 환경 폴더의 `lora/<N>K`)와 채보 ID에 들어가는 태그. `docs/MAPPER_LORA.md` |
+| `server/rhythm_server/mapper/lora.py` | 키 수별 LoRA 어댑터(실행 환경 폴더의 `lora/<N>K`)와 채보 ID에 들어가는 태그(가중치와 `adapter_config.json`). `docs/MAPPER_LORA.md` |
+| `server/rhythm_server/mapper/quality.py`, `scripts/mapper_quality.py` | 같은 곡의 채보를 견주는 품질 숫자와 A/B 스크립트. `docs/MAPPER_QUALITY.md` |
 | `server/rhythm_server/mapper/queue.py` | 채보를 하나씩, 연 채보 먼저 |
 | `server/rhythm_server/chart/` | 채보가 공통으로 쓰는 것: 템포 맵, 레인, 키음 표시, 카메라 연출(`effects.py` 구간 기반, `camera_notes.py` 노트 기반) |
 | `server/rhythm_server/difficulty/` | 레벨 측정(`estimator.py`), 티어의 레벨 범위(`tiers.py`), 패턴 요약 |
@@ -730,3 +732,22 @@ develop c2a128d가 위의 두 가지를 고쳤다: 7K+1S에서 v32의 마지막 
 ### 가중치(LoRA)에 대한 판단
 
 필요 없다고 본다. 구간을 못 지키는 것은 (1) 별점과 레벨의 평균 대응(표로 고침), (2) 곡 · 시드에 따른 흩어짐(다시 만들기로 잡힘), (3) 모델이 별점을 더 올려도 더 촘촘히 만들지 않는 조용한 곡의 ELITE뿐이다. (3)은 LoRA로 "소리가 없는 곳에도 노트를 채우라"고 가르치는 일이 되어, 평가지가 지적한 "소리 없는 자리 채우기"를 늘리는 쪽이다. 그런 곡은 ELITE가 없는 것으로 두는 편이 맞다(사용자가 정한 것).
+
+## GRG 포크로 실행 (2026-12-16, `feat/mapper-integration`)
+
+요청: Mapperatorinator 자체를 고쳐 쓰려고 포크 [DreamChaserDeekay/Mapperatorinator-GRG](https://github.com/DreamChaserDeekay/Mapperatorinator-GRG)를 만들었다(MIT, 원본 이력 위에 디코더 변경. 원본에서의 차이는 포크의 `grg/README.md`). 앱은 이제 포크의 고정 커밋을 돈다.
+
+- **고정하는 곳.** `config/mapper.json`의 `runtime.source`(`repo` · `commit` · `zip`). 지금은 포크 `grg/gpu-opt-v2`의 `acde19c`(2026-12-20, 사용자 승인: "포크 원격에 올리고 runtime.source 옮겨줘"). 그 전에는 `grg/cpu-speed`의 `ad00349`(2026-12-18, 사용자 승인: "ad00349로 올려서 푸시해줘"), 그 전에는 `grg/decoder-v1`의 `1d23d70` = 원본 `5884d1b` + 원본의 CFG 방향 수정 `6e75eae` + 디코더 속도 변경. `ad00349`는 그 위에 CPU 블록 검증, 인코더 결과 재사용, 멜로디 · 반복 구간 유도를 더했다([MAPPER_CPU_SPEED.md](MAPPER_CPU_SPEED.md)). `acde19c`는 다시 그 위에 GPU 디코드(버킷 이어쓰기, 인코더 배치 상한, 장치 쪽 NaN 검사), fp16 학습 수정, 가드 인코더와 구간 동시 디코드를 더했다([MAPPER_GPU_SPEED.md](MAPPER_GPU_SPEED.md)). 원본은 `runtime.upstreamSource`에 남는다.
+- **빌드.** `desktop-windows.yml`이 `runtime.source.repo`에서 그 커밋을 받아 동봉하고, 동봉한 사본에 `.grg-commit`(커밋)을 적는다. 앱은 동봉본이 고정 커밋과 같을 때만 쓰고, 아니면 `zip`에서 받는다.
+- **이미 설치한 실행 환경.** 설치 때만 소스를 넣던 것을, 채보를 만들기 전에 `src/.grg-commit`과 `state.json`의 `source`를 고정 커밋과 견주게 했다(`Runtime.ensure_source`). 다르면 `src/`만 고정 커밋으로 바꾸고(PyTorch · 패키지 · 모델은 그대로) 작업 프로세스를 다시 띄운다. 바꾼 기록은 `setup.log`에 남는다.
+- **되돌리기.** 환경 변수 `GRG_MAPPER_SOURCE=upstream`이면 원본 커밋을 쓴다(위와 같은 방식으로 `src/`가 바뀐다). 빌드를 다시 하지 않고 원본으로 돌아가는 비상구다.
+- **채보 ID.** 원본 커밋의 채보는 ID가 예전과 같다(ID에 소스가 들어가지 않는다). 포크나 개발용 체크아웃의 채보는 ID에 소스(`{"repo", "commit"}` 또는 `{"dev": 지문}`)가 들어가 다른 채보다. 곡 선택 화면의 표식(`settings_tag`)과 레벨 맞춤 기록의 키(`fit_key`)도 같다. 채보의 `meta.generator.source`에 소스가 남는다. 이미 만든 채보와 기록은 지우지 않는다(옛 ID로 남는다).
+- **개발용 체크아웃.** `GRG_MAPPER_SRC=<포크 체크아웃>`이면 작업 프로세스가 그 폴더를 복사하지 않고 그대로 돈다(예전에는 설치 때 복사했다). 그 폴더의 `.py` · `.yaml` · `.json` 파일(경로 · 크기 · 수정 시각)의 지문이 채보 ID에 들어가고, 지문이 바뀌면 다음 채보 전에 작업 프로세스를 다시 띄운다. `.git`과 `__pycache__`는 지문에서 뺀다.
+- **어댑터 캐시.** 작업 프로세스는 모델을 어댑터 폴더 경로만으로 다시 쓰고 있었다. 같은 폴더에서 가중치를 바꾸거나 `adapter_config.json`의 `lora_alpha`만 바꾸면 예전 모델로 만든 채보가 새 어댑터의 이름으로 저장될 수 있었다. 이제 어댑터의 태그(가중치와 설정의 sha256)와 두 파일의 크기 · 수정 시각까지 키로 쓴다. 모델을 내릴 때는 포크의 `compiled_decode.clear_decoder_cache(model)`로 CUDA 그래프 캐시가 쥔 참조도 놓는다(원본에는 없어서 건너뛴다).
+- **로컬 디코더**는 `runtime.localSourceCommit`과 동봉한 소스의 커밋이 같을 때만 사용한다. 해당 소스가 없으면 공개 버전을 사용한다. [빠른 생성의 준비 방법과 실측값](MAPPER_ACCELERATION.md)에서 차이를 확인할 수 있다.
+- **LoRA 학습 노트북**(`scripts/lora/cloud_notebook.py`)도 `runtime.source`와 동일한 공개 포크 커밋을 사용한다. 로컬에만 있는 디코더 버전이 필요하지 않다.
+
+### 확인한 것
+
+- 테스트 `server/tests/test_mapper_source.py`(9개): 어댑터 태그가 설정을 담는지, 작업 프로세스가 태그 · 파일 변경에 모델을 다시 올리고 앞의 그래프를 놓는지, 원본 ID 유지, 설치된 실행 환경의 소스 교체, 동봉본이 다른 커밋이면 받지 않는지, 개발용 체크아웃의 지문과 재시작.
+- 빠른 생성 적용 전 이 PC(i5-13500, CPU, `v32-mini`)에서 앱의 `Mapper`로 반복 후렴 시험곡(66.6초)의 4K HARD · 6K HARD · 4K NORMAL을 처음부터 끝까지 만들었다. 세 채보 모두 포크에서 만들어졌고(`meta.generator.source`), 레벨 맞춤은 모두 두 번째 생성에서 구간 안에 들었다(첫 생성은 레벨 17 · 18 · 11로 높았다: 별점 표가 v32에 맞춰져 있어 `v32-mini`에서는 넘친다).

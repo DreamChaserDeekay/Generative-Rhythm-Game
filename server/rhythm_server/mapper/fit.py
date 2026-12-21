@@ -17,6 +17,7 @@ above it, so the top tier's range is open upward and the bottom tier's downward.
 from __future__ import annotations
 
 import math
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -145,6 +146,84 @@ def next_stars(tries: list[tuple[float, float]], goal: float, fit: dict[str, Any
     return round(max(float(fit["minStars"]), min(float(fit["maxStars"]), out)), 2)
 
 
+def distinct_stars(proposed: float, seen: list[tuple[float, float]], goal: float,
+                   rule: dict[str, Any]) -> float | None:
+    """Avoid asking the discrete v32 tokenizer for the same input twice.
+
+    Only consider attempts with identical timing conditioning. If the next
+    request repeats a class, try the nearest new class toward the target.
+    Keep the normal step bounds and never jump over an existing bracket.
+    """
+    def token(stars: float) -> int:
+        return max(0, min(23, int(stars * 24 / 12)))
+
+    used = {token(stars) for stars, _ in seen}
+    if token(proposed) not in used:
+        return proposed
+    stars = seen[-1][0]
+    step = float(rule["maxStep"])
+    lo = max(float(rule["minStars"]), stars / step)
+    hi = min(float(rule["maxStars"]), stars * step)
+    # Requests are rounded to two decimals, as in next_stars. An undershoot
+    # at 2.56 can try 3.00, and an overshoot at 2.56 can try 2.49.
+    below = max((token(s) for s, rating in seen if rating < goal), default=-1)
+    above = min((token(s) for s, rating in seen if rating >= goal), default=24)
+    if below + 1 >= above:
+        return None
+    lo = max((below + 1) / 2, math.ceil(100 * lo - 1e-8) / 100)
+    hi = math.floor(100 * hi + 1e-8) / 100
+    if above < 24:
+        hi = min(hi, above / 2 - .01)
+    return max(lo, min(proposed, hi)) if lo <= hi else None
+
+
+def retry_stars(tries: list[tuple[float, float]], goal: float, rule: dict[str, Any],
+                table: list[list[float]], *, mini_keys: int | None = None) -> float:
+    """Respect the response of v32-mini near its two calibrated anchors.
+
+    With one observation, projecting a HARD shortfall onto the much
+    flatter v32 EXPERT/ELITE curve can double the next request. Median
+    within-song log slopes on 8 paired NORMAL/HARD trials were 1.99,
+    1.36 and 1.58 for 4K, 5K and 6K. 8K was too variable to fit. After
+    the second observation use the song's own slope if reliable. For
+    repeated undershoots with a noisy slope, bound v32's extrapolation
+    by the configured fallback slope. The mini anchors do not describe
+    the response of the high-star tail.
+    """
+    k = {4: 2.0, 5: 1.4, 6: 1.6}.get(mini_keys)
+    if len(tries) == 1 and 8.5 <= goal <= 13 and k is not None:
+        if rule["minSlope"] <= k <= rule["maxSlope"]:
+            return next_stars(tries, goal, {**rule, "slope": k})
+    proposed = next_stars(tries, goal, rule, table)
+    if k is not None and 8.5 <= goal <= 13 and len(tries) >= 2 and all(r < goal for _, r in tries):
+        return min(proposed, next_stars(tries, goal, rule))
+    return proposed
+
+
+def try_taps(charts: list[dict[str, Any]], analysis: dict[str, Any], minimum_level: int) -> bool:
+    """Try a tap-oriented decode once when two sparse charts overuse holds.
+
+    A measured sustain *fraction* is not a hold instruction. On mini, even
+    a low positive hint can turn almost the entire chart into holds. Ask for
+    a contrasting candidate only when both decodes and the audio agree on
+    a mismatch. Never cut existing holds or extend the number of retries.
+    """
+    if len(charts) != 2:
+        return False
+    for c in charts:
+        notes = c["notes"]
+        if (c["meta"]["level"] >= minimum_level or len(notes) < 32
+                or sum(n["type"] == "hold" for n in notes) < .60 * len(notes)):
+            return False
+    onsets = analysis.get("onsets") or []
+    # The analyzer emits null for short sounds. Older analyses may lack
+    # the field entirely. An unmeasured track must keep auto conditioning.
+    lengths = [o["sustainEnd"] - o["t"] if o["sustainEnd"] is not None else 0
+               for o in onsets if "sustainEnd" in o]
+    return (len(lengths) >= max(32, .5 * len(onsets)) and sum(d > 0 for d in lengths) >= 8
+            and sum(d >= 250 for d in lengths) <= .4 * len(lengths))
+
+
 def first_stars(prior: list[tuple[float, float]], goal: float, table_stars: float, fit: dict[str, Any], table: list[list[float]] | None = None) -> float:
     """The star rating a chart is first asked at: the table's, or where the song's charts made
     before (`prior`: their (stars, rating), of the same model and key mode) put the rating aimed at
@@ -155,6 +234,40 @@ def first_stars(prior: list[tuple[float, float]], goal: float, table_stars: floa
 
 
 # ---------- taking notes out ----------
+
+def same_events(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> bool:
+    """A second layout may move columns only. Check chord multiplicity and individual release times."""
+    def events(notes):
+        return sorted((n["t"], n["type"], n.get("endT") if n["type"] == "hold" else n["t"]) for n in notes)
+
+    return bool(before) and len(before) == len(after) and events(before) == events(after)
+
+
+def trim_loss(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> tuple[int, int, int]:
+    """Losses against this draw, independent of reassigned key or FX lanes."""
+    def holds(notes):
+        return Counter((n["t"], n["endT"]) for n in notes if n.get("type") == "hold")
+
+    missing = {n["t"] for n in before} - {n["t"] for n in after}
+    return len(before) - len(after), len(missing), sum((holds(before) - holds(after)).values())
+
+
+def light_trim(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> bool:
+    """A low-cost alternative to another decode for minor tier overshoots.
+
+    Removing extra notes in chords is permissible within a 10% budget. FX
+    placement may change lanes, so compare instants and hold intervals.
+    """
+    if not 0 < len(before) - len(after) <= .10 * len(before):
+        return False
+    if {n["t"] for n in before} != {n["t"] for n in after}:
+        return False
+
+    def holds(notes):
+        return sorted((n["t"], n["endT"]) for n in notes if n.get("type") == "hold")
+
+    return holds(before) == holds(after)
+
 
 def _beat_weight(beat: float) -> float:
     """How strong a note's place in the beat is: on a half note 3.5, a beat 3, an eighth 2, a

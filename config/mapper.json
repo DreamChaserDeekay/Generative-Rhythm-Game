@@ -1,13 +1,23 @@
 {
-  "_comment": "Mapperatorinator (OliBomby/Mapperatorinator, MIT; weights OliBomby/Mapperatorinator-v32, MIT) makes the charts (docs/MAPPERATORINATOR.md). It runs in its own Python, set up on first use under the runtime folder: uv (from PyPI), Python 3.11, PyTorch with CUDA and Mapperatorinator's inference packages, its source (bundled with the app, else from GitHub at the pinned commit) and the weights (Hugging Face).",
+  "_comment": "Mapperatorinator (OliBomby/Mapperatorinator, MIT, run from our fork DreamChaserDeekay/Mapperatorinator-GRG; weights OliBomby/Mapperatorinator-v32, MIT) makes the charts (docs/MAPPERATORINATOR.md). It runs in its own Python, set up on first use under the runtime folder: uv (from PyPI), Python 3.11, PyTorch with CUDA and Mapperatorinator's inference packages, its source (bundled with the app, else from GitHub at the pinned commit) and the weights (Hugging Face).",
   "model": "v32",
   "requireNvidia": true,
   "allowCpu": false,
+  "accelerate": true,
+  "patternWeights": true,
+  "audioFollow": false,
   "precision": "auto",
   "hitsounds": true,
   "lookback": 0.5,
   "lookahead": 0.4,
   "parallel": false,
+  "gpuDecode": {
+    "_comment": "How a CUDA worker of the GRG fork (acde19c and later) decodes the `models` it was measured with, with accelerate on and parallel off (worker.Generator.args_for, docs/MAPPER_GPU_SPEED.md): a song of 90 s or more as `segments` (2-4) stretches decoded side by side, on a card of minMemoryGiB or more in fp16/bf16, and guardedEncoder runs the fp16 encoder under autocast on its fp32 weights (a chunk that turns non-finite made again in fp32). On an RTX 2060 6 GB, 10 full songs: v32's first requests 49% shorter and v32-mini's 50%, each at the same quality, rating and seams; the card's peak 4.9 GB with the desktop (v32). A request that runs out of GPU memory is made again in one stretch. Not part of the chart id (like the precision); an older source decodes as before.",
+    "models": ["v32", "v32-mini"],
+    "segments": 4,
+    "minMemoryGiB": 5.5,
+    "guardedEncoder": true
+  },
   "holdNoteRatio": null,
   "temperature": null,
   "timeoutSeconds": 1800,
@@ -22,6 +32,17 @@
     "holdShare": 0.6,
     "minHoldBeats": 1.0,
     "minGapMs": 450
+  },
+  "musicality": {
+    "_comment": "Music-aware lane placement, CPU-trained EZ2ON/DJMAX pattern prior, genre/arc profile, and LN release-tail/surge optimizer (server/rhythm_server/mapper/musicality.py, ln_optimizer.py). Preserves exact note attack timings and counts while aligning melody contour, repeat memory, commercial hand patterns, and safe LN release clearances across 4K/5K/6K/8K. Included in the chart id; enabled false keeps raw model lanes.",
+    "enabled": true,
+    "version": 2,
+    "version8K": 3,
+    "melodyWeight": 1.0,
+    "repeatWeight": 1.0,
+    "ergonomicWeight": 1.0,
+    "patternWeight": 0.40,
+    "lnOptimize": true
   },
   "silence": {
     "_comment": "Silences of the song's audio (server/rhythm_server/mapper/silence.py): a stretch of minMs or more under the song's loud level by belowLoudDb (or under floorDb dBFS), measured in frames of frameMs. Mapperatorinator is asked to stop at the music's end plus endPadMs when the song ends in one, and a note more than marginMs into a silence is dropped (a hold reaching into one ends there).",
@@ -62,6 +83,25 @@
     "6K": [[1.0, 0.8], [3.5, 1.61], [8.5, 2.55], [13.0, 3.16], [17.0, 4.52], [20.0, 6.7], [21.0, 7.5]],
     "8K": [[1.0, 0.8], [3.5, 1.65], [8.5, 2.51], [13.0, 3.46], [17.0, 4.43], [20.0, 6.09], [21.0, 8.39]]
   },
+  "_acceleratedStars": "v32 CPU 6K uses two measured anchors under stock generation settings. 6K+FX keeps the original CPU curve. v32@cuda uses half-star class centers on the CUDA worker. 4K and 6K include +FX. The first 42 full-song charts supplied 4K, 5K and 6K anchors. A separate five-song sweep supplied 8K NORMAL and EXPERT. 5K NORMAL and 8K HARD already select the measured classes. CUDA anchors apply to default holds and holdNoteRatio 0-0.2. See docs/MAPPER_GPU_SPEED.md for the tested settings. v32-mini was calibrated around NORMAL and HARD on eight songs with four additional 5K/8K NORMAL checks. Other rating anchors come from starsForLevelByMode. Leave acceleration off for the original curves.",
+  "acceleratedStars": {
+    "v32": {
+      "6K": [[8.5, 2.23], [13.0, 2.71]],
+      "6K+FX": []
+    },
+    "v32@cuda": {
+      "4K": [[8.5, 1.75], [13.0, 2.25], [17.0, 3.25]],
+      "5K": [[13.0, 2.75], [17.0, 3.25]],
+      "6K": [[8.5, 2.25], [13.0, 2.75], [17.0, 3.25]],
+      "8K": [[8.5, 2.25], [17.0, 3.75]]
+    },
+    "v32-mini": {
+      "4K": [[8.5, 1.97], [13.0, 2.56]],
+      "5K": [[13.0, 2.63]],
+      "6K": [[8.5, 2.27], [13.0, 2.83]],
+      "8K": [[8.5, 2.10], [13.0, 3.29]]
+    }
+  },
   "levelFit": {
     "_comment": "A chart's level must be in its tier's range (server/rhythm_server/mapper/fit.py): one outside it is made again, at most `attempts` charts in all, at the stars a secant in log stars and log rating gives (slope until two tries give theirs, kept within minSlope..maxSlope; a step moves the stars by maxStep at most; stars within minStars..maxStars); the last still too high is thinned (the weakest notes out), all too low leave the song without the tier.",
     "attempts": 4,
@@ -73,6 +113,7 @@
     "maxStars": 10.0
   },
   "runtime": {
+    "localSourceCommit": "acde19cc6e602f54d27b9feb08f6b7a0ebd3a924",
     "python": "3.11",
     "uv": {
       "version": "0.11.32",
@@ -89,7 +130,14 @@
       "wandb==0.24.2", "rich==14.2.0", "rosu-pp-py==3.1.0", "nnAudio==0.3.4", "scipy", "tqdm", "packaging", "safetensors"
     ],
     "lora": ["peft==0.18.1"],
+    "_source": "source: the GRG fork the app runs (DreamChaserDeekay/Mapperatorinator-GRG, MIT, the original's history with our decoder changes; docs/MAPPERATORINATOR.md). upstreamSource: the original commit the app pinned before, used instead with GRG_MAPPER_SOURCE=upstream (its charts keep their old ids). A runtime set up with another commit takes this one before its next chart; the build bundles this one (.github/workflows/desktop-windows.yml).",
     "source": {
+      "repo": "DreamChaserDeekay/Mapperatorinator-GRG",
+      "commit": "acde19cc6e602f54d27b9feb08f6b7a0ebd3a924",
+      "zip": "https://github.com/DreamChaserDeekay/Mapperatorinator-GRG/archive/acde19cc6e602f54d27b9feb08f6b7a0ebd3a924.zip"
+    },
+    "upstreamSource": {
+      "repo": "OliBomby/Mapperatorinator",
       "commit": "5884d1bcb57494f09fe3d74f3a6b58ca0d2960aa",
       "zip": "https://github.com/OliBomby/Mapperatorinator/archive/5884d1bcb57494f09fe3d74f3a6b58ca0d2960aa.zip"
     },

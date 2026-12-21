@@ -1740,8 +1740,28 @@ function MapperPanel({
   const gpu = status.runtime?.gpu ?? status.gpus[0]?.name ?? null;
   const progress = status.progress ? `${status.progress.step} (${Math.round(status.progress.fraction * 100)}%)` : null;
   const canInstall = status.state === 'missing' || status.state === 'failed' || status.state === 'ready';
+  const cpu = status.runtime?.device === 'cpu' || (!gpu && status.settings?.allowCpu === true);
+  const enableCpu = () => {
+    setError(null);
+    api.mapperSettings({ allowCpu: true, model: 'v32-mini', precision: 'auto', accelerate: true })
+      .then(setStatus)
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  };
   return (
     <div data-testid="mapper-status">
+      {status.state === 'unsupported' && status.settings?.allowCpu === false && actionSlot &&
+        createPortal(
+          <button
+            type="button"
+            className="small"
+            data-testid="mapper-enable-cpu"
+            onFocus={() => onHelp('v32-mini와 빠른 생성, 자동 정밀도를 선택합니다. CPU용 설치를 누르면 다운로드를 시작합니다.')}
+            onClick={enableCpu}
+          >
+            CPU로 사용 · v32-mini
+          </button>,
+          actionSlot,
+        )}
       {canInstall &&
         actionSlot &&
         createPortal(
@@ -1749,22 +1769,23 @@ function MapperPanel({
             type="button"
             className="small"
             data-testid="mapper-install"
-            onFocus={() => onHelp('PyTorch CUDA와 모델(약 4GB)을 내려받아 설치합니다. 설치한 뒤에는 다시 설치할 수 있습니다.')}
+            onFocus={() => onHelp(cpu ? 'CPU용 PyTorch와 모델을 내려받아 설치합니다.' : 'PyTorch CUDA와 모델(약 4GB)을 내려받아 설치합니다. 설치한 뒤에는 다시 설치할 수 있습니다.')}
             onClick={install}
           >
-            {status.state === 'ready' ? '다시 설치' : status.state === 'failed' ? '다시 시도' : '설치 (약 4GB 내려받기)'}
+            {status.state === 'ready' ? '다시 설치' : status.state === 'failed' ? '다시 시도' : cpu ? 'CPU용 설치' : '설치 (약 4GB 내려받기)'}
           </button>,
           actionSlot,
         )}
       <p className="settings-note">
-        채보는 Mapperatorinator(osu! 랭크 맵으로 학습한 AI)가 만듭니다. NVIDIA GPU가 있는 PC에서 한 번 설치하면(PyTorch CUDA와 모델, 약 4GB) 채보를 열
-        때마다 GPU로 만듭니다(곡 길이에 따라 1–3분).
+        {cpu ? 'CPU로 채보를 생성합니다. 긴 곡에는 몇 분이 걸릴 수 있습니다. CPU에서는 v32-mini와 자동 정밀도를 권장합니다.'
+          : !gpu && status.settings?.allowCpu === false ? '‘CPU로 사용’을 누르면 v32-mini와 빠른 생성이 선택됩니다. ‘CPU용 설치’를 누르면 다운로드를 시작합니다.'
+          : 'Mapperatorinator가 곡에 맞춰 채보를 만듭니다. 생성 시간은 곡 길이와 난이도, PC 성능에 따라 달라집니다.'}
       </p>
       <table className="backend-table pairs">
         <tbody>
           <tr>
-            <td>GPU</td>
-            <td>{gpu ? `${gpu}${status.runtime?.device === 'cpu' ? ' (CPU로 실행)' : ''}` : '찾지 못함'}</td>
+            <td>실행 장치</td>
+            <td>{cpu ? 'CPU' : (gpu ?? '찾지 못함')}</td>
           </tr>
           <tr>
             <td>모델</td>
@@ -1782,19 +1803,25 @@ function MapperPanel({
         </p>
       )}
       {status.settings && status.state !== 'unsupported' && (
-        <MapperSettingsRows settings={status.settings} autoPrecision={autoPrecision(status)} onHelp={onHelp} onDefault={onDefault} onSaved={setStatus} onError={setError} />
+        <MapperSettingsRows settings={status.settings} patternKeys={status.patternKeys} autoPrecision={autoPrecision(status)} onHelp={onHelp} onDefault={onDefault} onSaved={setStatus} onError={setError} />
       )}
     </div>
   );
 }
 
-/** What precision "자동" comes to on the installed runtime's device (Mapperatorinator picks bf16, or fp32 where the GPU has no native bf16); null before the install. */
+/**
+ * What precision "자동" comes to on the installed runtime's device (the worker's auto_precision): bf16 where the GPU has it
+ * natively, fp16 on Volta and Turing (compute capability 7, no bf16: RTX 20xx, GTX 16xx), else fp32; null before the install.
+ */
 export function autoPrecision(status: MapperStatus): string | null {
   const rt = status.runtime;
   if (!rt) return null;
   if (rt.device !== 'cuda') return 'fp32';
+  if (rt.autoPrecision) return rt.autoPrecision;
   const bf16 = rt.bf16 ?? (rt.capability ? rt.capability[0] >= 8 : null);
-  return bf16 === null ? null : bf16 ? 'bf16' : 'fp32';
+  if (bf16 === null) return null;
+  if (bf16) return 'bf16';
+  return rt.capability?.[0] === 7 ? 'fp16' : 'fp32';
 }
 
 /**
@@ -1803,6 +1830,7 @@ export function autoPrecision(status: MapperStatus): string | null {
  */
 function MapperSettingsRows({
   settings,
+  patternKeys,
   autoPrecision: auto,
   onHelp,
   onDefault,
@@ -1810,6 +1838,7 @@ function MapperSettingsRows({
   onError,
 }: {
   settings: MapperSettings;
+  patternKeys?: number[];
   autoPrecision: string | null;
   onHelp: (help: string) => void;
   onDefault: (text: string | null) => void;
@@ -1905,6 +1934,39 @@ function MapperSettingsRows({
         onChange={(v) => change('temperature', v)}
         help={`모델이 노트를 고를 때의 무작위성(temperature)입니다. 높이면 패턴이 다양해지고 낮추면 무난해집니다. 자동은 모델 기본값(v32: 0.9)입니다.${remade}`}
       />
+      {typeof shown.accelerate === 'boolean' && (
+        <Toggle
+          {...row}
+          label="빠른 생성"
+          testId="mapper-accelerate"
+          value={shown.accelerate}
+          defaultValue={MAPPER_DEFAULTS.accelerate}
+          onChange={(v) => change('accelerate', v)}
+          help={`난이도 재시도를 줄입니다. 지원되는 디코더에서는 음원 분석을 재사용하고 CPU로 여러 토큰을 한 번에 검증합니다. 같은 시드에서도 배치가 달라질 수 있습니다.${remade}`}
+        />
+      )}
+      {!!patternKeys?.length && typeof shown.patternWeights === 'boolean' && (
+        <Toggle
+          {...row}
+          label="건반 배치 학습값"
+          testId="mapper-pattern-weights"
+          value={shown.patternWeights}
+          defaultValue={MAPPER_DEFAULTS.patternWeights}
+          onChange={(v) => change('patternWeights', v)}
+          help={`이 모델의 ${patternKeys.map((k) => k + '키').join('·')}에 설치된 건반 배치 가중치를 씁니다. FX 모드도 같은 키 수를 따릅니다. 끄면 기본 배치 모델로 돌아갑니다.${remade}`}
+        />
+      )}
+      {typeof shown.audioFollow === 'boolean' && (
+        <Toggle
+          {...row}
+          label="박자·멜로디 보정"
+          testId="mapper-audio-follow"
+          value={shown.audioFollow}
+          defaultValue={MAPPER_DEFAULTS.audioFollow}
+          onChange={(v) => change('audioFollow', v)}
+          help={`박자를 음원에 맞추고 멜로디가 오르내리는 방향에 따라 일부 건반을 바꿉니다. 가까운 단타를 동시치기로 합쳐도 노트 수와 레벨은 유지합니다.${remade}`}
+        />
+      )}
       <Toggle
         {...row}
         label="히트사운드 생성"
@@ -1912,7 +1974,7 @@ function MapperSettingsRows({
         value={shown.hitsounds}
         defaultValue={MAPPER_DEFAULTS.hitsounds}
         onChange={(v) => change('hitsounds', v)}
-        help={`모델이 노트마다 히트사운드 · 볼륨 토큰도 만듭니다(노트 하나의 토큰 5개 중 2개). 앱은 히트사운드를 쓰지 않으므로 끄면 그만큼 빨라집니다. 대신 모델이 '히트사운드 없는 맵'처럼 채보를 만들어 패턴이 조금 달라질 수 있습니다.${remade}`}
+        help={`모델이 히트사운드와 볼륨을 함께 예측합니다. 끄면 생성되는 패턴이 달라지며 곡에 따라 생성 시간이 늘 수도 있습니다.${remade}`}
       />
       <NumberOption
         {...row}

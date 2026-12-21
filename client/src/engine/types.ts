@@ -6,6 +6,9 @@ export type NoteType = 'tap' | 'hold';
 /** Separated instrument stems (analysis), the source a note follows. */
 export type StemName = 'drums' | 'bass' | 'vocals' | 'other';
 export const STEM_NAMES: StemName[] = ['drums', 'bass', 'vocals', 'other'];
+/** Audio tracks are independent of the four source classes saved in charts. */
+export type AudioTrack = StemName | 'guitar' | 'piano';
+export const AUDIO_TRACKS: AudioTrack[] = [...STEM_NAMES, 'guitar', 'piano'];
 
 /** A note as stored in chart JSON. `t`/`endT` are ms on the canonical audio timeline. */
 export interface ChartNote {
@@ -147,6 +150,9 @@ export interface ChartMeta {
     analyzer: string;
     seed: number;
     params: Record<string, unknown>;
+    /** An adapter actually merged for this chart, independent of today's settings. */
+    lora?: { tag: string; r?: number | null; alpha?: number | null };
+    audioFollow?: { version: number; moved: number; joined: number; relaned: number; phaseMs?: number };
   };
 }
 

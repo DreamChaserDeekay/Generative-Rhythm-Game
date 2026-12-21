@@ -26,7 +26,7 @@ import tempfile
 import threading
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 from scipy.signal import resample_poly
@@ -49,12 +49,20 @@ def model_dir() -> Path:
     return Path(torch.hub.get_dir()) / "checkpoints"
 
 
-def weights(options: dict[str, Any]) -> Path:
-    """The checkpoint on disk, downloaded and checked the first time."""
-    path = model_dir() / str(options["file"])
+def weights(
+    options: dict[str, Any], *, directory: Path | None = None, progress: Callable[[int], None] | None = None,
+) -> Path:
+    """Verify even a previously interrupted or externally replaced cache entry.
+
+    The frozen desktop server can use the chart runtime's cache without
+    importing torch. A failed fetch never overwrites the previous file.
+    """
+    path = (directory or model_dir()) / str(options["file"])
     want = str(options["sha256"]).lower()
     if path.is_file():
-        return path
+        with path.open("rb") as cached:
+            if hashlib.file_digest(cached, "sha256").hexdigest() == want:
+                return path
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".part")
     digest = hashlib.sha256()
@@ -66,6 +74,8 @@ def weights(options: dict[str, Any]) -> Path:
                     break
                 digest.update(block)
                 out.write(block)
+                if progress:
+                    progress(out.tell())
         if digest.hexdigest() != want:
             raise ValueError(f"{path.name}: sha256 {digest.hexdigest()} is not {want}")
         os.replace(tmp, path)

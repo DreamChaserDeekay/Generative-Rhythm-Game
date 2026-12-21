@@ -7948,6 +7948,33 @@ button.key-cap.clash:hover:not(:disabled) {
   color: var(--g-break);
 }
 
+.song-tools .stem-hint {
+  color: var(--text-dim);
+  font-size: 0.875rem;
+}
+
+.song-tools .stem-hint.error {
+  color: var(--g-break);
+  overflow-wrap: anywhere;
+}
+
+.song-tools .stem-progress {
+  width: 7rem;
+  accent-color: var(--accent);
+}
+
+.song-tools .stem-choice[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.song-tools .stem-save {
+  font-size: 0.875rem;
+  color: var(--accent);
+  text-underline-offset: 0.2em;
+}
+
 .song-tools button.small:focus-visible,
 :root[data-input] .song-tools button.small:focus,
 .record-table button.small:focus-visible,

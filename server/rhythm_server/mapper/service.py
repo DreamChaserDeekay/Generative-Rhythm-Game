@@ -15,7 +15,7 @@ import threading
 import time
 from typing import Any
 
-from .runtime import NO_WINDOW, Runtime, mapper_config, worker_script
+from .runtime import NO_WINDOW, Runtime, dev_fingerprint, dev_source, mapper_config, worker_script
 
 log = logging.getLogger("rhythm_server.mapper")
 
@@ -42,18 +42,27 @@ class MapperService:
         self._idle_timer: threading.Timer | None = None
         # when the last chart ended (time.monotonic): what an idle timer was armed for
         self._used_at = 0.0
+        # the development checkout's fingerprint the worker was started on (runtime.dev_source)
+        self._dev: str | None = None
 
     def _start(self) -> subprocess.Popen[bytes]:
+        dev = dev_source()
+        mark = dev_fingerprint(dev) if dev is not None else None
         if self._proc is not None and self._proc.poll() is None:
-            return self._proc
+            if mark == self._dev:
+                return self._proc
+            # the development checkout changed since the worker imported it
+            log.info("Mapperatorinator's development source changed: the worker starts again")
+            self._stop()
         rt = self.runtime
         logf = open(rt.root / "worker.log", "ab")
-        logf.write(f"\n==== worker {time.strftime('%Y-%m-%d %H:%M:%S')}\n".encode())
+        logf.write(f"\n==== worker {time.strftime('%Y-%m-%d %H:%M:%S')} ({rt.worker_src})\n".encode())
         logf.flush()
         proc = subprocess.Popen(
-            [str(rt.venv_python), str(worker_script()), "--src", str(rt.src), "--serve"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=logf, env=rt.env(), cwd=str(rt.src), creationflags=NO_WINDOW,
+            [str(rt.venv_python), str(worker_script()), "--src", str(rt.worker_src), "--serve"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=logf, env=rt.env(), cwd=str(rt.worker_src), creationflags=NO_WINDOW,
         )
+        self._dev = mark
         logf.close()
         self._answers = queue.SimpleQueue()
         answers = self._answers
@@ -166,6 +175,11 @@ class MapperService:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+    def restart(self) -> None:
+        """Lets the worker go (its source was replaced): the next chart starts it on the new one."""
+        with self._lock:
+            self._stop()
 
     def close(self) -> None:
         with self._lock:
