@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCANNED = ("scripts", "design-mockups/tools", "server/rhythm_server", "client/src", "client/e2e")
+SCANNED = ("scripts", "design-mockups/tools", "server/rhythm_server", "client/src", "client/e2e", "client/perf")
 SUFFIXES = {".py", ".ts", ".tsx", ".js", ".mjs", ".ps1", ".sh"}
 SKIPPED_DIRS = {"node_modules", "__pycache__", ".venv"}
 # a Vertex AI address with its project written in ({project} and the like are placeholders, fine)

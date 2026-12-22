@@ -1,0 +1,77 @@
+name: Tests
+
+# The type check and the unit tests of the client, the desktop app and the server, on the system the game is
+# played on. On every push, with no path left out: the tests read the docs, the mockups' tools and the E2E
+# sources as well. The E2E tests (client: npx playwright test) and the measuring of a play (client: npm run perf)
+# are run by hand on a PC.
+on:
+  workflow_dispatch:
+  push:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  client:
+    name: client and desktop
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install the client's packages
+        working-directory: client
+        run: npm ci
+
+      - name: Type check
+        working-directory: client
+        run: npm run typecheck
+
+      # (what one of them finds does not keep the others from running)
+      - name: Client tests (Vitest)
+        if: ${{ !cancelled() }}
+        working-directory: client
+        run: npm test
+
+      - name: Desktop tests (node --test)
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: npm test
+
+  server:
+    name: server
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      # (the runner's own code page has no Korean letters to print)
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: server/pyproject.toml
+
+      - name: Install the server
+        run: python -m pip install -e "./server[dev]"
+
+      - name: Server tests (pytest)
+        working-directory: server
+        run: python -m pytest -q

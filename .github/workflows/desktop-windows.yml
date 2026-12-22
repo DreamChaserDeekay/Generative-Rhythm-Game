@@ -12,6 +12,8 @@ on:
       - '**.md'
       - 'docs/**'
       - 'client/e2e/**'
+      - 'client/perf/**'
+      - 'client/perf.config.ts'
       - '**/*.test.ts'
       - 'server/tests/**'
       - 'design-mockups/**'
