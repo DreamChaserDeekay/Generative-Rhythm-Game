@@ -421,6 +421,8 @@ export class PlayController {
   /** What the last loop of a looped practice came to (leaving shows it). */
   private lastLoop: PlayOutcome | null = null;
   private raf = 0;
+  /** The start's lane light on its way (settled without it too): the play waits for it (prepare). */
+  private readonly laneLight: Promise<void>;
   /** The renderer's hudVersion the HUD was last laid for. */
   private hudVersion = -1;
   private readonly resizeObserver: ResizeObserver;
@@ -585,7 +587,7 @@ export class PlayController {
     }
     setup.canvas.dataset.stageFx = this.director ? settings.stageFx : 'off';
     // The start's lane light picture (TRACK CRASH shatter is rendered exclusively by Phase 5 CinematicFx3D)
-    void loadEndArt().then((art) => {
+    this.laneLight = loadEndArt().then((art) => {
       if (!art) return;
       this.renderer.setLaneLight(art.lane);
     });
@@ -672,16 +674,34 @@ export class PlayController {
       setup.bgRoot.dataset.stage = 'off';
     }
     setup.canvas.dataset.stageBackdrop = integratedBackdrop ? 'on' : 'off';
-    // the practice's rate and stretch (and its loop, see beginEnding) show for a moment
-    if (this.practice) this.hud.showToast(this.practiceLabel() ?? '', performance.now());
 
     this.resizeObserver = new ResizeObserver(() => this.layout());
     this.resizeObserver.observe(setup.canvas);
+    this.rebuildScroll();
+    this.layout();
+  }
+
+  /**
+   * The track and the HUD with every picture and program of theirs made ready on the graphics card (TrackRenderer
+   * and Hud, prepare), still behind the loading card: to be waited for before the start, so that the song does not
+   * run on while the picture stands still.
+   */
+  async prepare(): Promise<void> {
+    await this.renderer.prepare([this.laneLight]);
+    if (this.disposed) return;
+    const from = performance.now();
+    await this.hud.prepare(this.renderer.geometry.lanes);
+    if (!this.disposed) this.setup.canvas.dataset.prepared += ` hud=${Math.round(performance.now() - from)}`;
+  }
+
+  /** The play begins: the song's clock runs from here, and the keys are the play's. */
+  start(): void {
+    if (this.disposed) return;
+    // the practice's rate and stretch (and its loop, see beginEnding) show for a moment
+    if (this.practice) this.hud.showToast(this.practiceLabel() ?? '', performance.now());
     window.addEventListener('keydown', this.onControlKey);
     window.addEventListener('blur', this.onLeave);
     document.addEventListener('visibilitychange', this.onLeave);
-    this.rebuildScroll();
-    this.layout();
     this.begin();
     this.raf = requestAnimationFrame(this.frame);
     this.pauseIfAway();
@@ -769,6 +789,7 @@ export class PlayController {
     delete this.setup.canvas.dataset.backdropPx;
     delete this.setup.canvas.dataset.fx;
     delete this.setup.canvas.dataset.fxVisual;
+    delete this.setup.canvas.dataset.prepared;
     this.fx?.dispose();
     this.engine.setInsert(null);
     delete this.setup.bgRoot.dataset.stage;

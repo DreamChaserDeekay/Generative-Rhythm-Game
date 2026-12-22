@@ -38,6 +38,7 @@ import {
   type TrackGeometry,
 } from './layout';
 import { FEVER_COLORS } from './palette';
+import { cardThrough, drawOnce, programsBuilt, settled, until } from './firstDraw';
 import { FrameWatch, notePart, reportError, type PlayPhase } from './frameWatch';
 import { activeTrail, setActiveTrail, Trail } from './trail';
 import { disposeSkinArt, flipbookBlendInto, flipbookOffsetInto, hitFrame, type Flipbook, type FlipbookBlend, type MediaEffects, type MediaTexture, type SkinArt } from './skinArt';
@@ -87,6 +88,7 @@ const PLAIN_WHITE = 0.7;
 /** Long notes: a held one is lit like the sheets' `filter: brightness(1.22)`, a broken one dim. */
 const HOLD_BRIGHTNESS = { idle: 1, held: 1.22, missed: 1 } as const;
 const HOLD_OPACITY = { idle: 1, held: 1, missed: 0.4 } as const;
+const HOLD_STATES = ['idle', 'held', 'missed'] as const;
 /**
  * How far the track (and the deck on it) extends below the judgement line, toward the camera: a
  * far, low camera (the plane one) shows a long way down it.
@@ -326,6 +328,9 @@ const DECK_PICTURE = 2;
  */
 const DECK_STEP = 16;
 const DECK_SETTLE_FRAMES = 20;
+/** A play waits no longer than this before it starts for the pictures still on their way, and for its programs to be built (prepare). */
+const PICTURES_WAIT_MS = 4000;
+const PROGRAMS_WAIT_MS = 15_000;
 /** How often the canvas is told what the renderer holds (tell). */
 const TELL_EVERY_MS = 1000;
 /** While a chart's camera move goes on, its pose is noted on the trail this often (trace). */
@@ -1169,6 +1174,9 @@ export class TrackRenderer {
   private laneLight: THREE.Texture | null = null;
   /** The last frame drew a start or an end: the next one without it puts the track back as it plays. */
   private staged = false;
+  /** The pictures on their way when the track was made (prepare waits for them), and whether the track was handed to the graphics card (warm). */
+  private readonly coming: Promise<unknown>[] = [];
+  private warmed = false;
   /** How far each lane has dropped away in this frame (a failed play's; null: none has): what is on a dropped lane is not drawn. */
   private gone: readonly number[] | null = null;
 
@@ -1281,7 +1289,7 @@ export class TrackRenderer {
       });
       return new THREE.Mesh(this.flatGeometry, mat);
     });
-    this.vfxTextures = createVfxTextures();
+    this.vfxTextures = createVfxTextures(this.coming);
     const vfxSizeScale = options.hitEffectSize === 'small' ? 0.68 : options.hitEffectSize === 'large' ? 1.28 : 1;
     this.hitVfx = new HitVfxSystem(this.scene, this.bloomScene, this.vfxTextures, {
       reducedFlash: this.reducedFlash,
@@ -1323,7 +1331,7 @@ export class TrackRenderer {
       reducedFlash: this.reducedFlash,
       still: this.stillMotion,
     });
-    this.emblemTextures = createEmblemTextures();
+    this.emblemTextures = createEmblemTextures(this.coming);
     this.cinematicFx = new CinematicFx3D(
       {
         trackWidth: this.geometry.width,
@@ -1410,8 +1418,8 @@ export class TrackRenderer {
     });
     this.primeHits();
     // the build's pictures: what stands by the gear, and the mark the notes are cut in (standees.ts)
-    if (STAGES[this.style.deck]) void this.loadStandees();
-    if (isLogoNote(this.style.note)) void this.loadNoteMark();
+    if (STAGES[this.style.deck]) this.coming.push(this.loadStandees());
+    if (isLogoNote(this.style.note)) this.coming.push(this.loadNoteMark());
   }
 
   /** The hit effects' quads, all of them (see HITS_PER_LANE): none where the hit is off or has no picture. */
@@ -1430,14 +1438,106 @@ export class TrackRenderer {
   }
 
   /**
+   * Everything the track can show made ready before its play begins, behind the loading card: the pictures on
+   * their way are waited for (`also`: the play's own), what is made at its first showing is made now, and the
+   * graphics card is given all of it (warm) and has drawn each thing once (firstDraw.ts). The page is free while
+   * the driver builds the programs. A track that is not prepared (the settings' preview, the editor's) is handed
+   * over at its first frame; should the waits run out, what is left comes when it is first drawn.
+   */
+  async prepare(also: readonly Promise<unknown>[] = []): Promise<void> {
+    const told: string[] = [];
+    let from = performance.now();
+    const took = (part: string) => {
+      const now = performance.now();
+      told.push(`${part}=${Math.round(now - from)}`);
+      from = now;
+    };
+    try {
+      await settled([...this.coming, ...also, ...(this.backdropPass ? [this.backdropPass.pictured] : [])], PICTURES_WAIT_MS);
+      took('pictures');
+      if (this.disposed) return;
+      if (this.deckPending) this.paintDeckPicture(this.deckPending);
+      this.stageLanes ??= this.buildStageLanes();
+      this.warm();
+      took('warm');
+      await until(() => this.disposed || programsBuilt(this.renderer), PROGRAMS_WAIT_MS);
+      took('built');
+      if (this.disposed) return;
+      this.drawAllOnce();
+      took('drawn');
+      const through = cardThrough(this.renderer.getContext() as WebGL2RenderingContext);
+      await until(() => this.disposed || through(), PROGRAMS_WAIT_MS);
+      took('through');
+    } catch (error) {
+      // the play begins all the same: its first frame does what is left
+      reportError('track:prepare', error);
+    }
+    if (this.disposed) return;
+    // (how long each part of it took, ms: for the tests, the measuring and the desktop app's log)
+    this.pageCanvas.dataset.prepared = told.join(' ');
+  }
+
+  /** One of every note the lanes can show, hidden: a tap, and a long note idle, held and missed, in the materials they are drawn with in the song. */
+  private everyNote(): THREE.Group {
+    const notes = new THREE.Group();
+    notes.visible = false;
+    const taken = new Set<THREE.Material>();
+    const take = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
+      if (taken.has(material)) return;
+      taken.add(material);
+      notes.add(new THREE.Mesh(geometry, material));
+    };
+    this.geometry.lanes.forEach((lane, i) => {
+      const inState = (state: (typeof HOLD_STATES)[number]) => (state === 'missed' ? MISSED_COLOR : this.laneColors[i]);
+      const dots = this.sideDots && lane.kind === 'side';
+      for (const color of [this.laneColors[i], MISSED_COLOR]) {
+        if (lane.over) take(this.flatGeometry, this.sideMaterial('tap', color, 'idle'));
+        else take(this.noteGeometry, this.noteMaterial(color, noteKindOf(lane)));
+      }
+      for (const state of HOLD_STATES) {
+        if (lane.over) for (const part of ['body', 'end'] as const) take(this.flatGeometry, this.sideMaterial(part, inState(state), state));
+        else {
+          take(this.longBodyShape, this.bodyMaterial(inState(state), state, dots));
+          take(this.longEndShape, this.endMaterial(inState(state), state, dots));
+        }
+      }
+    });
+    return notes;
+  }
+
+  /** Each scene drawn once where it is drawn in the play, everything in it shown, and the canvas cleared of it. */
+  private drawAllOnce(): void {
+    const { renderer, backdropPass } = this;
+    const notes = this.everyNote();
+    this.scene.add(notes);
+    drawOnce(renderer, this.stageScene, this.stageCamera, null);
+    drawOnce(renderer, this.scene, this.camera, null);
+    this.scene.remove(notes);
+    if (this.post.active) {
+      const { backdrop, bloom } = this.post.targets();
+      if (backdropPass && backdrop) drawOnce(renderer, backdropPass.scene, backdropPass.camera, backdrop);
+      if (bloom) drawOnce(renderer, this.bloomScene, this.camera, bloom);
+      this.post.drawOnce(renderer);
+    }
+    renderer.setRenderTarget(null);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear();
+  }
+
+  /**
    * Has the graphics card take, before the first frame is drawn, every picture the track can show and
    * every program it is drawn with. Left to itself the renderer hands a picture over the first time it
    * is drawn, and compiles a program the first time a thing of its kind is: the hit effect's sheet at
    * the first note hit, a long note's and its effect's at the first long note, in the middle of the
-   * song. One of each pooled thing is made for it (hidden), so that its kind is there to be compiled.
+   * song. One of each pooled thing is made for it (hidden), so that its kind is there to be compiled, and
+   * every note the lanes can show is in the scene for it. A program is another one for the screen than for a
+   * target of the HDR pipeline: each scene's are built with the target set that it is drawn into.
    */
   private warm(): void {
+    this.warmed = true;
     this.trail.note('warm');
+    const notes = this.everyNote();
+    this.scene.add(notes);
     for (const pool of [this.notePool, this.bodyPool, this.endPool, this.barPool, this.sideBodyPool, this.sidePool, this.bloomRadialPool, this.bloomStripPool]) pool.prime();
     const seen = new Set<THREE.Texture>();
     const take = (texture: THREE.Texture | null | undefined) => {
@@ -1460,9 +1560,15 @@ export class TrackRenderer {
     for (const texture of [this.vfxTextures.noise, this.vfxTextures.flow, this.vfxTextures.ring, this.vfxTextures.flare]) take(texture);
     for (const texture of [this.emblemTextures.fever, this.emblemTextures.milestone, this.emblemTextures.clear, this.emblemTextures.crash]) take(texture);
     this.renderer.compile(this.scene, this.camera);
+    this.scene.remove(notes);
     this.renderer.compile(this.stageScene, this.stageCamera);
-    if (this.post.active) this.renderer.compile(this.bloomScene, this.camera);
-    if (this.backdropPass) this.renderer.compile(this.backdropPass.scene, this.backdropPass.camera);
+    if (this.post.active) {
+      const { backdrop, bloom } = this.post.targets();
+      this.renderer.setRenderTarget(bloom ?? backdrop);
+      this.renderer.compile(this.bloomScene, this.camera);
+      if (this.backdropPass) this.renderer.compile(this.backdropPass.scene, this.backdropPass.camera);
+      this.renderer.setRenderTarget(null);
+    }
     this.post.warm(this.renderer);
   }
 
@@ -2456,7 +2562,7 @@ export class TrackRenderer {
     const dt = this.lastFrameMs > 0 ? Math.min(100, perfNow - this.lastFrameMs) : 16;
     this.lastFrameMs = perfNow;
     this.drawnMs = frame.timeMs;
-    if (first) {
+    if (first && !this.warmed) {
       const from = performance.now();
       try {
         this.warm();

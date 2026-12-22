@@ -3,6 +3,7 @@ import { comboMilestoneReached, milestoneTierOf } from '../render/cinematicFx';
 import type { GearStyle } from '../render/deckArt';
 import { emblemUrl } from '../render/emblemTextures';
 import { GAUGE_NAMES } from '../render/gearHud';
+import { frames } from '../render/firstDraw';
 import { classifyHitGrade, type HitGrade } from '../render/hitVfx';
 import type { HudPlane } from '../render/TrackRenderer';
 import { HudOverlap } from '../render/hudOverlap';
@@ -165,6 +166,37 @@ export const JUDGE_MOTION: Readonly<Record<HitGrade, { keyframes: Keyframe[]; du
   },
 };
 const FEVER_CUTIN_MS = 740;
+/** How long each step of what the HUD shows in a play is drawn behind the loading card (prepare): some of it comes up over the first few frames, and a window out of sight draws none. */
+const REHEARSED_FRAMES = 5;
+const REHEARSED_MS = 500;
+/** The looks shown so since the app came up: the browser keeps the programs it built for them (prepare). */
+const rehearsed = new Set<string>();
+/**
+ * Small plates, masked, masked and scaled, and lit as the judgement's glint is, for the browser to build every program
+ * it draws such parts with. It keeps a mask (with 2 px round it) and what is blended by itself in a picture whose sides
+ * are whole steps of 64 px, and has one program for what fills its picture, one for what fills it across alone, one
+ * down alone and one for neither. Which one a judgement needs goes by the size of its words on the screen.
+ */
+function hudPlates(): HTMLElement {
+  const plates = document.createElement('div');
+  plates.className = 'hud-plates';
+  for (const kind of ['masked', 'masked scaled', 'glint']) {
+    const full = kind === 'glint' ? 64 : 60;
+    for (const width of [full, full - 4]) {
+      for (const height of [full, full - 4]) {
+        const plate = document.createElement('i');
+        plate.className = kind;
+        plate.style.width = `${width / devicePixelRatio}px`;
+        plate.style.height = `${height / devicePixelRatio}px`;
+        // (with a part inside that is drawn by itself: without one the browser paints the mask into the plate)
+        if (kind !== 'glint') plate.append(document.createElement('b'));
+        if (kind === 'masked scaled') plate.animate([{ transform: 'scale(1)' }, { transform: 'scale(2)' }], { duration: 400 });
+        plates.append(plate);
+      }
+    }
+  }
+  return plates;
+}
 /**
  * Text lying on the track is drawn longer along it (like a road marking) until it looks at least
  * this tall for its width, so it still reads where the camera flattens the track; at most 2.6 times.
@@ -1306,6 +1338,57 @@ export class Hud {
       this.judgeBox.style.opacity = this.judgeOpacity;
     }
     this.setCombo(e.combo);
+  }
+
+  /**
+   * The judgement, the combo with its ring and FEVER's banner shown behind the loading card, and taken away: the
+   * browser puts the page together with programs of its own, builds one as something first needs it, and the picture
+   * stands still meanwhile. On a PC that has none kept from a play before that was the song's first note (50 to
+   * 130 ms, 2026-12-22). Which program it is goes by what is drawn together with it as well, so it is shown in steps:
+   * each as it comes in a song, no more at once. Once for each look while the app is up.
+   * The card lets a hundredth through meanwhile (styles.css, .rehearsing): the browser draws nothing that stands
+   * wholly under an opaque thing.
+   */
+  async prepare(lanes: readonly LaneGeom[]): Promise<void> {
+    const look = JSON.stringify([this.type, this.still, this.reducedFlash, this.minimalHud]);
+    // (a window out of sight draws nothing, and one that comes back finds the play paused)
+    if (rehearsed.has(look) || document.hidden) return;
+    this.root.classList.add('rehearsing');
+    const drawn = () => frames(REHEARSED_FRAMES, REHEARSED_MS);
+    const hit = (combo: number) =>
+      this.showJudge({ type: 'judge', noteIndex: 0, lane: 0, kind: 'tap', percent: 100, label: 'MAX 100%', cls: 'g-max', isBreak: false, comboBreak: false, errorMs: null, timeMs: 0, combo }, performance.now());
+    const plates = hudPlates();
+    this.root.append(plates);
+    // as at the song's first notes, and as the judgement goes when a rest comes
+    hit(2);
+    await drawn();
+    this.hideJudge();
+    await drawn();
+    // the same where notes pass behind the words
+    const keys = lanes.filter((lane) => !lane.over);
+    if (this.textOverlap && keys.length > 0) {
+      const [first, last] = [1 << keys[0].index, 1 << keys[keys.length - 1].index];
+      this.textOverlap.judge = first;
+      this.textOverlap.combo = first | last;
+      this.applyTextOverlap(lanes);
+      hit(3);
+      await drawn();
+      this.hideJudge();
+      await drawn();
+    }
+    // as at a combo's milestone, and in FEVER
+    hit(50);
+    this.triggerFeverCutin(2, performance.now());
+    await drawn();
+    // (a play left meanwhile has drawn none of it)
+    if (this.root.isConnected) rehearsed.add(look);
+    plates.remove();
+    this.reset();
+    // its words as well, and all of it at once, not fading: the card gives way from the next frame on
+    this.judgeLabel.textContent = '';
+    this.lastJudge = '';
+    this.judgeBox.style.transition = 'none';
+    this.root.classList.remove('rehearsing');
   }
 
   /** The judgement goes, fading out (the box's own transition again). */

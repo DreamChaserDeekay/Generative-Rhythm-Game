@@ -427,6 +427,8 @@ export class StageBackdropPass {
   private pictureName = 'colors';
   private visualProfile: VisualProfile;
   private disposed = false;
+  /** Settled once the album cover is on the texture or cannot be had (at once without one). */
+  readonly pictured: Promise<void>;
 
   constructor(options: BackdropPassOptions) {
     this.options = options;
@@ -513,7 +515,10 @@ export class StageBackdropPass {
     mesh.frustumCulled = false;
     this.scene.add(mesh);
 
-    if (options.coverUrl) this.loadPicture(options.coverUrl, 0, 'jacket');
+    this.pictured = new Promise((done) => {
+      if (options.coverUrl) this.loadPicture(options.coverUrl, 0, 'jacket', done);
+      else done();
+    });
   }
 
   get colors(): Palette {
@@ -690,14 +695,15 @@ export class StageBackdropPass {
     renderer.localClippingEnabled = prevClip;
   }
 
-  private loadPicture(url: string, turn: number, name: string): void {
-    if (typeof Image === 'undefined') return;
+  private loadPicture(url: string, turn: number, name: string, done: () => void): void {
+    if (typeof Image === 'undefined') return done();
     const image = new Image();
     image.decoding = 'async';
     image.crossOrigin = 'anonymous';
     // If cover fails to load or is unreadable, retain the deterministic dark seeded-palette gradient ('colors').
-    image.onerror = () => {};
+    image.onerror = () => done();
     image.onload = () => {
+      done();
       if (this.disposed) return;
       if (image.naturalWidth === 0 || image.naturalHeight === 0) return;
       const side = Math.min(image.naturalWidth, image.naturalHeight);

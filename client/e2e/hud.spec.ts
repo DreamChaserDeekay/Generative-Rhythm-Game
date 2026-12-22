@@ -117,6 +117,8 @@ async function readablePanel(page: Page, settings: Record<string, unknown>, layo
   await page.goto('/');
   await tool(page, 'sync-auto');
   await expect(page.getByTestId('play-screen')).toBeVisible();
+  // (its numbers are there from the play's first frame on, behind the loading card until then)
+  await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 30_000 });
   await expect(page.getByTestId('hud-panel')).toHaveClass(layout, { timeout: 30_000 });
   await expect(page.getByTestId('hud-misses')).toHaveText('0');
   const size = page.viewportSize() ?? { width: 0, height: 0 };

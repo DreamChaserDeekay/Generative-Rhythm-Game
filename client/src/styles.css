@@ -1109,6 +1109,47 @@ p.hint {
   background: var(--bg);
 }
 
+/* the HUD draws its judgement, combo and FEVER behind the card before the play (Hud.ts, prepare): the browser would
+   leave out what stands wholly under an opaque thing, so a hundredth comes through, too little to be seen */
+.hud.rehearsing ~ .play-loading {
+  opacity: 0.99;
+}
+
+/* the stage's show takes its colour up or down as the song goes (stage/layers.ts): drawn with it once as well */
+.play-stage:has(+ .hud.rehearsing) {
+  filter: saturate(1.2);
+}
+
+/* and small plates, for the programs the browser draws the masked words and their glint with (Hud.ts, hudPlates) */
+.hud-plates {
+  position: absolute;
+  top: 10%;
+  left: 10%;
+  display: grid;
+  grid-template-columns: repeat(4, max-content);
+  gap: 5rem;
+}
+
+.hud-plates > .masked {
+  mask-image: linear-gradient(to right, #000, #000a);
+}
+
+/* (at an angle, as what lies on the track is, and with a picture of its own: one colour is drawn without) */
+.hud-plates > .glint {
+  background: linear-gradient(to right, #000, #fff);
+  mix-blend-mode: screen;
+  opacity: 0.5;
+  transform: perspective(300px) rotateX(40deg);
+  will-change: transform, opacity;
+}
+
+.hud-plates b {
+  display: block;
+  height: 100%;
+  background: #fff;
+  will-change: transform;
+}
+
 /* giving way to the play under it: no click lands on it */
 .play-loading.leaving {
   pointer-events: none;

@@ -6,11 +6,15 @@ import { practiceAudio } from '../audio/practiceAudio';
 import { isReplay, type ReplayData } from '../engine/replay';
 import type { AudioTrack } from '../engine/types';
 import { GamepadMenuBridge } from '../input/gamepad';
+import { EMBLEM_KINDS, emblemUrl } from '../render/emblemTextures';
+import { picture } from '../render/pictures';
 import { disposeSkinArt, loadSkinArt } from '../render/skinArt';
 import { hudTypeFor } from '../render/gearHud';
+import { VFX_URLS } from '../render/vfxTextures';
 import { padPlayOf, skinOf, songOffsetOf, type Settings } from '../settings/settings';
 import type { PlayRequest } from './App';
 import { difficultyChip } from './difficultyChip';
+import { loadEndArt } from './endArt';
 import { loadHudFont } from './Hud';
 import { leaveLampOrigin } from './jacketFlight';
 import { LoadingCard } from './LoadingCard';
@@ -75,7 +79,7 @@ export function PlayScreen({ request, settings, onSettingsChange, onFinish, onQu
   const [loading, setLoading] = useState(true);
   // the start card giving way once the play has started: where its jacket goes (the song plate's jacket, else the track's far end, px)
   const [cardLeaving, setCardLeaving] = useState<{ to: { x: number; y: number } | null; hud: HTMLElement | null } | null>(null);
-  // set with the controller, and read by the loading's Esc at the key: the effect that lets go of
+  // set as the play starts, and read by the loading's Esc at the key: the effect that lets go of
   // that key runs only after the next paint, and an Esc meanwhile belongs to the play (it pauses)
   const started = useRef(false);
   const [loadingText, setLoadingText] = useState('불러오는 중…');
@@ -87,6 +91,9 @@ export function PlayScreen({ request, settings, onSettingsChange, onFinish, onQu
     const skin = skinOf(settings);
     const artLoad = loadSkinArt(skin);
     const fontLoad = loadHudFont(hudTypeFor(skin.style, settings.hudType));
+    // and those every track is drawn with: at hand by the time it is made ready (PlayController.prepare)
+    for (const url of [...Object.values(VFX_URLS), ...EMBLEM_KINDS.map(emblemUrl)]) void picture(url);
+    void loadEndArt();
     const view = presentationFor(settings, request);
     const bestReplayLoad = view.minimalHud ? null : bestReplayOf(request, view.settings);
     const historyLoad = previousRecord(request, settings, bestReplayLoad).catch(() => undefined);
@@ -153,6 +160,11 @@ export function PlayScreen({ request, settings, onSettingsChange, onFinish, onQu
             onSettingsChange,
           },
         );
+        // its pictures and programs are ready on the graphics card before the song's clock runs
+        setLoadingText('화면 준비 중…');
+        await controller.prepare();
+        if (cancelled || !canvasRef.current || !hudRef.current) return;
+        controller.start();
         controllerRef.current = controller;
         started.current = true;
         // the card stays over the play a moment longer: its jacket lands on the song plate's

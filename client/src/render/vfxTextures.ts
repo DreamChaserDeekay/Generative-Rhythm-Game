@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { context2d, paintCanvas, type PaintCanvas } from './paintCanvas';
+import { picture } from './pictures';
 
 /**
  * Runtime loader & procedural canvas fallback for Phase 2 VFX texture atlases
@@ -27,6 +28,13 @@ export interface VfxTextureSet {
 
 const BASE_URL = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/';
 const VFX_BASE = `${BASE_URL.replace(/\/?$/, '/')}vfx`;
+/** Where each of the set's pictures is. */
+export const VFX_URLS = {
+  noise: `${VFX_BASE}/vfx_noise.webp`,
+  flow: `${VFX_BASE}/vfx_flow.webp`,
+  ring: `${VFX_BASE}/vfx_ring.webp`,
+  flare: `${VFX_BASE}/vfx_flare.webp`,
+} as const;
 
 function paintFallbackNoise(canvas: PaintCanvas): void {
   const n = 128;
@@ -150,8 +158,9 @@ function makeTexture(canvas: PaintCanvas, repeat: boolean): THREE.Texture {
 
 /**
  * Creates a self-contained VFX texture set with instant procedural fallback and async 1K WebP upgrade.
+ * Each picture on its way is added to `coming`, settled once it is on its texture or cannot be read.
  */
-export function createVfxTextures(): VfxTextureSet {
+export function createVfxTextures(coming: Promise<unknown>[] = []): VfxTextureSet {
   const cNoise = paintCanvas();
   const cFlow = paintCanvas();
   const cRing = paintCanvas();
@@ -168,25 +177,22 @@ export function createVfxTextures(): VfxTextureSet {
   const all = [noise, flow, ring, flare];
   let disposed = false;
 
-  const upgrade = (tex: THREE.Texture, name: string) => {
-    if (typeof Image === 'undefined') return;
-    const img = new Image();
-    img.decoding = 'async';
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      if (disposed || img.naturalWidth <= 0 || img.naturalHeight <= 0) return;
-      // Release the smaller fallback texStorage2D allocation so WebGL2 creates exact 1K storage (prevents GL_INVALID_VALUE)
-      tex.dispose();
-      tex.image = img;
-      tex.needsUpdate = true;
-    };
-    img.src = `${VFX_BASE}/${name}.webp`;
+  const upgrade = (tex: THREE.Texture, url: string) => {
+    coming.push(
+      picture(url).then((img) => {
+        if (disposed || !img) return;
+        // Release the smaller fallback texStorage2D allocation so WebGL2 creates exact 1K storage (prevents GL_INVALID_VALUE)
+        tex.dispose();
+        tex.image = img;
+        tex.needsUpdate = true;
+      }),
+    );
   };
 
-  upgrade(noise, 'vfx_noise');
-  upgrade(flow, 'vfx_flow');
-  upgrade(ring, 'vfx_ring');
-  upgrade(flare, 'vfx_flare');
+  upgrade(noise, VFX_URLS.noise);
+  upgrade(flow, VFX_URLS.flow);
+  upgrade(ring, VFX_URLS.ring);
+  upgrade(flare, VFX_URLS.flare);
 
   return {
     noise,

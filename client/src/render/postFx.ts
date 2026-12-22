@@ -841,13 +841,20 @@ export class PostPipeline {
     this.allocateTargets();
   }
 
-  /** Precompiles all post-processing shader programs during TrackRenderer.warm(). */
+  /** The targets the backdrop and the 3D bloom scene are drawn into (null without HDR, and before the first resize). */
+  targets(): { backdrop: THREE.WebGLRenderTarget | null; bloom: THREE.WebGLRenderTarget | null } {
+    if (this.active && !this.backdropTarget) this.allocateTargets();
+    return { backdrop: this.backdropTarget, bloom: this.bloomDown[0] ?? null };
+  }
+
+  /** Precompiles all post-processing shader programs during TrackRenderer.warm(), each for where it draws: a HalfFloat target or the screen. */
   warm(renderer: THREE.WebGLRenderer): void {
     if (!this.active) return;
     if (!this.backdropTarget) this.allocateTargets();
     if (!this.backdropTarget) return;
     const prevClip = renderer.localClippingEnabled;
     renderer.localClippingEnabled = false;
+    renderer.setRenderTarget(this.bloomDown[0] ?? this.backdropTarget);
     this.prefilterPass.material.uniforms.uSrc.value = this.backdropTarget.texture;
     renderer.compile(this.prefilterPass.scene, this.prefilterPass.camera);
     if (this.bloomDown.length > 0) {
@@ -857,11 +864,29 @@ export class PostPipeline {
       this.upPass.material.uniforms.uHigh.value = this.bloomDown[0].texture;
       renderer.compile(this.upPass.scene, this.upPass.camera);
     }
+    renderer.setRenderTarget(null);
     this.backdropDisplayPass.material.uniforms.uBackdrop.value = this.backdropTarget.texture;
     this.backdropDisplayPass.material.uniforms.uBloom.value = this.bloomUp[0]?.texture ?? this.bloomDown[0]?.texture ?? this.backdropTarget.texture;
     renderer.compile(this.backdropDisplayPass.scene, this.backdropDisplayPass.camera);
     this.bloomOverlayPass.material.uniforms.uBloom.value = this.bloomUp[0]?.texture ?? this.bloomDown[0]?.texture ?? this.backdropTarget.texture;
     renderer.compile(this.bloomOverlayPass.scene, this.bloomOverlayPass.camera);
+    renderer.localClippingEnabled = prevClip;
+  }
+
+  /** Runs every pass once after warm(), so that the graphics card has drawn with each program before the play (TrackRenderer.prepare). */
+  drawOnce(renderer: THREE.WebGLRenderer): void {
+    if (!this.active || !this.backdropTarget) return;
+    const prevClip = renderer.localClippingEnabled;
+    renderer.localClippingEnabled = false;
+    const mips = Math.min(this.profile.bloomMips, this.bloomDown.length);
+    if (mips > 0) {
+      renderer.setRenderTarget(this.bloomDown[0]);
+      renderer.render(this.prefilterPass.scene, this.prefilterPass.camera);
+      this.runBloomPyramid(renderer, mips, this.profile.bloomScatter);
+    }
+    renderer.setRenderTarget(null);
+    renderer.render(this.backdropDisplayPass.scene, this.backdropDisplayPass.camera);
+    renderer.render(this.bloomOverlayPass.scene, this.bloomOverlayPass.camera);
     renderer.localClippingEnabled = prevClip;
   }
 
