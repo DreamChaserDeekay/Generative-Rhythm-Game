@@ -293,6 +293,13 @@ cd client && npx playwright test                 # 서버+브라우저 E2E: 싱�
 | `GRG_GRAPHICS_MODE` | 앱의 그래픽 호환 모드 (`default`) |
 | `GRG_PERF_PORT` · `GRG_PYTHON` | 서버 포트(8798) · 서버의 Python |
 
+**소리 출력 비교** — 설정 → 소리에서 **저지연**(기본)과 **안정**을 고릅니다. 키를 누른 뒤 소리가 끊기거나 튀면 안정을 선택합니다. 재시작 없이 다음 플레이, 싱크 측정 또는 편집기부터 적용됩니다. 설정 화면의 미리 듣기는 이어서 재생됩니다. 판정·표시·곡별 오프셋은 유지됩니다.
+
+성능 검사에서는 `GRG_PERF_SETTINGS`를 `{"audioOutput":"low"}` 또는 `{"audioOutput":"stable"}`로 지정해 비교합니다. 기본 볼륨은 0.0001입니다. 음소거 시계만 따로 검사할 때는 `{"muted":true}`와 `GRG_PERF_SECONDS=60`을 씁니다.
+
+- **출력 지연**은 브라우저의 `outputLatency` 추정값입니다. **출력 시각과 차이**는 렌더 시계가 `getOutputTimestamp()`로 환산한 재생 시계보다 앞서는 시간입니다. 두 값은 더하지 않습니다. 물리적인 키 입력부터 스피커까지 걸린 시간은 별도의 장비로 측정해야 합니다.
+- **누적 밀림**은 관측한 시간에서 오디오 시계가 흐른 시간을 뺀 값입니다. 시작과 끝에서 한 버퍼 단위의 차이가 생길 수 있습니다. **끊김**은 시계의 밀림이 2ms를 넘고 남아 있는 지점을 찾은 추정치입니다. **장치 언더런**은 브라우저가 실제로 버퍼 부족 횟수를 제공할 때만 표시합니다.
+
 README와 테스트 안내의 스크린샷은 `cd client && GRG_SCREENSHOTS=1 npx playwright test e2e/screenshots.spec.ts`로 다시 찍습니다(`docs/screenshots`). 평소 E2E 실행에서는 건너뜁니다. 결과 화면(06·07)은 리플레이가 아니라 키 입력을 곡 시계에 맞춰 보내 두 번 친 판(앞 판보다 나은 판)이라 기록 갱신과 오프셋 추천이 나옵니다. 13·14는 Windows 설치 확인(GitHub Actions)이 찍은 화면입니다.
 
 E2E는 `server/.venv`의 Python을 쓰며, 다른 Python을 쓰려면 `GRG_PYTHON` 환경 변수로 지정하세요(포트는 `GRG_E2E_PORT`·`GRG_E2E_API_PORT`, 기본 5199·8799). `tests/test_ml_integration.py`(4개)는 ML 라이브러리를 설치한 환경에서만 실제 Demucs·beat_this·basic-pitch로 돌고, 없으면 건너뜁니다.

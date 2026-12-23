@@ -24,6 +24,9 @@ export default defineConfig({
   testMatch: '**/*.perf.ts',
   outputDir: 'test-results/perf-out',
   timeout: 600_000,
+  // Cold startup on a busy PC can take more than 5s. This only changes the UI
+  // readiness deadline, not the play duration or the reported frame timings.
+  expect: { timeout: 30_000 },
   workers: 1,
   reporter: [['list']],
   use: {
@@ -50,7 +53,7 @@ export default defineConfig({
     command: `"${python}" -m rhythm_server --port ${port} --data test-results/perf-data`,
     url: `http://127.0.0.1:${port}/api/health`,
     reuseExistingServer: false,
-    timeout: 60_000,
+    timeout: 180_000,
     env: { PYTHONPATH: '../server', GOOGLE_API_KEY: '', GEMINI_API_KEY: '', GOOGLE_CLOUD_PROJECT: '', GRG_STAGE_AI: '0' },
   },
 });

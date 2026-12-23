@@ -28,9 +28,8 @@ const AGAIN_MS = 10_000;
 /** The sound's clock falling behind the page's by more than this from one second to the next, for good, is sound that was lost. */
 const LOST_MS = 2;
 /**
- * The volume: too low to be heard, but not silence. After 30 s of silence Chromium lets go of the PC's sound device
- * and keeps the sound's time with timers of its own; in a browser without a window those come too seldom, and the
- * song, which goes by that time, slows down by a third.
+ * Exercise the normal output route at very low volume. Test the silent
+ * clock route separately with GRG_PERF_SETTINGS='{"muted":true}' for >30s.
  */
 const VOLUME = 0.0001;
 
@@ -46,8 +45,9 @@ interface Recorded {
   loading: [number, number];
   /** Each frame: its time, and how long the page worked on it. */
   frames: [number, number][];
-  /** At each frame: the page's clock, the sound's, and the sound's delay to the speakers. */
-  sound: [number, number, number][];
+  /** Page, render clock, reported output latency and render lead over the timestamped output (ms). */
+  sound: [number, number, number, number | null][];
+  device?: { sampleRate: number; baseMs: number; underruns: number | null };
   /** The backdrop's size, whenever it changed. */
   backdrop: [number, string][];
 }
@@ -60,6 +60,8 @@ async function record(page: Page): Promise<void> {
     const w = window as unknown as { __recorded: Recorded; __starts: { length: number; ctx: AudioContext }[] };
     w.__recorded = recorded;
     let ctx: AudioContext | undefined;
+    let seen = 0;
+    let initialUnderruns: number | undefined;
     const raf = window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame = (draw) =>
       raf((at) => {
@@ -72,8 +74,23 @@ async function record(page: Page): Promise<void> {
           return;
         }
         recorded.frames.push([at, worked]);
-        ctx ??= w.__starts.find((s) => s.length > 5)?.ctx;
-        if (ctx) recorded.sound.push([performance.now(), ctx.currentTime * 1000, ctx.outputLatency * 1000]);
+        while (seen < w.__starts.length) {
+          const start = w.__starts[seen++];
+          if (start.length > 5) ctx = start.ctx;
+        }
+        if (ctx && recorded.loading[1] > 0 && ctx.state === 'running') {
+          const ts = ctx.getOutputTimestamp();
+          const render = ctx.currentTime * 1000;
+          const now = performance.now();
+          const lead = ts.contextTime && ts.performanceTime ? render - ts.contextTime * 1000 - (now - ts.performanceTime) : null;
+          recorded.sound.push([now, render, ctx.outputLatency * 1000, lead]);
+          const count = (ctx as AudioContext & { playbackStats?: { underrunEvents: number } }).playbackStats?.underrunEvents;
+          if (!recorded.device) {
+            initialUnderruns = count;
+            recorded.device = { sampleRate: ctx.sampleRate, baseMs: ctx.baseLatency * 1000, underruns: null };
+          }
+          if (count !== undefined && initialUnderruns !== undefined) recorded.device.underruns = count - initialUnderruns;
+        }
         const px = document.querySelector<HTMLElement>('.play-canvas')?.dataset.backdropPx ?? '-';
         if (px !== recorded.backdrop[recorded.backdrop.length - 1]?.[1]) recorded.backdrop.push([at, px]);
       });
@@ -90,6 +107,7 @@ async function play(page: Page, untilMs: number) {
   await page.evaluate(() => {
     const recorded = (window as unknown as { __recorded: Recorded }).__recorded;
     recorded.frames.length = recorded.sound.length = recorded.backdrop.length = 0;
+    delete recorded.device;
     recorded.loading = [-1, -1];
     const watch = new MutationObserver(() => {
       const card = document.querySelector('[data-testid="play-loading"]') !== null;
@@ -139,6 +157,10 @@ function sectionsOf(song: StageSong): { name: string; from: number; to: number }
 
 function told(song: StageSong, { recorded, zero, untilMs, handed, canvas, browser }: Awaited<ReturnType<typeof play>>) {
   const { frames, sound, backdrop, loading } = recorded;
+  expect(sound.length, 'running audio frames').toBeGreaterThan(1);
+  const leads = ascending(sound.flatMap(([, , , lead]) => lead === null ? [] : [lead]));
+  const last = sound[sound.length - 1];
+  const driftMs = tenth(last[0] - sound[0][0] - (last[1] - sound[0][1]));
   const songAt = (ms: number) => tenth((ms - zero) / 1000);
   // (from the second frame after the loading card on: the gap to the one before is the play's own)
   const from = frames.findIndex(([t]) => t >= loading[1]) + 1;
@@ -178,7 +200,11 @@ function told(song: StageSong, { recorded, zero, untilMs, handed, canvas, browse
     late: gaps.filter(({ gap }) => gap > LATE_MS).map(({ t, gap }) => ({ songS: songAt(t), ms: Math.round(gap) })),
     handed,
     browser: browser.map(({ t, ms }) => ({ songS: songAt(t), ms: tenth(ms) })),
-    sound: { delayMs: tenth(at(ascending(sound.map(([, , delay]) => delay)), 0.5)), lost },
+    sound: {
+      delayMs: tenth(at(ascending(sound.map(([, , delay]) => delay)), 0.5)), lost,
+      ...recorded.device, driftMs, measuredMs: tenth(last[0] - sound[0][0]),
+      leadMs: leads.length ? tenth(at(leads, 0.5)) : null,
+    },
   };
 }
 
@@ -193,6 +219,7 @@ function print(name: string, t: ReturnType<typeof told>): void {
   );
   console.log(`  그동안 브라우저가 화면을 합치려고 만든 셰이더: ${t.browser.length === 0 ? '없음' : `${t.browser.length} (${t.browser.map((b) => `${b.songS}초 ${b.ms}ms`).join(', ')})`}`);
   const { delayMs, lost } = t.sound;
+  console.log(`  오디오 시계: ${t.sound.sampleRate}Hz, 버퍼 ${tenth(t.sound.baseMs ?? 0)}ms, 출력 시각과 차이 ${t.sound.leadMs ?? '—'}ms, ${t.sound.measuredMs}ms 동안 누적 밀림 ${t.sound.driftMs}ms, 장치 언더런 ${t.sound.underruns ?? '미지원'}`);
   console.log(`  소리: 출력 지연 ${delayMs}ms, 끊김 ${lost.length === 0 ? '없음' : `모두 ${tenth(lost.reduce((sum, l) => sum + l.ms, 0))}ms (${lost.map((l) => `${l.songS}초 ${l.ms}ms`).join(', ')})`}`);
 }
 
