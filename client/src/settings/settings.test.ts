@@ -502,6 +502,19 @@ describe('settings', () => {
   });
 });
 
+describe('소리 출력', () => {
+  it('uses low latency for old settings and keeps calibration when selecting stable', () => {
+    const old = { inputOffsetMs: 13, visualOffsetMs: -19, songOffsets: { mySong: 7 } };
+    const low = sanitizeSettings(old);
+    expect(low.audioOutput).toBe('low');
+    expect(sanitizeSettings({ ...old, audioOutput: 'stable' })).toEqual({ ...low, audioOutput: 'stable' });
+    expect(sanitizeSettings({ ...old, audioOutput: 'other' as never })).toEqual(low);
+    expect(low.inputOffsetMs).toBe(13);
+    expect(low.visualOffsetMs).toBe(-19);
+    expect(low.songOffsets).toEqual(old.songOffsets);
+  });
+});
+
 describe('음소거', () => {
   it('silences the music and the effects, keeping their volumes', () => {
     const on = { ...DEFAULT_SETTINGS, musicVolume: 0.7, sfxVolume: 0.4 };

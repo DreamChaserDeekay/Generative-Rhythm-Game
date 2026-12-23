@@ -9,6 +9,21 @@ class FakeContext implements AudioTimeSource {
 }
 
 describe('AudioClock', () => {
+  it.each([0.01, 0.04])('maps the same note and offsets from the audible stamp at %s s latency', (latency) => {
+    const ctx = new FakeContext();
+    ctx.currentTime = 20 + latency;
+    ctx.outputLatency = latency;
+    const clock = new AudioClock(ctx, () => 5000);
+    clock.sample();
+    expect(clock.perfAtContextTime(20)).toBeCloseTo(5000, 6);
+    ctx.stamp = { contextTime: 20, performanceTime: 5000 };
+    clock.sample();
+    const inputOffset = 13;
+    const visualOffset = -19;
+    expect(clock.contextTimeAtPerf(5000 + inputOffset) * 1000 - inputOffset).toBeCloseTo(20000, 6);
+    expect(clock.contextTimeAtPerf(5000 - visualOffset) * 1000 + visualOffset).toBeCloseTo(20000, 6);
+  });
+
   it('maps perf time to audible context time with output timestamps', () => {
     const ctx = new FakeContext();
     // Speakers play context time 10.000s at perf 5000ms.

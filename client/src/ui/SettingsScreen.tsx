@@ -939,6 +939,16 @@ export function SettingsScreen({
             onChange={(v) => set('fxSound', v)}
             help="4K+FX·6K+FX에서 FX 롱노트를 누르고 있는 동안 곡에 효과가 걸립니다. 왼쪽 FX는 필터(소리가 닫혔다 열림), 오른쪽 FX는 짧으면 리트리거(같은 마디 조각 반복), 길면 게이트(박자에 맞춰 끊김)입니다. 놓치거나 떼면 곧바로 원래 소리로 돌아옵니다."
           />
+          <Choice<Settings['audioOutput']>
+            {...row}
+            label="소리 출력"
+            testId="opt-audio-output"
+            value={settings.audioOutput}
+            defaultValue={d.audioOutput}
+            options={[['low', '저지연'], ['stable', '안정']]}
+            onChange={(v) => set('audioOutput', v)}
+            help="저지연은 키를 누른 뒤 소리가 나기까지의 시간을 줄입니다. 소리가 끊기거나 튀면 안정을 고르세요. 다음 플레이나 싱크 측정부터 적용됩니다."
+          />
         </>
       );
       break;

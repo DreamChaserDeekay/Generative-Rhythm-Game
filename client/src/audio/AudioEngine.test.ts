@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AudioEngine, softLimitCurve } from './AudioEngine';
+import { AudioEngine, getAudioEngine, selectAudioOutput, softLimitCurve } from './AudioEngine';
 
 /** What a WaveShaperNode makes of input `x` with `curve`, after the limiter's 1/range in front. */
 function shape(curve: Float32Array, range: number, x: number): number {
@@ -190,6 +190,8 @@ class FakeFilter extends Wired {
 
 /** A context that plays buffers: time stands at 10 s. */
 class PlayingContext {
+  readonly close = vi.fn(async () => {});
+  constructor(readonly options: AudioContextOptions) {}
   readonly currentTime = 10;
   readonly destination = new FakeNode('destination');
   readonly nodes: FakeNode[] = [];
@@ -201,7 +203,7 @@ class PlayingContext {
     return this.add(new WiredGain());
   }
   createAnalyser() {
-    return this.add(Object.assign(new FakeNode('analyser'), { fftSize: 0, smoothingTimeConstant: 0 }));
+    return this.add(Object.assign(new Wired('analyser'), { fftSize: 0, smoothingTimeConstant: 0 }));
   }
   createWaveShaper() {
     return this.add(new FakeShaper());
@@ -237,6 +239,60 @@ describe('AudioEngine: how a song goes out', () => {
     const { ctx, sourceGain, music } = playing();
     expect(sourceGain.out).toEqual([music]);
     expect(ctx.nodes.some((n) => n instanceof FakeFilter)).toBe(false);
+  });
+
+  it('requests a small buffer by default, switching back to interactive only after the preview', () => {
+    vi.stubGlobal('AudioContext', PlayingContext);
+    const low = getAudioEngine().ctx as unknown as PlayingContext;
+    expect(low.options.latencyHint).toBe(0);
+    expect(selectAudioOutput('stable', true)).toBe(false);
+    expect(getAudioEngine().ctx).toBe(low);
+    expect(low.close).not.toHaveBeenCalled();
+    expect(selectAudioOutput('stable', false)).toBe(true);
+    expect(low.close).toHaveBeenCalledTimes(1);
+    const stable = getAudioEngine().ctx as unknown as PlayingContext;
+    expect(stable.options.latencyHint).toBe('interactive');
+    expect(selectAudioOutput('stable', false)).toBe(false);
+    expect(getAudioEngine().ctx).toBe(stable);
+    expect(selectAudioOutput('low', false)).toBe(true);
+    expect(stable.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('still opens the device if numeric latency hints are unsupported', () => {
+    vi.stubGlobal('AudioContext', class extends PlayingContext {
+      constructor(options: AudioContextOptions) {
+        super(options);
+        if (typeof options.latencyHint === 'number') throw new TypeError('unsupported latency hint');
+      }
+    });
+    expect((new AudioEngine().ctx as unknown as PlayingContext).options.latencyHint).toBe('interactive');
+  });
+
+  it('keeps the clock pulling on mute without adding a sound or muting the effects bus', () => {
+    const { e, ctx, music } = playing();
+    const tap = e.analyser as unknown as Wired;
+    const out = tap.out[0];
+    const nodeCount = ctx.nodes.length;
+    e.setMusicVolume(0);
+    expect(music.gain.value).toBe(0);
+    expect(music.out).toEqual([tap]);
+    expect(tap.out).toEqual([]);
+    expect((e.sfxBus as unknown as Wired).out).toEqual([out]);
+    expect(ctx.nodes.length).toBe(nodeCount);
+    e.setMusicVolume(0.5);
+    expect(tap.out).toEqual([out]);
+    e.setMusicVolume(0);
+    e.pause();
+    expect(tap.out).toEqual([out]);
+    e.start(1500, 0);
+    expect(tap.out).toEqual([]);
+    e.stop();
+    expect(tap.out).toEqual([out]);
+    e.setBuffer(null);
+    e.start(0, 0);
+    expect(tap.out).toEqual([]);
+    e.stop();
+    expect(tap.out).toEqual([out]);
   });
 
   it('muffles it out at an end: a low-pass comes down to the cutoff and on while it fades, then it stops', () => {

@@ -20,6 +20,7 @@ import { HUD_TYPE_SOURCES, type HudTypeSource } from '../render/gearHud';
 import { BASE_SKIN, DEFAULT_PARTS, sanitizeParts, withParts, type Skin, type SkinParts } from '../render/skins';
 import { FX_QUALITIES, type FxQuality } from '../render/postFx';
 import { HIT_SOUND_PACKS, type HitSoundPack } from '../audio/sfxBank';
+import type { AudioOutputMode } from '../audio/AudioEngine';
 import type { HitEffectSize } from '../render/TrackRenderer';
 import { DEFAULT_TURNTABLE, isPadCode, MENU_BUTTON_KEYS, MENU_BUTTONS, MENU_PAD_CODE, type MenuButton } from '../input/gamepad';
 import { DEFAULT_PAD_PLAY, PAD_PLAY_BUTTONS, type PadPlayButton } from '../input/padPlay';
@@ -80,6 +81,7 @@ export interface Settings {
   /** Key beams' length: a share of the usual one (0 = none). */
   keyBeamLength: number;
   musicVolume: number;
+  audioOutput: AudioOutputMode;
   sfxVolume: number;
   /** All sound off (the song select's 음소거, by Esc 메뉴), the volumes kept for when it is on again. */
   muted: boolean;
@@ -235,6 +237,7 @@ export const DEFAULT_SETTINGS: Settings = {
   laneWidthScale: 1,
   keyBeamLength: 1,
   musicVolume: 0.9,
+  audioOutput: 'low',
   sfxVolume: 0.6,
   muted: false,
   hitSound: false,
@@ -406,6 +409,7 @@ export function sanitizeSettings(raw: Partial<Settings>): Settings {
   s.pacemaker = pick(s.pacemaker, PACEMAKERS, d.pacemaker);
   s.keysound = Boolean(s.keysound);
   s.muted = s.muted === true;
+  s.audioOutput = s.audioOutput === 'stable' ? 'stable' : d.audioOutput;
   s.barLines = s.barLines !== false;
   s.cameraFx = num(s.cameraFx, 0, 1, d.cameraFx);
   s.stageFx = pick(s.stageFx, STAGE_FX, d.stageFx);
