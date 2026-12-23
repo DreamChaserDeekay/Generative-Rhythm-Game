@@ -960,8 +960,8 @@ export function SettingsScreen({
           <FoldRows
             {...fold('sound')}
             label="더 보기"
-            names="타격음 종류 · 키음에 타격음 섞기 · 아나운서 · FX 사운드"
-            changed={changedOf('hitSoundPack', 'stemAttack', 'announcerVoice', 'fxSound')}
+            names="타격음 종류 · 키음에 타격음 섞기 · 아나운서 · FX 사운드 · 소리 출력"
+            changed={changedOf('hitSoundPack', 'stemAttack', 'announcerVoice', 'fxSound', 'audioOutput')}
           >
             <Choice
               {...row}
@@ -1011,6 +1011,16 @@ export function SettingsScreen({
               defaultValue={d.fxSound}
               onChange={(v) => set('fxSound', v)}
               help="4K+FX·6K+FX에서 FX 롱노트를 누르고 있는 동안 곡에 효과가 걸립니다. 왼쪽은 소리가 닫혔다 열리고, 오른쪽은 박자에 맞춰 되풀이되거나 끊깁니다. 놓치거나 떼면 곧바로 원래 소리로 돌아옵니다."
+            />
+            <Choice<Settings['audioOutput']>
+              {...row}
+              label="소리 출력"
+              testId="opt-audio-output"
+              value={settings.audioOutput}
+              defaultValue={d.audioOutput}
+              options={[['low', '저지연'], ['stable', '안정']]}
+              onChange={(v) => set('audioOutput', v)}
+              help="저지연은 키를 누른 뒤 소리가 나기까지의 시간을 줄입니다. 소리가 끊기거나 튀면 안정을 고르세요. 다음 플레이나 싱크 측정부터 적용됩니다."
             />
           </FoldRows>
         </>

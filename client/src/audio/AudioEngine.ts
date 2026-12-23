@@ -4,6 +4,21 @@ import { loadFxCore } from './fxCore';
 import { SfxBank, type AnnouncerCueId, type GameSfxId, type HitSoundPack } from './sfxBank';
 import { scheduleStemCut } from './stemKeysounds';
 
+export type AudioOutputMode = 'low' | 'stable';
+
+/** Ask for the smallest supported device buffer. Keep the original browser
+ * policy for drivers that drop samples with a short buffer. */
+function openOutput(mode: AudioOutputMode): AudioContext {
+  if (mode === 'low') {
+    try {
+      return new AudioContext({ latencyHint: 0 });
+    } catch (err) {
+      if (!(err instanceof TypeError || (err instanceof DOMException && err.name === 'NotSupportedError'))) throw err;
+    }
+  }
+  return new AudioContext({ latencyHint: 'interactive' });
+}
+
 /** Scheduling margin so `start()` never asks Web Audio to begin in the past. */
 const START_MARGIN_SEC = 0.1;
 const ANALYSER_FFT = 1024;
@@ -98,6 +113,8 @@ export class AudioEngine implements SongClock {
   /** Mastered SFX & announcer sound bank sharing this single AudioContext. */
   readonly sfx: SfxBank;
   private readonly musicGain: GainNode;
+  private readonly output: AudioNode;
+  private silentClock = false;
   private readonly sfxGain: GainNode;
   private buffer: AudioBuffer | null = null;
   private cuts: StemCut[] = [];
@@ -120,8 +137,8 @@ export class AudioEngine implements SongClock {
    */
   private insert: { input: AudioNode; output: AudioNode } | null = null;
 
-  constructor() {
-    this.ctx = new AudioContext({ latencyHint: 'interactive' });
+  constructor(mode: AudioOutputMode = 'low') {
+    this.ctx = openOutput(mode);
     this.clock = new AudioClock(this.ctx);
     this.musicGain = this.ctx.createGain();
     this.sfxGain = this.ctx.createGain();
@@ -131,6 +148,7 @@ export class AudioEngine implements SongClock {
     this.keysoundBus = this.ctx.createGain();
     this.setKeysoundGain(1);
     const output = softLimiter(this.ctx, this.ctx.destination);
+    this.output = output;
     this.keysoundBus.connect(this.musicGain);
     this.musicGain.connect(this.analyser);
     this.analyser.connect(output);
@@ -216,6 +234,7 @@ export class AudioEngine implements SongClock {
     this.anchorSec = when - fromMs / 1000 / rate;
     this.startedSec = when;
     this.pausedSongMs = null;
+    this.routeMusic();
     this.clock.sample();
     if (!this.buffer) return;
     // Position inside the (stretched) buffer, in buffer seconds.
@@ -335,6 +354,21 @@ export class AudioEngine implements SongClock {
 
   setMusicVolume(volume: number): void {
     this.musicGain.gain.value = volume;
+    this.routeMusic();
+  }
+
+  /**
+   * Chromium moves silent output to a timer after 30 s. A terminal analyser
+   * with live input keeps the device clock running (automatic pull). Use the
+   * existing visualizer while a muted song runs. Nothing is added to the
+   * signal, and the device can idle again in menus or on pause.
+   */
+  private routeMusic(playing = this.pausedSongMs === null): void {
+    const silent = playing && this.musicGain.gain.value === 0;
+    if (silent === this.silentClock) return;
+    if (silent) this.analyser.disconnect(this.output);
+    else this.analyser.connect(this.output);
+    this.silentClock = silent;
   }
 
   setSfxVolume(volume: number): void {
@@ -382,6 +416,7 @@ export class AudioEngine implements SongClock {
     this.sourceFilter?.disconnect();
     this.sourceFilter = null;
     this.source = null;
+    this.routeMusic(false);
     this.cutSources = [];
     this.cutGains = [];
     this.sourceGain = null;
@@ -389,9 +424,22 @@ export class AudioEngine implements SongClock {
 }
 
 let shared: AudioEngine | null = null;
+let outputMode: AudioOutputMode = 'low';
+
+/** A context's device buffer cannot change in place. Keep a menu preview
+ * alive until leaving the menus, then release the old device before play. */
+export function selectAudioOutput(mode: AudioOutputMode, inMenu: boolean): boolean {
+  if (outputMode === mode || (inMenu && shared)) return false;
+  outputMode = mode;
+  if (!shared) return false;
+  shared.stop();
+  void shared.ctx.close().catch(() => undefined);
+  shared = null;
+  return true;
+}
 
 /** One AudioContext for the whole app; created lazily on the first user gesture. */
 export function getAudioEngine(): AudioEngine {
-  shared ??= new AudioEngine();
+  shared ??= new AudioEngine(outputMode);
   return shared;
 }

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { settingsRow } from './songSelect';
 import { serveStageCharts, stageSong } from './stageSong';
 
 // The menus' sounds (src/ui/uiSound.ts): a sound for what a key changed on the page, none for a key that changed
@@ -114,6 +115,49 @@ test('the menus and a play sound on one audio context: the menus open no second 
   await expect(page.getByTestId('play-screen')).toBeVisible();
   await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
   expect(await contexts()).toBe(1);
+});
+
+test('audio output switches on the next play without discarding calibration or opening another menu stream', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { AudioContext: typeof AudioContext; __outputs: { ctx: AudioContext; hint?: AudioContextLatencyCategory | number }[] };
+    const Real = w.AudioContext;
+    w.__outputs = [];
+    w.AudioContext = class extends Real {
+      constructor(options?: AudioContextOptions) {
+        super(options);
+        w.__outputs.push({ ctx: this, hint: options?.latencyHint });
+      }
+    };
+  });
+  const contexts = () => page.evaluate(() =>
+    (window as unknown as { __outputs: { ctx: AudioContext; hint: string | number }[] }).__outputs.map(({ ctx, hint }) => [hint, ctx.state]));
+  const calibration = { inputOffsetMs: 13, visualOffsetMs: -19, songOffsets: { mySong: 7 } };
+  await openSelect(page, { ...calibration, fxQuality: 'low', musicVolume: 0.0001, sfxVolume: 0.0001 });
+  await page.keyboard.press('F10');
+  await expect(page.getByTestId('settings-screen')).toBeVisible();
+  const row = await settingsRow(page, 'opt-audio-output');
+  await expect(row).toContainText('저지연');
+  await row.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(row).toContainText('안정');
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('grg.settings.v1')!));
+  await expect.poll(saved).toMatchObject({ ...calibration, audioOutput: 'stable' });
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.song-item.active .song-title')).toBeVisible();
+  await expect.poll(contexts).toEqual([[0, 'running']]);
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('play-screen')).toBeVisible();
+  await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 90_000 });
+  await expect.poll(contexts).toEqual([[0, 'closed'], ['interactive', 'running']]);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('pause-menu')).toBeVisible();
+  await page.keyboard.press('KeyQ');
+  await expect(page.locator('.song-item.active .song-title')).toBeVisible();
+  const before = await last(page);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => last(page)).not.toBe(before);
+  expect(await contexts()).toEqual([[0, 'closed'], ['interactive', 'running']]);
+  expect(await saved()).toMatchObject({ ...calibration, audioOutput: 'stable' });
 });
 
 test('메뉴 소리 끔, and all sound off: the menus are silent', async ({ page }) => {

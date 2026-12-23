@@ -195,7 +195,7 @@ const PLACES: [SettingsTab, string | null, string[]][] = [
   ['fx', null, ['opt-display-mode', 'opt-presentation', 'opt-stage-backdrop', 'opt-bg-brightness', 'opt-fx-quality', 'opt-reduced-flash']],
   ['fx', 'more-fx', ['opt-stage-fx', 'camera-fx', 'opt-bga', 'opt-bga-quality', 'opt-graphics-mode']],
   ['sound', null, ['opt-muted', 'opt-music-volume', 'opt-sfx-volume', 'opt-ui-sound', 'opt-hit-sound', 'keysound-toggle']],
-  ['sound', 'more-sound', ['opt-hit-sound-pack', 'opt-stem-attack', 'opt-announcer-voice', 'opt-fx-sound']],
+  ['sound', 'more-sound', ['opt-hit-sound-pack', 'opt-stem-attack', 'opt-announcer-voice', 'opt-fx-sound', 'opt-audio-output']],
   ['mapper', null, ['mapper-model', 'mapper-stars', 'mapper-holds']],
   ['mapper', 'more-mapper', ['mapper-precision', 'mapper-temperature', 'mapper-accelerate', 'mapper-pattern-weights', 'mapper-audio-follow', 'mapper-hitsounds', 'mapper-lookback', 'mapper-lookahead', 'mapper-parallel']],
 ];

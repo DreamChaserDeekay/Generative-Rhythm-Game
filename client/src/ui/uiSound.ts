@@ -164,7 +164,7 @@ export function scheduleUiSound(ctx: BaseAudioContext, out: AudioNode, sound: Ui
 
 let audio: { ctx: AudioContext; out: GainNode } | null = null;
 let boundEngine: AudioEngine | null = null;
-/** For the tests: the audio the sounds are played on, in place of the app's own. */
+/** The audio the sounds are played on, in place of the app's own (the tests); null: the app's own, taken anew for the next sound (App: its output was changed). */
 export function setUiAudio(ctx: AudioContext | null, destination?: AudioNode): void {
   audio?.out.disconnect();
   audio = null;

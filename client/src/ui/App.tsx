@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { selectAudioOutput } from '../audio/AudioEngine';
 import type { ServerChart, Song } from '../api/client';
 import type { KeysoundBank } from '../audio/keysounds';
 import { menuMusic, PREVIEW_VOLUME } from '../audio/songPreview';
@@ -7,7 +8,7 @@ import { GamepadMenuBridge, RESULT_PAD_KEYS, SELECT_PAD_KEYS, setPadMenuKeys, SH
 import type { Chart } from '../engine/types';
 import type { LoadedStems } from '../audio/bufferCache';
 import { loadSettings, musicLevel, padMenuKeysFor, resetSettings, saveSettings, sfxLevel, withEntry, type Settings, type SettingsChange } from '../settings/settings';
-import { setUiSoundLevel, watchUi } from './uiSound';
+import { setUiAudio, setUiSoundLevel, watchUi } from './uiSound';
 import { CalibrationScreen, type CalibrationStep } from './CalibrationScreen';
 import { newEditorSession, type EditorSession } from './editorSession';
 import type { PlayOutcome } from './PlayController';
@@ -160,6 +161,11 @@ export function App() {
     bridge.start();
     return () => bridge.stop();
   }, [menuPad, padKeys]);
+
+  // Before the play, calibration or editor effects acquire their context.
+  useLayoutEffect(() => {
+    if (selectAudioOutput(settings.audioOutput, screen.name === 'select' || screen.name === 'settings')) setUiAudio(null);
+  }, [settings.audioOutput, screen.name]);
 
   // The song select's preview plays on behind the settings, quieter and muffled; the other screens stop it.
   useEffect(() => {
