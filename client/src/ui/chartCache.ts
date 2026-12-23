@@ -138,6 +138,8 @@ const CHARTS_KEPT = 8;
 /** So many briefs of generated charts outlive a restart (the ones asked for last), under the generator's version. */
 export const BRIEFS_STORED = 2000;
 export const BRIEFS_STORAGE_KEY = 'grg.briefs.v1';
+/** In the generator the server names when its charts are Mapperatorinator's. */
+const AI_GENERATOR = '+mapper-';
 /** Answers that asking again will not change (a bad request, no such chart, one that cannot be made). */
 const LASTING_FAILURES = new Set([400, 404, 422]);
 
@@ -216,7 +218,7 @@ export class ChartStore {
 
   /** Charts come from Mapperatorinator (the server's generator says so): a chart is made when it is opened, not ahead. */
   get aiCharts(): boolean {
-    return this.generator?.includes('+mapper-') ?? false;
+    return this.generator?.includes(AI_GENERATOR) ?? false;
   }
 
   /**
@@ -249,20 +251,21 @@ export class ChartStore {
   }
 
   /**
-   * The server's generator version: the briefs stored under it come back (the song list shows
-   * their levels at once), and from now on what comes in is stored under it. Another version makes
-   * other charts of the same options, so the briefs of any other one go.
+   * The server's generator (its version and AI settings): the briefs stored under it come back (the
+   * song list shows their levels at once), and from now on what comes in is stored under it. Under
+   * another one a chart Mapperatorinator has made stays its tier's (`keepsMade`): only what was not
+   * made or refused is asked for again. Of any other generator everything goes.
    */
   remember(generator: string): void {
     if (generator === this.generator) return;
-    // the server updated in this run: what its old generator made (briefs, whole charts, refusals)
-    // goes as well, the saved charts (known by their id) stay
-    const updated = this.generator !== null;
-    const mine = [...this.briefs].filter(([key]) => !updated || key.startsWith(SAVED));
-    if (updated) {
-      for (const kept of [this.charts, this.failed]) {
-        for (const key of [...kept.keys()]) if (!key.startsWith(SAVED)) kept.delete(key);
-      }
+    // changed in this run (the AI settings, a server updated): what does not outlive it goes as well,
+    // the saved charts (known by their id) stay
+    const before = this.generator;
+    const keeps = before === null || keepsMade(before, generator);
+    const mine = [...this.briefs].filter(([key, brief]) => before === null || key.startsWith(SAVED) || (keeps && !brief.predicted));
+    if (before !== null) {
+      for (const key of [...this.failed.keys()]) if (!key.startsWith(SAVED)) this.failed.delete(key);
+      if (!keeps) for (const key of [...this.charts.keys()]) if (!key.startsWith(SAVED)) this.charts.delete(key);
     }
     this.generator = generator;
     this.briefs.clear();
@@ -401,12 +404,29 @@ export class ChartStore {
   }
 }
 
-/** The briefs stored under `generator`, oldest first (none when another generator stored them, or the storage is unreadable). */
+/**
+ * Both are Mapperatorinator, under other AI settings or in another version: the server answers a tier
+ * with the chart it has made for it all the same (server: made_before in api/app.py), so what is
+ * known of a made chart holds under the other one too.
+ */
+function keepsMade(before: string, now: string): boolean {
+  return before.includes(AI_GENERATOR) && now.includes(AI_GENERATOR);
+}
+
+/**
+ * The briefs stored for `generator`, oldest first: all of those stored under it, the made charts' of
+ * those stored under another it `keepsMade` of (none of any other generator, or of a storage that is
+ * unreadable).
+ */
 function storedBriefs(generator: string): [string, ChartBrief][] {
   try {
     const stored = JSON.parse(localStorage.getItem(BRIEFS_STORAGE_KEY) ?? 'null') as { generator?: unknown; briefs?: unknown } | null;
-    if (stored?.generator !== generator || !Array.isArray(stored.briefs)) return [];
-    return stored.briefs.filter((e): e is [string, ChartBrief] => Array.isArray(e) && typeof e[0] === 'string' && typeof e[1]?.level === 'number').slice(-BRIEFS_STORED);
+    if (typeof stored?.generator !== 'string' || !Array.isArray(stored.briefs)) return [];
+    const same = stored.generator === generator;
+    if (!same && !keepsMade(stored.generator, generator)) return [];
+    return stored.briefs
+      .filter((e): e is [string, ChartBrief] => Array.isArray(e) && typeof e[0] === 'string' && typeof e[1]?.level === 'number' && (same || !e[1].predicted))
+      .slice(-BRIEFS_STORED);
   } catch {
     return [];
   }

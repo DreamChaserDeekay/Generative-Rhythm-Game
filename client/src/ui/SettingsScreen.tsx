@@ -1930,7 +1930,7 @@ function MapperPanel({
       <p className="settings-note">
         {cpu ? 'CPU로 채보를 만듭니다. 긴 곡은 몇 분이 걸릴 수 있습니다. CPU에서는 v32-mini와 자동 정밀도를 권장합니다.'
           : !gpu && status.settings?.allowCpu === false ? '‘CPU로 사용’을 누르면 v32-mini와 빠른 생성이 선택됩니다. ‘CPU용 설치’를 누르면 다운로드를 시작합니다.'
-          : `${gpu ? `${gpu}로` : 'GPU로'} 채보를 만듭니다. 여기서 바꾼 값은 이제부터 만드는 채보에 적용됩니다.`}
+          : `${gpu ? `${gpu}로` : 'GPU로'} 채보를 만듭니다. 여기서 바꾼 값은 이제부터 만드는 채보에 적용됩니다. 이미 만든 채보는 그대로이고, 선곡에서 F5(새 패턴)로 다시 만들 수 있습니다.`}
       </p>
       {status.state === 'installing' && <p className="settings-note" data-testid="mapper-installing">설치하는 중{progress ? `: ${progress}` : '…'}</p>}
       {status.state === 'missing' && <p className="settings-note">아직 설치하지 않았습니다. 오른쪽 위의 설치를 누르세요.</p>}
@@ -2020,7 +2020,7 @@ function MapperSettingsRows({
           ] as [MapperSettings['model'], string][]
         }
         onChange={(v) => change('model', v)}
-        help="v32-mini는 작아서 빠르고 그래픽카드 메모리를 덜 쓰지만 채보 품질이 낮을 수 있습니다. 처음 쓸 때 모델(약 0.2GB)을 한 번 더 내려받습니다. 이미 만든 채보는 그대로 남고, 그 곡을 다시 열면 바꾼 값으로 새로 만듭니다."
+        help="v32-mini는 작아서 빠르고 그래픽카드 메모리를 덜 쓰지만 채보 품질이 낮을 수 있습니다. 처음 쓸 때 모델(약 0.2GB)을 한 번 더 내려받습니다. 이미 만든 채보는 그대로입니다. 바꾼 값으로 다시 만들려면 선곡에서 F5(새 패턴)를 누르세요."
       />
       <NumberOption
         {...row}

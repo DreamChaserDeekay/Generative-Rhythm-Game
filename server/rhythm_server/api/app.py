@@ -47,7 +47,7 @@ from .separation import Separation
 from ..mapper import Mapper, MapperError
 from ..mapper.fit import TierAbsent
 from ..skins import Packs
-from ..mapper.charts import MAPPER_VERSION, settings_tag, shared_timing, song_bpm
+from ..mapper.charts import MAPPER_VERSION, analysis_tag, settings_tag, shared_timing, song_bpm
 from ..mapper.steady import STEADY_VERSION, hold_ticks, retimed_chart, same_timing, settled_timing
 from ..mapper.runtime import public_settings, save_settings
 from ..mapper.queue import OPENED, MapperQueue
@@ -382,8 +382,8 @@ def create_app(
     @app.put("/api/mapper/settings")
     def mapper_settings(patch: dict[str, Any]) -> dict[str, Any]:
         """The settings screen's Mapperatorinator settings (kept in the runtime folder: a new
-        install of the app keeps them). A chart made with other settings stays saved; the ones
-        made from now on follow these."""
+        install of the app keeps them). A chart made with other settings stays its tier's
+        (made_before); the ones made from now on follow these."""
         try:
             save_settings(patch)
         except ValueError as e:
@@ -748,6 +748,27 @@ def create_app(
             job.add_done_callback(done)
         return chart_id, job
 
+    def made_before(song: dict[str, Any], analysis: dict[str, Any], req: ChartRequest, seed: int) -> dict[str, Any] | None:
+        """The tier's chart with that seed made under other AI settings or by another version (the last
+        one made), its id being another one. A chart made stays its tier's: what the settings are now is
+        for the charts made from now on, a new pattern (F5) among them (the user, 2026-12-24). One of
+        another analysis of the song is not the tier's: the song analysed again makes its charts anew."""
+        for chart_id, made_at in library.generated_charts(song["id"], req.keyMode, req.difficulty, seed):
+            try:
+                chart = library.load_chart(chart_id)
+                generator = chart["meta"]["generator"] if chart is not None else {}
+            except (OSError, ValueError, KeyError) as e:
+                log.warning("chart %s cannot be read: %s", chart_id, e)
+                continue
+            if chart is None or (generator.get("params") or {}).get("targetLevel") != req.targetLevel:
+                continue
+            tag = generator.get("analysisTag")
+            # a chart of before the tag was written (2026-12-24): made since the song was analysed last
+            same = tag == analysis_tag(analysis) if tag else not song.get("sections") and made_at >= (song.get("analyzedAt") or 0)
+            if same:
+                return chart
+        return None
+
     def absent_message(detail: dict[str, Any]) -> str:
         lo, hi = (detail.get("window") or [None, None])[:2]
         top = max((int(t.get("level", 0)) for t in detail.get("tries") or []), default=None)
@@ -767,7 +788,8 @@ def create_app(
     @app.post("/api/songs/{song_id}/charts")
     async def create_chart(song_id: str, req: ChartRequest) -> dict[str, Any]:
         """A chart by Mapperatorinator, the only generator (docs/MAPPERATORINATOR.md). `params` (the
-        old generator's options) is taken and ignored. A brief gets the level the tier aims at and
+        old generator's options) is taken and ignored. A tier that has a chart is answered with it,
+        whatever the AI settings are by now (made_before). A brief gets the level the tier aims at and
         whether it is being made or waits to be. Only the chart opened is made (no other tier of its key
         mode with it). A chart it cannot make is an error to try again on."""
         song = song_or_404(song_id)
@@ -783,6 +805,8 @@ def create_app(
         seed = random.SystemRandom().randrange(2**32) if req.newSeed else req.seed
         _, seed, chart_id = mapper.plan(analysis, req.keyMode, req.difficulty, req.targetLevel, seed)
         cached = library.load_chart(chart_id)
+        if cached is None and not req.newSeed:
+            cached = made_before(song, analysis, req, seed)
         if cached is not None:
             return {"meta": cached["meta"], "cached": True} if req.brief else {"chart": cached, "cached": True}
         absent = library.load_absent(chart_id)
