@@ -74,7 +74,7 @@ export interface PlayRequest {
    * judgement offset; keys no lane takes, see syncTestKeys).
    */
   syncTest?: boolean;
-  /** Started from the settings (the sync test): leaving the play (or its result) returns to their 판정·싱크 tab. */
+  /** Started from the settings (the sync test): leaving the play (or its result) returns to their 싱크 tab. */
   fromSettings?: boolean;
   /** Watch a recorded play instead of playing (inputs come from the replay). */
   replay?: ReplayData;
@@ -187,13 +187,15 @@ export function App() {
 
   const play = useCallback((request: PlayRequest) => setScreen({ name: 'play', request, runId: Date.now() }), []);
   const toSelect = useCallback(() => setScreen({ name: 'select' }), []);
+  /** The tab the settings were left on: they open there again. */
+  const settingsTab = useRef<SettingsTab>('play');
   // the sync test started from the settings goes back to its row
   const leavePlay = (request: PlayRequest) =>
     setScreen(
       request.fromEditor && editor
         ? { name: 'editor' }
         : request.fromSettings
-          ? { name: 'settings', tab: 'judge', focus: request.autoPlay ? 'settings-sync-auto' : 'settings-sync-play' }
+          ? { name: 'settings', tab: 'sync', focus: request.autoPlay ? 'settings-sync-auto' : 'settings-sync-play' }
           : { name: 'select' },
     );
   const openEditor = useCallback((chart: ServerChart, song: Song) => {
@@ -285,7 +287,7 @@ export function App() {
           onSettingsChange={setSettings}
           onBack={
             screen.fromSettings
-              ? () => setScreen({ name: 'settings', tab: 'judge', focus: screen.step === 'visual' ? 'open-visual-calibration-settings' : 'open-calibration-settings' })
+              ? () => setScreen({ name: 'settings', tab: 'sync', focus: screen.step === 'visual' ? 'open-visual-calibration-settings' : 'open-calibration-settings' })
               : toSelect
           }
           step={screen.step}
@@ -299,7 +301,8 @@ export function App() {
           onBack={toSelect}
           onCalibrate={(step) => setScreen({ name: 'calibration', step, fromSettings: true })}
           onSyncTest={(byHand) => play(syncTestRequest(settings.lastKeyMode, !byHand, true))}
-          initialTab={screen.tab}
+          initialTab={screen.tab ?? settingsTab.current}
+          onTab={(tab) => (settingsTab.current = tab)}
           initialFocus={screen.focus}
           canUndoReset={resetUndo !== null}
           onReset={resetAll}

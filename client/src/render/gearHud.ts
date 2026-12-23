@@ -3,7 +3,7 @@ import { DEFAULT_HUD_TYPE, type HudType, type SkinStyle } from './skins';
 
 /**
  * What a picked gear brings to the HUD beside the track, as its object would print it: the
- * judgement and combo type (unless the player keeps the track's own, 기본: 설정 → 기어 → 판정·콤보
+ * judgement and combo type (unless the player keeps the track's own, 기본: 설정 → 기어·노트 → 판정·콤보
  * 글꼴), and the gauge's name. The gauge's look, the score panel's housing and the readouts' digits are the
  * gear's in the HUD's styles (styles.css: .hud[data-gear]).
  */

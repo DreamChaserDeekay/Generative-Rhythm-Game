@@ -78,12 +78,12 @@ test('on the result Enter continues, R plays the same lane order again and Shift
   expect(await placed.getAttribute('data-seed')).not.toBe(seed);
   await settled(page);
 
-  // held: the first press continues to the song select, the repeats do not start a song there
+  // held: the first press goes back to the settings the sync test was started from, the repeats do not start it again there
   await page.keyboard.down('Enter');
   await page.keyboard.down('Enter');
   await page.keyboard.down('Enter');
   await page.keyboard.up('Enter');
-  await expect(page.getByTestId('song-list')).toBeVisible();
+  await expect(page.getByTestId('settings-screen')).toBeVisible();
   await page.waitForTimeout(1000);
   await expect(page.getByTestId('play-screen')).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -125,10 +125,10 @@ test('as the result shows itself, Enter, Space, Esc, the arrows, Tab and the lan
   await expect(page.getByTestId('result-details-panel')).toHaveCount(0);
   await expect(page.getByTestId('play-screen')).toHaveCount(0);
   // the main key is named at the end: Enter goes back (Esc too, not named twice)
-  await expect(page.getByTestId('result-back')).toHaveText(/Enter.*선곡으로/);
+  await expect(page.getByTestId('result-back')).toHaveText(/Enter.*설정으로/);
   await expect(page.locator('.hintbar')).not.toContainText('Esc');
   await page.keyboard.press('Enter');
-  await expect(page.getByTestId('song-list')).toBeVisible();
+  await expect(page.getByTestId('settings-screen')).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -174,9 +174,9 @@ test('a pad whose lanes are its d-pad and Y: pressed as the result shows, even h
   await expect.poll(() => page.evaluate(() => (window as unknown as { __focus: unknown[] }).__focus.length)).toBe(5);
   expect(await page.evaluate(() => (window as unknown as { __focus: unknown[] }).__focus)).toEqual(new Array(5).fill('result-back'));
   await expect(page.getByTestId('result-back')).toBeFocused();
-  // A presses the focused button: to the song select (not a retry)
+  // A presses the focused button: back to the settings (not a retry)
   await press(0);
-  await expect(page.getByTestId('song-list')).toBeVisible();
+  await expect(page.getByTestId('settings-screen')).toBeVisible();
   await page.waitForTimeout(500);
   await expect(page.getByTestId('play-screen')).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -223,7 +223,7 @@ test("a pad's X plays again on the same lane order; where X is a lane, held on f
   // the pad works the menus: the hint and the buttons name its X and A
   await expect(page.getByTestId('result-retry')).toHaveText(/X\s*같은 배치로 다시/);
   await expect(page.getByTestId('result-retry')).toHaveText(/X\s*같은 배치로 다시/);
-  await expect(page.getByTestId('result-back')).toHaveText(/A\s*선곡으로/);
+  await expect(page.getByTestId('result-back')).toHaveText(/A\s*설정으로/);
 
   // past those 600 ms X plays again, on the lane order just played
   await page.waitForFunction(() => performance.now() > (window as unknown as { __shownAt: number }).__shownAt + 700);
@@ -400,7 +400,7 @@ test('the offset fix of a late play: the song offset changed in play counted, on
 
   // its replay's result offers no fix: it names the offsets it was played on
   await expect(page.getByTestId('chart-level')).toBeVisible({ timeout: 30_000 });
-  await songInfo(page);
+  await songInfo(page, 'records');
   await page.getByTestId('watch-best').click();
   await expect(page.getByTestId('result-screen')).toBeVisible({ timeout: 90_000 });
   await settled(page);

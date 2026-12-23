@@ -38,8 +38,13 @@ function laneName(lanes: LaneConfig[], i: number): string {
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
+/** The preset the notes are coloured by, by name. */
+export function presetName(settings: Settings): string {
+  return presetById(settings.noteColors, settings.colorPresets)?.name ?? '기본';
+}
+
 /**
- * The note colours (설정 → 노트): a preset for every lane of every key mode, and each lane's
+ * The note colours (설정 → 기어·노트 → 노트 색): a preset for every lane of every key mode, and each lane's
  * colour in the key mode shown, picked by hue, saturation and value (the rows; ←→, a pad's d-pad),
  * on the colour box and the hue bar (a pointer) or as #rrggbb. A colour changed on 기본 or a built-in
  * preset goes to a copy of it, a preset of the player's own (내 색 N), which can be named and deleted.

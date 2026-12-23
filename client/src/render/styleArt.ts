@@ -29,7 +29,7 @@ import {
  * The concept sets (media/styles/<set>/, made by scripts/assets/build_styles.py) were a note family with
  * its long note and side notes, and a hit. Their notes are gone (the user's, 2026-11-17: the notes with no
  * gear of their own); what is left of them is their hits (MECHA, CLUB, CRYSTAL, NEON, PIANO, each picked on
- * its own, 설정 → 기어 → 타격 효과) and CLUB's record and capsule, which the AI companies' marks play as
+ * its own, 설정 → 기어·노트 → 타격 효과) and CLUB's record and capsule, which the AI companies' marks play as
  * their long note (COIN).
  *
  * The gears a player picks (media/gears/<gear>/, made by scripts/assets/build_gears.py) are drawn by

@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { pickDemoSong, serveChart } from './servedChart';
-import { autoplay, chooseSetting, settingsTab, tool } from './songSelect';
+import { autoplay, chooseSetting, openSettings, settingsTab, tool } from './songSelect';
 
 const venvPython = process.platform === 'win32' ? '../server/.venv/Scripts/python.exe' : '../server/.venv/bin/python';
 const python = process.env.GRG_PYTHON ?? (existsSync(venvPython) ? venvPython : 'python');
@@ -264,17 +264,17 @@ test('a play\'s start and end on the track: the lanes light, autoplay ends with 
 
 test('the settings: judgement and combo opacity, the judge counter, and pacemaker targets by score rule', async ({ page }) => {
   const errors = trackErrors(page);
+  // (the score rule is picked in the song select's play options, the pacemaker in the settings)
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('grg.settings.v1')) localStorage.setItem('grg.settings.v1', JSON.stringify({ ruleset: 'EXSCORE', pacemaker: '98' }));
+  });
   await page.goto('/');
-  await page.getByTestId('open-settings').click();
-  await settingsTab(page, 'gear');
+  await openSettings(page);
   await chooseSetting(page, 'opt-judge-opacity', '0.4');
   await expect(page.getByTestId('opt-judge-opacity')).toContainText('40%');
-  await settingsTab(page, 'judge');
   await chooseSetting(page, 'opt-judge-counter', 'true');
   // the targets follow the score rule: grades under EX-SCORE, shares of the score otherwise
   await settingsTab(page, 'play');
-  await chooseSetting(page, 'opt-pacemaker', '98');
-  await chooseSetting(page, 'opt-ruleset', 'EXSCORE');
   await expect(page.getByTestId('opt-pacemaker')).toContainText('98%');
   const seen: string[] = [];
   const pacemaker = page.getByTestId('opt-pacemaker');
@@ -301,12 +301,11 @@ test('the settings: judgement and combo opacity, the judge counter, and pacemake
   expect(errors).toEqual([]);
 });
 
-test('the timing error bar: on from 판정·싱크, under the judgement, as wide as the judgement mode’s widest window, the last 20 hits and their mean', async ({ page }) => {
+test('the timing error bar: on from 글자와 표시, under the judgement, as wide as the judgement mode’s widest window, the last 20 hits and their mean', async ({ page }) => {
   const errors = trackErrors(page);
   await page.addInitScript(() => localStorage.setItem('grg.settings.v1', JSON.stringify({ lastKeyMode: '4K', judgementMode: 'HARD' })));
   await page.goto('/');
-  await page.getByTestId('open-settings').click();
-  await settingsTab(page, 'judge');
+  await openSettings(page);
   await chooseSetting(page, 'opt-error-bar', 'true');
   expect(await stored(page)).toMatchObject({ errorBar: true });
   await page.keyboard.press('Escape');

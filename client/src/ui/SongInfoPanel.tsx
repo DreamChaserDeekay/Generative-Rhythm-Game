@@ -1,20 +1,19 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { api, EXPORT_LABELS, exportFormats, type SavedChart, type ScoreRecord, type SeparationAction, type SeparationStatus, type ServerChart, type Song } from '../api/client';
+import { api, EXPORT_LABELS, exportFormats, type RetiredCharts, type SavedChart, type ScoreRecord, type SeparationAction, type SeparationStatus, type ServerChart, type Song } from '../api/client';
 import { menuMusic, PREVIEW_VOLUME } from '../audio/songPreview';
 import { keysoundStems, STEM_LABELS as TRACK_LABELS } from '../audio/stemKeysounds';
 import { rulesetConfigs, type RulesetId } from '../engine/ruleset';
 import type { AudioTrack, KeyModeId, PatternSummary, StemName } from '../engine/types';
-import { musicLevel, type Pattern, type Settings } from '../settings/settings';
+import { musicLevel, SONG_OFFSET_MAX, type Pattern, type Settings } from '../settings/settings';
 import { failureReason } from './analysisError';
 import type { PracticeOptions } from './App';
 import { AnalysisView } from './AnalysisView';
-import type { CalibrationStep } from './CalibrationScreen';
 import { aiMakingLabel } from './chartCache';
 import { ChartMinimap } from './ChartMinimap';
 import { ChartStage } from './ChartStage';
-import { shortDayText } from './format';
+import { correctionText, shortDayText, signedMs } from './format';
 import { lampClass, LampMark } from './lamps';
-import { ActionOption } from './optionRows';
+import { ActionOption, FoldRows, NumberOption } from './optionRows';
 import type { OptionsEntry } from './PlayOptions';
 import { sectionLabel } from './sections';
 import { SongArt, useSketch } from './songArt';
@@ -52,9 +51,9 @@ function clockText(ms: number): string {
 }
 
 /** The song info's pages, in the order Q / E go through them. */
-export const INFO_TABS = ['chart', 'records', 'tools', 'song'] as const;
+export const INFO_TABS = ['chart', 'records', 'manage'] as const;
 export type InfoTab = (typeof INFO_TABS)[number];
-const TAB_NAMES: Record<InfoTab, string> = { chart: '채보', records: '기록', tools: '도구', song: '곡 설정' };
+const TAB_NAMES: Record<InfoTab, string> = { chart: '채보', records: '기록', manage: '관리' };
 
 type SongPatch = Parameters<typeof api.patchSong>[1];
 
@@ -80,6 +79,9 @@ interface Props {
   records: ScoreRecord[];
   /** What they are of: "4K NORMAL", "BMS". */
   recordFor: string;
+  /** What the song's records leave out, said under them: the played charts of the tiers before 2026-11-19, and the charts of a key mode that is gone. */
+  retiredRecords: number;
+  retiredCharts: RetiredCharts[];
   /** The chart Enter plays (its row is marked). */
   currentChartId: string | null;
   ruleset: RulesetId;
@@ -100,9 +102,6 @@ interface Props {
   songOffsetKeys: string;
   onReanalyze: () => void;
   onRemoveSong: () => void;
-  /** The click-track sync test, on autoplay or played by hand. */
-  onSyncTest: (byHand: boolean) => void;
-  onCalibrate: (step: CalibrationStep) => void;
   /** An error or what is being done, said at the page's foot before any help. */
   status: ReactNode;
 }
@@ -110,16 +109,19 @@ interface Props {
 /**
  * The I page of the song select, over the whole screen: everything about the picked song that the
  * song select itself does not carry. Its pages (Q / E): the chart in numbers (with the chart
- * itself playing beside the page, in time with the preview), its records by pattern, the tools,
- * and the song's own settings. It opens with the focus in its body, on no control, so Enter still
- * plays; ↑↓ go from line to line, ←→ along a line's buttons (on a page with nothing to press they
- * go through the difficulties), and Enter presses the focused one. What a line does is said at the
- * page's foot while the line has the focus.
+ * itself playing beside the page, in time with the preview), its records by pattern, and what is
+ * done with the chart and its song. It opens with the focus in its body, on no control, so Enter
+ * still plays; ↑↓ go from line to line and Enter presses the focused one. ←→ go through the
+ * difficulties wherever the focused line has no use for them (a value, buttons beside each other).
+ * What a line does is said at the page's foot while the line has the focus.
  */
 export function SongInfoPanel(props: Props) {
   const { song, chart, tab, entry } = props;
   const body = useRef<HTMLDivElement>(null);
   const [help, setHelp] = useState('');
+  // what a page keeps folded stays open from one difficulty, and one page, to the next
+  const [details, setDetails] = useState(false);
+  const [analysis, setAnalysis] = useState(false);
   // a page opens with the focus on no control (the first ones change the song or leave the screen)
   useEffect(() => {
     setHelp('');
@@ -131,9 +133,9 @@ export function SongInfoPanel(props: Props) {
   }, [tab]);
   const ready = song?.status === 'ready';
   const of = entry ? `${props.keyMode} · ${entry.name}${entry.level === null ? '' : ` ${entry.level}`}` : '';
-  const sub = tab === 'records' ? props.recordFor : tab === 'song' ? '이 곡에만 적용됩니다' : of;
+  const sub = tab === 'records' ? props.recordFor : of;
   return (
-    <section className="select-panel song-info" data-testid="song-info" data-tab={tab} aria-label="곡 정보·도구">
+    <section className="select-panel song-info" data-testid="song-info" data-tab={tab} aria-label="곡 정보">
       <aside className="info-side">
         {song && (
           <div className="info-song">
@@ -180,14 +182,14 @@ export function SongInfoPanel(props: Props) {
         <div className="select-panel-body" ref={body} tabIndex={-1}>
           {tab === 'chart' &&
             (song && chart ? (
-              <ChartPage chart={chart} keysound={props.keysound} practice={props.practice} onSelectRange={props.onSelectRange} onHelp={setHelp} />
+              <ChartPage chart={chart} keysound={props.keysound} practice={props.practice} onSelectRange={props.onSelectRange} details={details} onDetails={setDetails} onHelp={setHelp} />
             ) : (
               <p className="hint" data-testid="chart-pending">
                 {!song
                   ? '곡을 넣으면 그 채보를 여기서 봅니다.'
                   : !ready
                     ? song.status === 'error'
-                      ? '곡 분석에 실패해 채보가 없습니다. 곡 설정에서 다시 분석할 수 있습니다.'
+                      ? '곡 분석에 실패해 채보가 없습니다. 관리에서 다시 분석할 수 있습니다.'
                       : '곡을 분석하는 중입니다. 끝나면 채보를 만듭니다.'
                     : props.chartFailed
                       ? '채보를 만들지 못했습니다. Enter를 누르면 다시 만들고 이유를 알려 줍니다.'
@@ -198,13 +200,24 @@ export function SongInfoPanel(props: Props) {
             (song && ready ? (
               <>
                 <RecordList records={props.records} currentChartId={props.currentChartId} ruleset={props.ruleset} generator={props.generator} onPattern={props.onPattern} onPickChart={props.onPickChart} />
-                <BestReplay song={song} chart={chart} onWatchBest={props.onWatchBest} onHelp={setHelp} />
+                <section className="panel-group">
+                  <BestReplay song={song} chart={chart} onWatchBest={props.onWatchBest} onHelp={setHelp} />
+                  {props.retiredRecords > 0 && (
+                    <p className="hint" data-testid="retired-records">
+                      이전 난이도 체계로 만든 채보 {props.retiredRecords}개의 기록은 여기에 나오지 않습니다. 채보와 기록은 보관함에 그대로 있습니다.
+                    </p>
+                  )}
+                  {props.retiredCharts.map((r) => (
+                    <p key={r.keyMode} className="hint" data-testid="retired-charts">
+                      {r.keyMode} 모드가 없어져 이 곡의 {r.keyMode} 채보 {r.count}개는 플레이할 수 없습니다. 채보와 기록은 보관함에 그대로 있습니다.
+                    </p>
+                  ))}
+                </section>
               </>
             ) : (
               <p className="hint">{song ? '곡을 분석한 뒤에 기록이 남습니다.' : '곡을 넣고 플레이하면 기록이 여기에 남습니다.'}</p>
             ))}
-          {tab === 'tools' && <ToolsPage {...props} onHelp={setHelp} />}
-          {tab === 'song' && (song ? <SongTools key={song.id} {...props} song={song} onHelp={setHelp} /> : <p className="hint">곡을 넣으면 그 곡의 설정을 여기서 고칩니다.</p>)}
+          {tab === 'manage' && (song ? <ManagePage key={song.id} {...props} song={song} analysis={analysis} onAnalysis={setAnalysis} onHelp={setHelp} /> : <p className="hint">곡을 넣으면 그 곡과 채보를 여기서 관리합니다.</p>)}
         </div>
         <p className="select-panel-help" data-testid="song-info-help" aria-live="polite">
           {props.status || help}
@@ -242,64 +255,30 @@ function StagePreview({ song, chart, settings }: { song: Song; chart: ServerChar
   );
 }
 
-/** A line of a page: its name, its controls, and what it does (said at the page's foot while the focus is in it). */
-function Line({ label, help, onHelp, testId, children }: { label: string; help?: string; onHelp: (help: string) => void; testId?: string; children: ReactNode }) {
+/** A row of more than one control (a chart's files, the stems): its name, and its buttons beside each other, each of them a stop of the cursor. */
+function ToolRow({ label, help, onHelp, testId, children }: { label: string; help: string; onHelp: (help: string) => void; testId?: string; children: ReactNode }) {
   return (
-    <div className="row" data-testid={testId} onFocus={() => onHelp(help ?? '')}>
-      <span className="label">{label}</span>
-      {children}
+    <div className="opt opt-links" data-testid={testId} onFocus={() => onHelp(help)}>
+      <span className="opt-name">{label}</span>
+      <span className="opt-value">{children}</span>
     </div>
   );
 }
 
-/** 도구: what is done with the chart chosen (the editor, a file of it, its removal), and the measuring that needs no song. */
-function ToolsPage(props: Props & { onHelp: (help: string) => void }) {
-  const { song, chart, onHelp } = props;
-  const saved = chart && props.savedChart?.chartId === chart.meta.chartId ? props.savedChart : null;
-  const deleteSaved = useTwoPress(() => saved && props.onDeleteSaved(saved));
-  // another chart in place (Tab to another key mode keeps the focus on this button): the first press was for the one before
-  useEffect(deleteSaved.disarm, [saved?.chartId]);
+/** A row that deletes, on a second press within TWO_PRESS_MS; what goes with it is said again under it until then. */
+function DeleteRow({ label, help, testId, of, onDelete, onHelp }: { label: string; help: string; testId: string; /** What it deletes now. */ of: string; onDelete: () => void; onHelp: (help: string) => void }) {
+  const press = useTwoPress(onDelete);
+  // another chart in place (the arrows and Tab keep the focus on this button): the first press was for the one before
+  useEffect(press.disarm, [of]);
   return (
     <>
-      {song && chart && (
-        <section className="panel-group" data-testid="chart-tools">
-          <h3>이 채보</h3>
-          <ActionOption label="채보 편집" action="열기" testId="edit-chart" onPress={props.onEditChart} onHelp={onHelp} help="이 채보를 에디터에서 고칩니다. 고친 채보는 따로 저장됩니다." />
-          <div className="opt opt-links" onFocus={() => onHelp('고른 형식의 파일로 이 채보를 내보냅니다. 음원은 넣지 않고 파일 이름만 적습니다.')}>
-            <span className="opt-name">내보내기</span>
-            <span className="opt-value">
-              {exportFormats(chart.meta.keyMode).map((f) => (
-                <a key={f} className="button small" href={api.exportUrl(chart.meta.chartId, f)} download data-testid={`export-${f}`}>
-                  {EXPORT_LABELS[f]}
-                </a>
-              ))}
-            </span>
-          </div>
-          {saved && (
-            <button className="opt opt-action danger" data-testid="delete-saved" {...deleteSaved.buttonProps} onClick={deleteSaved.press} onFocus={() => onHelp('이 채보의 기록도 함께 지워집니다.')}>
-              <span className="opt-name">이 채보 지우기</span>
-              <span className="opt-value">
-                <b className="opt-button">{deleteSaved.armed ? '한 번 더 누르면 지웁니다' : '지우기'}</b>
-              </span>
-            </button>
-          )}
-          {saved && deleteSaved.armed && <p className="hint">이 채보의 기록도 함께 지워집니다</p>}
-        </section>
-      )}
-      <section className="panel-group" data-testid="select-tools">
-        <h3>측정</h3>
-        <ActionOption label="싱크 테스트" action="보기" testId="sync-auto" onPress={() => props.onSyncTest(false)} onHelp={onHelp} help="박자에 맞춰 노트가 내려오는 테스트를 오토로 봅니다 (←→ 표시 오프셋)." />
-        <ActionOption
-          label="싱크 테스트 · 직접 치기"
-          action="시작"
-          testId="sync-play"
-          onPress={() => props.onSyncTest(true)}
-          onHelp={onHelp}
-          help="같은 테스트를 직접 칩니다. 치는 동안 표시·판정 오프셋을 키로 옮길 수 있고, 그 키는 화면 왼쪽 위에 나옵니다."
-        />
-        <ActionOption label="판정 오프셋 측정" action="열기" testId="open-calibration" onPress={() => props.onCalibrate('input')} onHelp={onHelp} help="메트로놈 소리에 맞춰 키를 눌러 판정 오프셋을 잽니다." />
-        <ActionOption label="표시 오프셋 맞추기" action="열기" testId="open-visual-calibration" onPress={() => props.onCalibrate('visual')} onHelp={onHelp} help="내려오는 노트를 보며 표시 오프셋을 눈으로 맞춥니다." />
-      </section>
+      <button className="opt opt-action danger" data-testid={testId} {...press.buttonProps} onClick={press.press} onFocus={() => onHelp(help)}>
+        <span className="opt-name">{label}</span>
+        <span className="opt-value">
+          <b className="opt-button">{press.armed ? '한 번 더 누르면 지웁니다' : '지우기'}</b>
+        </span>
+      </button>
+      {press.armed && <p className="hint">{help}</p>}
     </>
   );
 }
@@ -312,7 +291,7 @@ function SeparationRow({ song, settings, onHelp }: { song: Song; settings: Setti
   const [solo, setSolo] = useState<AudioTrack | null>(null);
   const [pollFailed, setPollFailed] = useState(false);
 
-  // A song change remounts SongTools. Only watch an actual job, and stop
+  // A song change remounts the page. Only watch an actual job, and stop
   // polling before sending an action so an old GET cannot undo a new state.
   useEffect(() => {
     if (pending || pollFailed || status?.state === 'ready' || (status?.state === 'idle' && !status.busy)) return;
@@ -359,26 +338,26 @@ function SeparationRow({ song, settings, onHelp }: { song: Song; settings: Setti
   const label = (name: AudioTrack) => name === 'other' ? '나머지' : TRACK_LABELS[name];
   return (
     <>
-      <Line label="트랙 분리" testId="stem-separation" onHelp={onHelp}
-        help="이 PC에서 BS-RoFormer SW를 사용합니다. 모델은 비상업용으로 취급합니다. 채보와 기록은 유지됩니다.">
+      <ToolRow label="트랙 분리" testId="stem-separation" onHelp={onHelp}
+        help="곡을 보컬 · 드럼 · 베이스 · 기타 · 피아노 · 나머지로 정밀하게 나눠 키음으로 쓰고, 따로 듣거나 저장합니다. 이 PC에서 BS-RoFormer SW(비상업용으로 취급)를 씁니다. 채보와 기록은 그대로입니다.">
         {pollFailed && (
           <button className="small" data-testid="separation-retry" onClick={() => setPollFailed(false)}>분리 상태 다시 확인</button>
         )}
         {!status && !pollFailed && <span className="stem-hint">확인 중…</span>}
         {status?.state === 'idle' && (
           <>
-            <button className="small" disabled={pending || !status.available || status.busy}
-              data-testid="separation-start" onClick={() => void act('start')}>6트랙 정밀 분리</button>
-            <span className="stem-hint">
-              {!status.available ? 'AI 채보 생성 환경을 먼저 설치하세요.' : status.busy ? '다른 곡 분리 중' :
-                `${status.device === 'cuda' ? 'GPU' : 'CPU · 장시간 소요'} · 최초 모델 다운로드 ${Math.ceil(status.downloadBytes / 1e6)} MB`}
-            </span>
             {status.error && <span className="stem-hint error" role="alert">{status.error}</span>}
+            <span className="stem-hint">
+              {!status.available ? '채보 생성 환경을 먼저 설치하세요' : status.busy ? '다른 곡을 분리하는 중' :
+                `${status.device === 'cuda' ? 'GPU' : 'CPU · 오래 걸림'} · 처음에 모델 ${Math.ceil(status.downloadBytes / 1e6)} MB 다운로드`}
+            </span>
+            <button className="small" disabled={pending || !status.available || status.busy}
+              data-testid="separation-start" onClick={() => void act('start')}>6트랙으로 분리</button>
           </>
         )}
         {status?.state === 'running' && (
           <>
-            <span className="value" aria-live="polite">{status.step}</span>
+            <span className="stem-hint" aria-live="polite">{status.step}</span>
             <progress className="stem-progress" aria-label="트랙 분리 진행률" value={status.fraction} max={1} />
             <span className="num">{Math.floor(status.fraction * 100)}%</span>
             <button data-testid="separation-cancel" className="small" disabled={pending} onClick={() => void act('cancel')}>취소</button>
@@ -386,133 +365,119 @@ function SeparationRow({ song, settings, onHelp }: { song: Song; settings: Setti
         )}
         {status?.state === 'ready' && (
           <>
-            <span className="value">24비트 FLAC</span>
+            {status.enabled && !settings.keysound && <span className="stem-hint">설정의 소리에서 키음이 꺼져 있습니다</span>}
             <button className="small stem-choice" disabled={pending} aria-pressed={status.enabled}
               data-testid="separation-use" onClick={() => void act(status.enabled ? 'disable' : 'enable')}>
               {status.enabled ? '정밀 키음 켬' : '정밀 키음 끔'}
             </button>
-            <a className="stem-save" data-testid="stems-download" href={api.tracksZipUrl(song.id, status.revision)}
-              download={`${song.title} - stems.zip`}>6트랙 ZIP 저장</a>
-            {solo && <a className="stem-save" data-testid="stem-download" href={api.trackUrl(song.id, solo, status.revision)}
-              download={`${song.title} - ${solo}.flac`}>{label(solo)} 저장</a>}
-            {status.enabled && !settings.keysound && <span className="stem-hint">플레이 설정에서 키음이 꺼져 있습니다.</span>}
+            <a className="button small" data-testid="stems-download" href={api.tracksZipUrl(song.id, status.revision)}
+              download={`${song.title} - stems.zip`}>6트랙 저장 (FLAC · ZIP)</a>
           </>
         )}
         {error && <span className="stem-hint error" role="alert">{error}</span>}
-      </Line>
+      </ToolRow>
       {status?.state === 'ready' && (
-        <Line label="따로 듣기" testId="stem-solo" onHelp={onHelp} help="미리 듣던 위치에서 악기 하나만 듣습니다. 곡 설정을 닫으면 원곡이 재생됩니다.">
+        <ToolRow label="따로 듣기" testId="stem-solo" onHelp={onHelp} help="미리 듣던 위치에서 악기 하나만 듣고, 고른 악기를 파일로 저장합니다. 이 화면을 벗어나면 원곡으로 돌아갑니다.">
           {([null, 'vocals', 'drums', 'bass', 'guitar', 'piano', 'other'] as const).map((track) => (
             <button key={track ?? 'mix'} className="small stem-choice" data-testid={`solo-${track ?? 'mix'}`}
               aria-pressed={solo === track} onClick={() => audition(track)}>{track ? label(track) : '원곡'}</button>
           ))}
-        </Line>
+          {solo && <a className="button small" data-testid="stem-download" href={api.trackUrl(song.id, solo, status.revision)}
+            download={`${song.title} - ${solo}.flac`}>{label(solo)} 저장</a>}
+        </ToolRow>
       )}
     </>
   );
 }
 
-/** 곡 설정: the song's analysis, its tempo and first beat, its own offset, its sections, and its removal. */
-function SongTools(props: Props & { song: Song; onHelp: (help: string) => void }) {
-  const { song, onPatch, onHelp } = props;
-  const [showAnalysis, setShowAnalysis] = useState(false);
+/**
+ * 관리: what is done with the chart chosen (the editor, a file of it, its removal), and with its song:
+ * its own offset, its stems, its analysis (made again only where it is out of date or failed), its removal.
+ */
+function ManagePage(props: Props & { song: Song; /** 분석 정보 is open. */ analysis: boolean; onAnalysis: (open: boolean) => void; onHelp: (help: string) => void }) {
+  const { song, chart, onHelp } = props;
   const ready = song.status === 'ready';
-  // a second press within TWO_PRESS_MS, not the browser's confirm box (a pad cannot answer it)
-  const removeSong = useTwoPress(props.onRemoveSong);
-  const reanalyzeHelp = '지금 설치된 분석 백엔드로 곡을 다시 분석합니다. 채보는 새로 만들어집니다.';
-
-  return (
-    <section className="panel-group song-tools">
-      {ready && song.analyzer?.backends && (
-        <Line label="분석" onHelp={onHelp} help={song.outdated ? `분석기가 바뀌었거나 ML 백엔드가 새로 설치되었습니다. ${reanalyzeHelp}` : ''}>
-          <span className="value" data-testid="analysis-backends">
-            {Object.entries(song.analyzer.backends)
-              .map(([kind, name]) => `${BACKEND_KIND_LABELS[kind] ?? kind} ${backendLabel(name)}`)
-              .join(' · ')}
-          </span>
-          {song.outdated && (
-            <button className="small" data-testid="reanalyze" onClick={props.onReanalyze}>
-              다시 분석
-            </button>
-          )}
-        </Line>
-      )}
-      {ready && <SeparationRow song={song} settings={props.settings} onHelp={onHelp} />}
-      {song.status === 'error' && (
-        <>
-          <Line label="분석" onHelp={onHelp} help={reanalyzeHelp}>
-            <span className="value error" data-testid="analysis-failure">
-              실패 · {failureReason(song.error)}
-            </span>
-            <button className="small" data-testid="reanalyze" onClick={props.onReanalyze}>
-              다시 분석
-            </button>
-          </Line>
-          {song.error && (
-            <details className="raw-error">
-              <summary>자세히</summary>
-              <code>{song.error}</code>
-            </details>
-          )}
-        </>
-      )}
-      <Line label="BPM 보정" onHelp={onHelp} help="분석한 BPM이 절반이나 두 배로 잡혔을 때 고칩니다. 곡을 다시 분석해 채보를 새로 만듭니다.">
-        <button className="small" disabled={!ready || !song.bpm} onClick={() => song.bpm && void onPatch({ bpm: song.bpm * 2 })}>×2</button>
-        <button className="small" disabled={!ready || !song.bpm} onClick={() => song.bpm && void onPatch({ bpm: song.bpm / 2 })}>÷2</button>
-        <BpmInput onApply={(bpm) => void onPatch({ bpm })} disabled={!ready} />
-        {song.overrides.bpm !== undefined && <button className="small" onClick={() => void onPatch({ clearBpm: true })}>자동으로</button>}
-      </Line>
-      <Line label="곡 오프셋" testId="song-offset-row" onHelp={onHelp} help={`이 곡만 판정과 노트를 함께 늦추거나(+) 당깁니다. 기록과 채보는 그대로입니다. 플레이 중에 바꾸는 키: ${props.songOffsetKeys}.`}>
-        {[-5, -1, 1, 5].map((d) => (
-          <button key={d} className="small" data-testid={`song-offset-${d > 0 ? 'plus' : 'minus'}${Math.abs(d)}`} onClick={() => props.onSongOffset(props.songOffsetMs + d)}>
-            {d > 0 ? `+${d}` : d}ms
-          </button>
-        ))}
-        <span className="value num" data-testid="song-offset">
-          {props.songOffsetMs > 0 ? '+' : ''}
-          {props.songOffsetMs}ms
-        </span>
-        <button className="small" data-testid="song-offset-reset" disabled={props.songOffsetMs === 0} onClick={() => props.onSongOffset(0)}>
-          초기화
-        </button>
-      </Line>
-      <Line
-        label="첫 박 위치"
-        onHelp={onHelp}
-        help="마디선과 채보가 음악의 박과 어긋나 보일 때 분석한 박을 옮깁니다. 곡을 다시 분석해 채보를 새로 만들어서, 기록은 새 채보에 따로 남습니다. 박은 맞는데 판정만 어긋나면 곡 오프셋을 쓰세요."
-      >
-        {[-10, -1, 1, 10].map((d) => (
-          <button key={d} className="small" disabled={!ready} onClick={() => void onPatch({ offsetShiftMs: (song.overrides.offsetShiftMs ?? 0) + d })}>
-            {d > 0 ? `+${d}` : d}ms
-          </button>
-        ))}
-        <span className="value num">{song.overrides.offsetShiftMs ? `${song.overrides.offsetShiftMs > 0 ? '+' : ''}${song.overrides.offsetShiftMs}ms` : '자동'}</span>
-      </Line>
-      <Line label="분석 보기" onHelp={onHelp} help="분석한 파형 · 마디선 · 구간(인트로·벌스·후렴…)을 봅니다.">
-        <button className="small" data-testid="toggle-analysis" disabled={!ready} onClick={() => setShowAnalysis((v) => !v)}>
-          {showAnalysis ? '분석 보기 닫기' : '분석 보기'}
-        </button>
-      </Line>
-      {showAnalysis && ready && <AnalysisView songId={song.id} />}
-      <Line label="삭제" onHelp={onHelp} help="곡을 라이브러리에서 지웁니다. 이 곡의 기록도 함께 지워집니다.">
-        <button className="small danger" data-testid="remove-song" {...removeSong.buttonProps} onClick={removeSong.press}>
-          {removeSong.armed ? '한 번 더 누르면 지웁니다' : '라이브러리에서 삭제'}
-        </button>
-        {removeSong.armed && <span className="hint">이 곡의 기록도 함께 지워집니다</span>}
-      </Line>
-    </section>
-  );
-}
-
-function BpmInput({ onApply, disabled }: { onApply: (bpm: number) => void; disabled: boolean }) {
-  const [value, setValue] = useState('');
-  const bpm = Number(value);
+  const failed = song.status === 'error';
+  const saved = chart && props.savedChart?.chartId === chart.meta.chartId ? props.savedChart : null;
+  const corrected = correctionText(song.overrides);
   return (
     <>
-      <input type="number" placeholder="BPM" value={value} onChange={(e) => setValue(e.target.value)} disabled={disabled} />
-      <button className="small" disabled={disabled || !(bpm > 20 && bpm < 400)} onClick={() => { onApply(bpm); setValue(''); }}>
-        적용
-      </button>
+      {chart && (
+        <section className="panel-group" data-testid="chart-tools">
+          <h3>이 채보</h3>
+          <ActionOption label="채보 편집" action="열기" testId="edit-chart" onPress={props.onEditChart} onHelp={onHelp} help="이 채보를 에디터에서 고칩니다. 고친 채보는 따로 저장됩니다." />
+          <ToolRow label="내보내기" onHelp={onHelp} help="고른 형식의 파일로 이 채보를 내보냅니다. 음원은 넣지 않고 파일 이름만 적습니다.">
+            {exportFormats(chart.meta.keyMode).map((f) => (
+              <a key={f} className="button small" href={api.exportUrl(chart.meta.chartId, f)} download data-testid={`export-${f}`}>
+                {EXPORT_LABELS[f]}
+              </a>
+            ))}
+          </ToolRow>
+          {saved && <DeleteRow label="이 채보 지우기" testId="delete-saved" of={saved.chartId} onDelete={() => props.onDeleteSaved(saved)} onHelp={onHelp} help="이 채보를 지웁니다. 이 채보의 기록도 함께 지워집니다." />}
+        </section>
+      )}
+      <section className="panel-group" data-testid="song-tools">
+        <h3>이 곡</h3>
+        <NumberOption
+          label="곡 오프셋"
+          testId="song-offset"
+          passEnter
+          value={props.songOffsetMs}
+          min={-SONG_OFFSET_MAX}
+          max={SONG_OFFSET_MAX}
+          step={1}
+          bigStep={5}
+          format={signedMs}
+          onChange={props.onSongOffset}
+          onHelp={onHelp}
+          help={`이 곡만 어긋날 때 판정과 노트를 함께 늦추거나(+) 당깁니다(−). ←→ 1ms, Shift와 함께 5ms. 플레이 중에 바꾸는 키는 ${props.songOffsetKeys}입니다. 기록과 채보는 그대로입니다.`}
+        />
+        {ready && <SeparationRow song={song} settings={props.settings} onHelp={onHelp} />}
+        {failed && (
+          <p className="hint error" data-testid="analysis-failure">
+            분석 실패 · {failureReason(song.error)}
+          </p>
+        )}
+        {failed && song.error && (
+          <details className="raw-error">
+            <summary>자세히</summary>
+            <code>{song.error}</code>
+          </details>
+        )}
+        {(failed || (ready && song.outdated)) && (
+          <ActionOption
+            label="다시 분석"
+            action="시작"
+            testId="reanalyze"
+            onPress={props.onReanalyze}
+            onHelp={onHelp}
+            help={`${failed ? '' : '이 곡을 분석한 뒤로 분석기가 바뀌었습니다. '}지금 설치된 분석기로 곡을 다시 분석하고 채보를 새로 만듭니다.`}
+          />
+        )}
+        {ready && corrected && (
+          <ActionOption
+            label={`예전 박자 보정 (${corrected})`}
+            action="지우기"
+            testId="clear-corrections"
+            onPress={() => void props.onPatch({ clearBpm: true, offsetShiftMs: 0 })}
+            onHelp={onHelp}
+            help="예전 버전에서 고친 BPM과 첫 박 위치입니다. 이제 생성기가 박자를 직접 정하므로 채보에는 쓰이지 않고, 남아 있으면 이 곡만 박자·멜로디 보정을 받지 못합니다. 지우면 곡을 다시 분석하고 채보를 새로 만듭니다."
+          />
+        )}
+        {ready && (
+          <FoldRows label="분석 정보" names="분석기 · 파형 · 마디선 · 구간" testId="toggle-analysis" pressOnly open={props.analysis} onOpen={props.onAnalysis} onHelp={onHelp} help="곡을 분석한 결과를 봅니다: 쓴 분석기, 파형과 마디선, 구간(인트로 · 벌스 · 후렴…).">
+            {song.analyzer?.backends && (
+              <p className="hint" data-testid="analysis-backends">
+                {Object.entries(song.analyzer.backends)
+                  .map(([kind, name]) => `${BACKEND_KIND_LABELS[kind] ?? kind} ${backendLabel(name)}`)
+                  .join(' · ')}
+              </p>
+            )}
+            <AnalysisView songId={song.id} />
+          </FoldRows>
+        )}
+        <DeleteRow label="곡 삭제" testId="remove-song" of={song.id} onDelete={props.onRemoveSong} onHelp={onHelp} help="곡을 라이브러리에서 지웁니다. 이 곡의 기록도 함께 지워집니다." />
+      </section>
     </>
   );
 }
@@ -534,10 +499,20 @@ function Share({ name, share, title, className = '' }: { name: string; share: nu
 
 /**
  * 채보: the chart chosen in numbers. The whole chart along the song (its sections, its notes by
- * lane; while a practice is set, its stretch is picked here), its density, what its notes follow
- * and the patterns and skills it is made of. Nothing here is pressed: ←→ compare the difficulties.
+ * lane; while a practice is set, its stretch is picked here), its density, how many notes and how
+ * hard, and the patterns it is made of; what fewer look for (what its notes follow, the skills it
+ * asks for, how it was made) is folded under them. ←→ compare the difficulties, folded or not.
  */
-function ChartPage(props: { chart: ServerChart; keysound: boolean; practice: PracticeOptions | null; onSelectRange: (startMs: number, endMs: number) => void; onHelp: (help: string) => void }) {
+function ChartPage(props: {
+  chart: ServerChart;
+  keysound: boolean;
+  practice: PracticeOptions | null;
+  onSelectRange: (startMs: number, endMs: number) => void;
+  /** 자세히 is open. */
+  details: boolean;
+  onDetails: (open: boolean) => void;
+  onHelp: (help: string) => void;
+}) {
   const { chart } = props;
   const m = chart.meta;
   const holds = chart.notes.filter((n) => n.type === 'hold').length;
@@ -552,29 +527,9 @@ function ChartPage(props: { chart: ServerChart; keysound: boolean; practice: Pra
       <NpsGraph graph={m.nps.graph} />
       <div className="preview-stats">
         <div><span className="label">노트</span> <strong data-testid="chart-notes">{m.noteCount}</strong></div>
-        <div><span className="label">롱노트</span> <strong>{holds}</strong></div>
+        <div><span className="label">롱노트</span> <strong data-testid="chart-holds">{holds}</strong></div>
         <div><span className="label">평균 / 최대 NPS</span> <strong>{m.nps.avg} / {m.nps.peak}</strong></div>
         <div><span className="label">세부 난이도</span> <strong>{m.rating.toFixed(2)}</strong></div>
-        {m.handLoad && (
-          <div title="손별 부담 (난이도 모델의 손 strain 비율)">
-            <span className="label">왼손 / 오른손</span> <strong>{Math.round(m.handLoad.L * 100)} / {Math.round(m.handLoad.R * 100)}</strong>
-          </div>
-        )}
-        {m.consistency?.loopLane != null && (
-          <div title="구간 안에서 루프(1·2·4마디)가 되풀이될 때, 같은 박의 노트가 같은 레인에 놓인 비율" data-testid="loop-consistency">
-            <span className="label">루프 패턴 일치</span> <strong>{Math.round(m.consistency.loopLane * 100)}%</strong>
-          </div>
-        )}
-        {(m.consistency?.repeatLaneMirror ?? m.repeatConsistency) != null && (
-          <div title="반복 구간(같은 후렴 등)에서 첫 등장과 같은 레인 패턴(또는 좌우 반전)을 쓴 비율">
-            <span className="label">반복 패턴 일치</span> <strong>{Math.round((m.consistency?.repeatLaneMirror ?? m.repeatConsistency ?? 0) * 100)}%</strong>
-          </div>
-        )}
-        {aiMakingLabel(m) && (
-          <div title="Mapperatorinator가 만든 채보: 모델 · 연산 정밀도 · 만드는 데 걸린 시간">
-            <span className="label">AI 생성</span> <strong data-testid="chart-ai">{aiMakingLabel(m)}</strong>
-          </div>
-        )}
         {m.source && m.source.kind !== 'generated' && (
           <div data-testid="chart-source">
             <span className="label">{KIND_LABELS[m.source.kind] ?? m.source.kind}</span>{' '}
@@ -592,30 +547,63 @@ function ChartPage(props: { chart: ServerChart; keysound: boolean; practice: Pra
         )}
       </div>
       {m.densityLimited && <p className="hint">곡의 소리 밀도가 낮아 목표 레벨까지 올리지 못했습니다. 없는 소리에 노트를 만들지 않기 때문입니다.</p>}
-      <div className="chart-shares">
-        {m.keysound && (
-          <div className="stem-mix" data-testid="stem-mix" title="노트가 따라가는 악기(스템) 비율 · 표시가 있는 악기는 키음이 납니다">
-            <span className="cap">악기</span>
-            {(Object.entries(m.keysound.shares) as [StemName, number][]).map(([stem, share]) =>
-              share > 0 ? <Share key={stem} className={`stem stem-${stem} ${keyed.includes(stem) ? 'lead' : ''}`} name={STEM_LABELS[stem] ?? stem} share={share} title={keyed.includes(stem) ? '키음이 나는 악기' : undefined} /> : null,
-            )}
-          </div>
-        )}
-        {m.patterns && (
-          <div className="pattern-mix" data-testid="pattern-mix">
-            <span className="cap">패턴</span>
-            {PATTERN_LABELS.map(([key, label, title]) => (
-              <Share key={key} className="pattern-chip" name={label} share={m.patterns?.[key] ?? 0} title={title} />
-            ))}
-          </div>
-        )}
-        <div className="skills">
-          <span className="cap">스킬</span>
-          {SKILL_LABELS.map(([key, label]) => (
-            <Share key={key} className="skill" name={label} share={m.skillset?.[key] ?? 0} />
+      {m.patterns && (
+        <div className="pattern-mix" data-testid="pattern-mix">
+          <span className="cap">패턴</span>
+          {PATTERN_LABELS.map(([key, label, title]) => (
+            <Share key={key} className="pattern-chip" name={label} share={m.patterns?.[key] ?? 0} title={title} />
           ))}
         </div>
-      </div>
+      )}
+      <FoldRows
+        label="자세히"
+        names={`${m.keysound ? '악기 · ' : ''}스킬 · 양손 · 패턴 반복${aiMakingLabel(m) ? ' · 생성 정보' : ''}`}
+        testId="chart-details"
+        pressOnly
+        open={props.details}
+        onOpen={props.onDetails}
+        onHelp={props.onHelp}
+        help="노트가 따라가는 악기, 필요한 기술, 양손의 부담, 같은 음악이 되풀이될 때 패턴도 되풀이되는 정도를 봅니다. ←→ 다른 난이도와 비교합니다."
+      >
+        <div className="chart-shares">
+          {m.keysound && (
+            <div className="stem-mix" data-testid="stem-mix" title="노트가 따라가는 악기(스템) 비율 · 표시가 있는 악기는 키음이 납니다">
+              <span className="cap">악기</span>
+              {(Object.entries(m.keysound.shares) as [StemName, number][]).map(([stem, share]) =>
+                share > 0 ? <Share key={stem} className={`stem stem-${stem} ${keyed.includes(stem) ? 'lead' : ''}`} name={STEM_LABELS[stem] ?? stem} share={share} title={keyed.includes(stem) ? '키음이 나는 악기' : undefined} /> : null,
+              )}
+            </div>
+          )}
+          <div className="skills">
+            <span className="cap">스킬</span>
+            {SKILL_LABELS.map(([key, label]) => (
+              <Share key={key} className="skill" name={label} share={m.skillset?.[key] ?? 0} />
+            ))}
+          </div>
+        </div>
+        <div className="preview-stats">
+          {m.handLoad && (
+            <div title="손별 부담 (난이도 모델의 손 strain 비율)">
+              <span className="label">왼손 / 오른손</span> <strong>{Math.round(m.handLoad.L * 100)} / {Math.round(m.handLoad.R * 100)}</strong>
+            </div>
+          )}
+          {m.consistency?.loopLane != null && (
+            <div title="구간 안에서 루프(1·2·4마디)가 되풀이될 때, 같은 박의 노트가 같은 레인에 놓인 비율" data-testid="loop-consistency">
+              <span className="label">루프 패턴 일치</span> <strong>{Math.round(m.consistency.loopLane * 100)}%</strong>
+            </div>
+          )}
+          {(m.consistency?.repeatLaneMirror ?? m.repeatConsistency) != null && (
+            <div title="반복 구간(같은 후렴 등)에서 첫 등장과 같은 레인 패턴(또는 좌우 반전)을 쓴 비율">
+              <span className="label">반복 패턴 일치</span> <strong>{Math.round((m.consistency?.repeatLaneMirror ?? m.repeatConsistency ?? 0) * 100)}%</strong>
+            </div>
+          )}
+          {aiMakingLabel(m) && (
+            <div className="chart-making" title="Mapperatorinator가 만든 채보: 모델 · 연산 정밀도 · 만드는 데 걸린 시간">
+              <span className="label">AI 생성</span> <strong data-testid="chart-ai">{aiMakingLabel(m)}</strong>
+            </div>
+          )}
+        </div>
+      </FoldRows>
     </section>
   );
 }

@@ -3,7 +3,7 @@ import deckPanels from './deckPanels.json';
 
 /**
  * The gear: the track's frame down its edges and, under the judge line, a plate. The gears a player
- * picks (설정 → 기어, GEAR_STYLES) are each one object, none of them lit per lane (the lanes and the
+ * picks (설정 → 기어·노트, GEAR_STYLES) are each one object, none of them lit per lane (the lanes and the
  * key beams show the keys; only PIANO's keys follow the lanes, going down with them: deckKeys): a red
  * judge line a little above them (GEAR_JUDGE) and the object's own panel under it, drawn from its
  * pictures where they loaded (render/styleArt.ts) and in code where not:

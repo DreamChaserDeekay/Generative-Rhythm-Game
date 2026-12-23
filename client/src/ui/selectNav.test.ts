@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alongLine, cursorStep, edgeLine, landing, lineStep, randomIndex, wheelPlace, wheelReach, type PanelLines } from './selectNav';
+import { alongLine, cursorStep, edgeLine, landing, lineStep, movesAlong, randomIndex, wheelPlace, wheelReach, type PanelLines } from './selectNav';
 
 describe('the song list cursor', () => {
   it('wraps around the ends on a fresh press, stops there when held or paged', () => {
@@ -104,5 +104,12 @@ describe("a panel's lines", () => {
     expect(alongLine(p, 10, 1)).toBe(-1);
     expect(alongLine(p, 8, -1)).toBe(-1);
     expect(alongLine(p, 3, 1)).toBe(-1);
+  });
+
+  it('knows which lines have a use for ←→: a choice and buttons beside each other, not a control alone', () => {
+    expect([1, 6, 8, 9, 10].map((at) => movesAlong(p, at))).toEqual([true, true, true, true, true]);
+    expect([3, 11].map((at) => movesAlong(p, at))).toEqual([false, false]);
+    // a choice of one has nowhere to go
+    expect(movesAlong({ lines: ['s'], chosen: [true] }, 0)).toBe(false);
   });
 });

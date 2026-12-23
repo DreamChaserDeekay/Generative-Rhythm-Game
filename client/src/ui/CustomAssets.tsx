@@ -6,7 +6,7 @@ import { ActionOption, Choice, type RowProps } from './optionRows';
 
 /**
  * The player's own asset packs in the settings (docs/CUSTOM_ASSETS.md): each part's row lists "내 에셋: <팩>" after the
- * game's own (packChoices), and under the rows of 기어 and 노트 are the packs' rows: open the folder, read it again, copy
+ * game's own (packChoices), and in the fold 내 에셋 of 기어·노트 are the packs' rows: open the folder, read it again, copy
  * a prompt, save a layout template, and every pack with what of it can be used and why not.
  */
 
@@ -91,8 +91,12 @@ const desktop = (): Desktop | null => (window as unknown as { grgDesktop?: Deskt
 
 const STATUS_TEXT = { ok: '사용 가능', error: '문제 있음', missing: '없음' } as const;
 
-/** One pack's line: its name and maker, and each of the tab's parts: usable, why not, or not in it. */
-function PackLine({ pack, parts }: { pack: Pack; parts: CustomPart[] }) {
+/** The parts a pack may hold, as its line lists them. */
+const PARTS: CustomPart[] = ['deck', 'note', 'hit'];
+const KINDS: PromptKind[] = ['panel', 'note', 'long', 'hit'];
+
+/** One pack's line: its name and maker, and each of its parts: usable, why not, or not in it. */
+function PackLine({ pack }: { pack: Pack }) {
   return (
     <li className="pack-line" data-testid={`pack-${pack.id}`}>
       <b>{pack.name}</b>
@@ -103,7 +107,7 @@ function PackLine({ pack, parts }: { pack: Pack; parts: CustomPart[] }) {
         </span>
       ))}
       <ul>
-        {parts.map((part) => {
+        {PARTS.map((part) => {
           const p = pack.parts[PACK_PART[part]];
           const status = p?.status ?? 'missing';
           return (
@@ -124,15 +128,13 @@ function PackLine({ pack, parts }: { pack: Pack; parts: CustomPart[] }) {
   );
 }
 
-/** The packs' rows under a tab's rows: `parts` the tab's (노트: note; 기어: deck and hit). */
-export function CustomAssetRows({ row, parts, packs, reload }: { row: Pick<RowProps, 'onHelp' | 'onDefault'>; parts: CustomPart[]; packs: PackList | null; reload: () => Promise<PackList> }) {
+/** The packs' rows (설정 → 기어·노트 → 내 에셋). */
+export function CustomAssetRows({ row, packs, reload }: { row: Pick<RowProps, 'onHelp' | 'onDefault'>; packs: PackList | null; reload: () => Promise<PackList> }) {
   const [language, setLanguage] = useState<PromptLanguage>('ko');
-  const kinds: PromptKind[] = parts.includes('note') ? ['note', 'long'] : ['panel', 'hit'];
   const shell = desktop();
   const folderHelp = `에셋 팩 폴더: ${packs?.folder || '데이터 폴더의 skins'}. 그 안에 팩마다 폴더를 만들고 note · long · panel · hit 이름으로 그림을 넣습니다(png · webp · jpg).`;
   return (
-    <div className="settings-group" data-testid="custom-assets">
-      <h3>내 에셋</h3>
+    <div data-testid="custom-assets">
       {shell?.openSkinsFolder && (
         <ActionOption
           {...row}
@@ -150,7 +152,7 @@ export function CustomAssetRows({ row, parts, packs, reload }: { row: Pick<RowPr
         action="읽기"
         onPress={() =>
           void reload().then((list) => {
-            const broken = list.packs.filter((p) => parts.some((part) => p.parts[PACK_PART[part]]?.status === 'error')).length;
+            const broken = list.packs.filter((p) => PARTS.some((part) => p.parts[PACK_PART[part]]?.status === 'error')).length;
             row.onHelp(`팩 ${list.packs.length}개를 읽었습니다${broken ? `. ${broken}개에 문제가 있습니다(아래 목록).` : '.'}`);
           })
         }
@@ -168,7 +170,7 @@ export function CustomAssetRows({ row, parts, packs, reload }: { row: Pick<RowPr
         onChange={setLanguage}
         help="복사할 프롬프트의 언어입니다. 이미지 모델 대부분은 영어 프롬프트를 더 정확히 따릅니다."
       />
-      {kinds.map((kind) => (
+      {KINDS.map((kind) => (
         <ActionOption
           key={kind}
           {...row}
@@ -189,21 +191,25 @@ export function CustomAssetRows({ row, parts, packs, reload }: { row: Pick<RowPr
       ))}
       <ActionOption
         {...row}
-        label={parts.includes('note') ? '노트 밑그림 저장' : '받침 밑그림 저장'}
-        testId={parts.includes('note') ? 'save-template-note' : 'save-template-panel'}
+        label="받침 밑그림 저장"
+        testId="save-template-panel"
         action="저장"
-        onPress={() => download(templateUrl(parts.includes('note') ? 'note' : 'panel'), parts.includes('note') ? 'layout-note.png' : 'layout-panel.png')}
-        help={
-          parts.includes('note')
-            ? '노트의 비율과 늘어나는 구간(어두운 회색)을 그린 밑그림입니다. 원하면 노트 프롬프트와 함께 첨부합니다.'
-            : '받침의 비율과 배치를 그린 밑그림입니다: 위 하늘색 줄이 건반 줄과 맞닿는 곳, 주황 점선 위가 기본 카메라에서 보이는 부분입니다. 받침 프롬프트와 함께 첨부하세요. 키 모드와 상관없이 한 장입니다.'
-        }
+        onPress={() => download(templateUrl('panel'), 'layout-panel.png')}
+        help="받침의 비율과 배치를 그린 밑그림입니다: 위 하늘색 줄이 건반 줄과 맞닿는 곳, 주황 점선 위가 기본 카메라에서 보이는 부분입니다. 받침 프롬프트와 함께 첨부하세요. 키 모드와 상관없이 한 장입니다."
+      />
+      <ActionOption
+        {...row}
+        label="노트 밑그림 저장"
+        testId="save-template-note"
+        action="저장"
+        onPress={() => download(templateUrl('note'), 'layout-note.png')}
+        help="노트의 비율과 늘어나는 구간(어두운 회색)을 그린 밑그림입니다. 원하면 노트 프롬프트와 함께 첨부합니다."
       />
       <ul className="pack-list" data-testid="pack-list">
         {packs === null && <li className="pack-line">읽는 중…</li>}
         {packs !== null && packs.packs.length === 0 && <li className="pack-line">에셋 팩이 없습니다. 에셋 폴더에 팩 폴더를 만들어 그림을 넣으세요.</li>}
         {packs?.packs.map((p) => (
-          <PackLine key={p.id} pack={p} parts={parts} />
+          <PackLine key={p.id} pack={p} />
         ))}
       </ul>
     </div>

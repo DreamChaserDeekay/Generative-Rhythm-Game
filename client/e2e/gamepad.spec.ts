@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { fakeSongs, tool } from './songSelect';
+import { bindDevice, fakeSongs, openFold, openSettings, songInfo, tool } from './songSelect';
 
 function trackErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -86,22 +86,26 @@ test('a pad works the settings: the d-pad moves the focus, ←→ change a row, 
   await press(PAD.DOWN, 600);
   await expect(page.getByTestId('opt-hidden')).toBeFocused();
 
-  // RB steps to the next tab (기어), where A flips a switch
+  // RB steps to the next tab (싱크) and the one after it (기어·노트), where A opens a fold and flips a switch in it
+  await press(PAD.RB);
+  await expect(page.getByTestId('settings-tab-sync')).toHaveAttribute('aria-selected', 'true');
   await press(PAD.RB);
   await expect(page.getByTestId('settings-tab-gear')).toHaveAttribute('aria-selected', 'true');
   // its gear preview starts a renderer: a tap made and let go while that keeps the page busy is
   // never seen by the pad's polling (on a loaded machine), so wait for two frames first
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await page.getByTestId('more-marks').focus();
+  await press(PAD.A);
+  await expect(page.getByTestId('more-marks')).toHaveAttribute('aria-expanded', 'true');
   const bars = page.getByTestId('bar-lines');
   const checked = (await bars.getAttribute('aria-checked')) === 'true';
   await bars.focus();
   await press(PAD.A);
   await expect(bars).toHaveAttribute('aria-checked', String(!checked));
   expect((await stored(page)).barLines).toBe(!checked);
-  // on (노트: its note colours), the d-pad goes along the lanes' swatches and down to the hue, whose ←→ change
+  // in its note colours the d-pad goes along the lanes' swatches and down to the hue, whose ←→ change
   // the lane's colour (a copy of the preset takes it)
-  await press(PAD.RB);
-  await expect(page.getByTestId('settings-tab-notes')).toHaveAttribute('aria-selected', 'true');
+  await openFold(page, 'more-colors');
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   await page.getByTestId('color-lane-0').focus();
   await press(PAD.RIGHT);
@@ -112,9 +116,10 @@ test('a pad works the settings: the d-pad moves the focus, ←→ change a row, 
   await press(PAD.RIGHT);
   await expect(page.getByTestId('opt-color-hue')).toHaveAttribute('data-value', String((hue + 1) % 360));
   expect((await stored(page)).noteColors).toBe('user-1');
-  // and on (연출·배경), where ← on a row lowers its value; LB steps back
+  // and on (화면·연출), where ← on a row lowers its value; LB steps back
   await press(PAD.RB);
   await expect(page.getByTestId('settings-tab-fx')).toHaveAttribute('aria-selected', 'true');
+  await openFold(page, 'more-fx');
   const fx = page.getByTestId('camera-fx');
   await fx.focus();
   const before = Number(await fx.getAttribute('data-value'));
@@ -122,8 +127,8 @@ test('a pad works the settings: the d-pad moves the focus, ←→ change a row, 
   await expect.poll(async () => Number(await fx.getAttribute('data-value'))).toBeLessThan(before);
   expect((await stored(page)).cameraFx).toBeLessThan(before);
   await press(PAD.LB);
-  await expect(page.getByTestId('settings-tab-notes')).toHaveAttribute('aria-selected', 'true');
-  await page.getByTestId('settings-tab-pad').click();
+  await expect(page.getByTestId('settings-tab-gear')).toHaveAttribute('aria-selected', 'true');
+  await bindDevice(page, 'pad');
   await expect(page.getByTestId('gamepad-status')).toContainText('E2E Pad');
 
   // binding B to a lane does not also press Esc on the settings
@@ -148,8 +153,8 @@ test('입력 확인 under a key mode lights its lanes, names any button, counts 
   const lanes = ['Pad:TT0', 'Pad:B2', 'Pad:B3', 'Pad:B4', 'Pad:B5', 'Pad:B6', 'Pad:B7', 'Pad:B10'];
   await page.addInitScript((l) => localStorage.setItem('grg.settings.v1', JSON.stringify({ padBindings: { '6K+FX': l }, turntableReleaseMs: 300 })), lanes);
   await page.goto('/');
-  await page.getByTestId('open-settings').click();
-  await page.getByTestId('settings-tab-pad').click();
+  await openSettings(page);
+  await bindDevice(page, 'pad');
   // (the key modes are tabs: the mode's controls and its input check are under its own)
   await page.getByTestId('pad-mode-6K+FX').click();
   const open = page.getByTestId('pad-test-6K+FX');
@@ -297,6 +302,7 @@ test("a pad's RS plays the song on autoplay from the song select, as its hint sa
   await expect(page.getByTestId('hint-autoplay')).toContainText('오토 플레이');
   // a button of the song info under the focus is not pressed by it (A presses that)
   await press(PAD.LT);
+  await songInfo(page, 'manage');
   const remove = page.getByTestId('remove-song');
   await remove.focus();
   await remove.evaluate((b) => b.addEventListener('click', () => ((window as unknown as { __pressed?: boolean }).__pressed = true)));
@@ -360,7 +366,9 @@ test('the pause menu, the calibration and a song that fails to load answer to Es
   // pause menu: focus starts on 계속하기, the d-pad moves it (and leaves the hi-speed alone)
   await tool(page, 'sync-auto');
   await expect(page.getByTestId('play-screen')).toBeVisible();
-  await page.waitForTimeout(1500);
+  // (Esc while it loads leaves the play)
+  await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 60_000 });
+  await page.waitForTimeout(500);
   await page.keyboard.press('Escape');
   const menu = page.getByTestId('pause-menu');
   await expect(menu).toBeVisible();
@@ -372,21 +380,22 @@ test('the pause menu, the calibration and a song that fails to load answer to Es
   await expect(menu.getByRole('button', { name: /나가기/ })).toBeFocused();
   expect((await stored(page)).hiSpeed).toBe(speed);
   await press(PAD.A);
-  await expect(page.getByTestId('song-list')).toBeVisible();
+  // (the settings it was started from)
+  await expect(page.getByTestId('settings-screen')).toBeVisible();
 
   // calibration: Esc goes back; the pad starts a run (A on 시작), B stops it and then goes back
-  await tool(page, 'open-calibration');
+  await tool(page, 'calibration');
   await expect(page.getByTestId('calib-start')).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(page.getByTestId('song-list')).toBeVisible();
-  await tool(page, 'open-calibration');
+  await expect(page.getByTestId('settings-screen')).toBeVisible();
+  await tool(page, 'calibration');
   await expect(page.getByTestId('calib-start')).toBeFocused();
   await press(PAD.A);
   await expect(page.getByTestId('calib-start')).toBeDisabled();
   await press(PAD.B);
   await expect(page.getByTestId('calib-start')).toBeEnabled();
   await press(PAD.B);
-  await expect(page.getByTestId('song-list')).toBeVisible();
+  await expect(page.getByTestId('settings-screen')).toBeVisible();
 
   // a song whose audio does not come: the wait and the error can both be left
   expect((await page.request.post('/api/songs/demo', { data: { bpm: 127, bars: 8, seed: 3 } })).ok()).toBe(true);

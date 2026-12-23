@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clockText, coverText, errorKind, errorText, pointText, speedText } from './format';
+import { clockText, correctionText, coverText, errorKind, errorText, pointText, signedMs, speedText } from './format';
 
 describe('the play numbers, written the same everywhere', () => {
   it('writes SPEED with two decimals and covers with one', () => {
@@ -22,6 +22,15 @@ describe('the play numbers, written the same everywhere', () => {
     expect(pointText(65_300)).toBe('1:05.3');
     expect(pointText(0)).toBe('0:00.0');
     expect(pointText(-50)).toBe('0:00.0');
+  });
+
+  it('writes an offset with its sign, and the tempo corrections kept for a song', () => {
+    expect([signedMs(13), signedMs(-5), signedMs(0)]).toEqual(['+13ms', '-5ms', '0ms']);
+    expect(correctionText({})).toBeNull();
+    expect(correctionText({ bpm: 90 })).toBe('BPM 90');
+    expect(correctionText({ bpm: 87.12345, offsetShiftMs: 10 })).toBe('BPM 87.12 · 첫 박 +10ms');
+    // moved there and back: the song still has a correction (the server keeps it until it is cleared)
+    expect(correctionText({ offsetShiftMs: 0 })).toBe('첫 박 0ms');
   });
 
   it('writes a timing error in whole ms, exact under half a ms (unsigned, neither FAST nor SLOW colour)', () => {

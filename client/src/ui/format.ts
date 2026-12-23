@@ -18,6 +18,15 @@ export function pointText(ms: number): string {
   return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 }
 
+/** An offset in ms with its sign: +13ms, -5ms, 0ms. */
+export const signedMs = (v: number) => `${v > 0 ? '+' : ''}${v}ms`;
+
+/** A song's tempo corrections of an earlier version: BPM 90 · 첫 박 +10ms (null: none kept). */
+export function correctionText({ bpm, offsetShiftMs: shift }: { bpm?: number; offsetShiftMs?: number }): string | null {
+  const parts = [...(bpm === undefined ? [] : [`BPM ${Math.round(bpm * 100) / 100}`]), ...(shift === undefined ? [] : [`첫 박 ${signedMs(shift)}`])];
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
 /** A day as the records give it: 2026. 10. 21. (in a table of them: 26. 10. 21.) */
 export const dayText = (seconds: number) => new Date(seconds * 1000).toLocaleDateString('ko-KR');
 export const shortDayText = (seconds: number) => new Date(seconds * 1000).toLocaleDateString('ko-KR', { year: '2-digit', month: 'numeric', day: 'numeric' });

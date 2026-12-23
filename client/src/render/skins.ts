@@ -70,7 +70,7 @@ export interface HudType {
 }
 
 /**
- * The parts of the gear a player picks (설정 → 노트 and 기어), drawn over the track (which keeps its
+ * The parts of the gear a player picks (설정 → 기어·노트), drawn over the track (which keeps its
  * colours): every part a picture the lane colour tints (render/tintArt.ts), drawn from art where its
  * pictures loaded (render/styleArt.ts). Long notes go with the note (its family's, see LONG_OF).
  */
@@ -117,12 +117,12 @@ function over(fg: string, alpha: number, bg: string): string {
   return `#${((ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).padStart(6, '0')}`;
 }
 
-/** The track's type (기본's, 설정 → 기어 → 판정·콤보 글꼴). */
+/** The track's type (기본's, 설정 → 기어·노트 → 판정·콤보 글꼴). */
 export const DEFAULT_HUD_TYPE: HudType = { font: 'Barlow Condensed', size: 44, combo: 64, tracking: 0.04, max: '#7cf7ff', outline: '#0b0c10', stroke: 6 };
 
 /**
  * What a player starts with (기본): the plain notes, the side notes as bars, the standard gear and the
- * flash. Each part is picked on its own (설정 → 기어, 노트); the row that picked a gear with its notes,
+ * flash. Each part is picked on its own (설정 → 기어·노트); the row that picked a gear with its notes,
  * hit and lettering together (스킨) is gone (the user's, 2026-11-17).
  */
 export const DEFAULT_PARTS: SkinParts = { note: 'flat', side: 'bar', deck: 'standard', hit: 'flash' };

@@ -34,6 +34,7 @@ test('upload a song, wait for analysis, generate a chart and autoplay it to PERF
 
   await songInfo(page);
   await expect(page.getByTestId('chart-preview')).toBeVisible();
+  await songInfo(page, 'manage');
   await page.getByTestId('toggle-analysis').click();
   await expect(page.getByTestId('analysis-view')).toBeVisible();
 

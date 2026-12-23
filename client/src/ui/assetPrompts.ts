@@ -1,5 +1,5 @@
 /**
- * The prompts a player copies (설정 → 기어 · 노트 → 프롬프트 복사) to make a pack's pictures with an image model of
+ * The prompts a player copies (설정 → 기어·노트 → 내 에셋 → 프롬프트 복사) to make a pack's pictures with an image model of
  * their own (ChatGPT, Gemini, …): one per picture, in Korean and English, each with a place for the look the player
  * wants. Taken from what worked for the game's own pictures (scripts/assets/make_long_notes.py, make_skin_fx.py,
  * deck_panels/): a flat view straight from above, the parts that must stay where the game puts them, neutral greys

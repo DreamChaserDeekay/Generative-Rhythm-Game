@@ -1,5 +1,5 @@
 /**
- * The desktop app's graphics compatibility mode (설정 → 연출·배경 → 그래픽 호환 모드): another way for
+ * The desktop app's graphics compatibility mode (설정 → 화면·연출 → 그래픽 호환 모드): another way for
  * Chromium to draw the game, for a PC on which the usual one fails (the whole screen blinks and the gear is
  * gone for a moment, in the same places of a song). The mode is the window's, not the page's: Chromium is
  * started with it, before any page is read, so the desktop app keeps it (desktop/graphicsMode.js) and a

@@ -63,17 +63,15 @@ export function PresentationRow({ settings, onSettingsChange, ...row }: Settings
   );
 }
 
-/** A rule of the next play that both the settings and the song select's play options set. */
+/** A rule of the next play. */
 export type PlayRule = 'placement' | 'gauge' | 'fever' | 'pacemaker' | 'judgement' | 'ruleset';
 
 /**
- * A rule of the next play as an option row, written once for both screens that set it: its name,
- * its choices and its help. The help is a line the play options' foot can show; `detailed` (the
- * settings, with room beside the rows) adds what more there is to say.
+ * A rule of the next play as an option row: its name, its choices and its help. Each is set on one
+ * screen: the gauge and the pacemaker in the settings, the others in the song select's play options.
  */
-export function RuleRow({ rule, settings, onSettingsChange, detailed = false, ...row }: SettingsProps & Omit<RowProps, 'label' | 'help'> & { rule: PlayRule; detailed?: boolean }) {
+export function RuleRow({ rule, settings, onSettingsChange, ...row }: SettingsProps & Omit<RowProps, 'label' | 'help'> & { rule: PlayRule }) {
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onSettingsChange({ ...settings, [key]: value });
-  const help = (line: string, more: string) => (detailed ? `${line} ${more}` : line);
   switch (rule) {
     case 'placement':
       return (
@@ -105,10 +103,7 @@ export function RuleRow({ rule, settings, onSettingsChange, detailed = false, ..
           value={settings.fever}
           options={(Object.keys(FEVER_LABELS) as FeverMode[]).map((m) => [m, feverLabel(m, settings)])}
           onChange={(m) => set('fever', m)}
-          help={help(
-            `높은 판정으로 FEVER 게이지를 채우면 점수 배율이 붙습니다. 수동이면 게이지가 찼을 때 FEVER 키(${bindingLabel(playKeysOf(settings).fever)})로 켭니다.`,
-            '배율은 기본 점수와 따로 붙고, FEVER 키는 키 설정에서 바꿉니다.',
-          )}
+          help={`높은 판정으로 FEVER 게이지를 채우면 점수 배율이 붙습니다. 수동이면 게이지가 찼을 때 FEVER 키(${bindingLabel(playKeysOf(settings).fever)})로 켭니다.`}
         />
       );
     case 'pacemaker':
@@ -119,10 +114,7 @@ export function RuleRow({ rule, settings, onSettingsChange, detailed = false, ..
           value={settings.pacemaker}
           options={pacemakerChoices(settings.ruleset, settings.pacemaker).map((p): [Pacemaker, string] => [p, PACEMAKER_LABELS[p]])}
           onChange={(p) => set('pacemaker', p)}
-          help={help(
-            '플레이 중 점수판에 화면의 점수와 같은 단위로 목표와의 차이를 보여 줍니다.',
-            'EX-SCORE의 목표는 A·AA·AAA·MAX입니다. 내 최고 기록은 그 판의 리플레이를 노트마다 따라가고, 리플레이가 없으면 정밀 %에서만 고르게 비교하며 다른 점수 규칙에서는 —로 둡니다.',
-          )}
+          help="플레이 중 점수판에 목표 점수와의 차이를 보여 줍니다. '내 최고 기록'은 그 판의 리플레이를 노트마다 따라가며 비교합니다."
         />
       );
     case 'judgement':
@@ -144,10 +136,7 @@ export function RuleRow({ rule, settings, onSettingsChange, detailed = false, ..
           value={settings.ruleset}
           options={rulesetIds.map((id) => [id, rulesetConfigs[id].label])}
           onChange={(id) => set('ruleset', id)}
-          help={help(
-            '판정을 묶고 점수를 세는 방식입니다. EX-SCORE에서는 BAD에도 콤보가 끊깁니다.',
-            '정밀 %는 DJMAX RESPECT V, 등급형은 EZ2ON REBOOT : R, EX-SCORE는 BMS(beatoraja · LR2)식입니다.',
-          )}
+          help="판정을 묶고 점수를 세는 방식입니다. EX-SCORE에서는 BAD에도 콤보가 끊깁니다."
         />
       );
   }
@@ -178,7 +167,7 @@ function PracticeRangeRow({ chart, practice, onChange, onHelp }: { chart: Server
     const next = stepRange(points, [practice.startMs, practice.endMs], dir, resize);
     if (next) onChange({ ...practice, startMs: next[0], endMs: next[1] });
   };
-  const help = '←→ 구간을 한 마디씩 옮기고, Shift+←→ 한 마디씩 늘이거나 줄입니다. 구간 하나를 통째로 고르려면 곡 정보·도구의 채보에서 고릅니다.';
+  const help = '←→ 구간을 한 마디씩 옮기고, Shift+←→ 한 마디씩 늘이거나 줄입니다. 구간 하나를 통째로 고르려면 곡 정보(I)의 채보에서 고릅니다.';
   const text = `${pointText(practice.startMs)} – ${pointText(practice.endMs)}`;
   const arrow = (dir: 1 | -1) => ({
     onMouseDown: (e: ReactMouseEvent) => e.preventDefault(),

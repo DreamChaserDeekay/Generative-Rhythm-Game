@@ -295,7 +295,7 @@ Mapperatorinator의 가중치(`OliBomby/Mapperatorinator-v32`)는 카드에 `lic
 
 ### (a) PC에서 (Windows, RTX 2060 6GB)
 
-앱의 AI 채보가 설치되어 있어야 한다(설정 → 고급 → AI 채보 → 설치). 학습은 그 실행 환경의 Python으로 돈다. 스크립트 둘은 저장소의 `scripts/lora/`에 있고 따로 받아 아무 폴더에나 두면 된다(다른 파일이 필요 없다). 아래는 PowerShell이고 8K의 예다.
+앱의 AI 채보가 설치되어 있어야 한다(설정 → 채보 생성 → 설치). 학습은 그 실행 환경의 Python으로 돈다. 스크립트 둘은 저장소의 `scripts/lora/`에 있고 따로 받아 아무 폴더에나 두면 된다(다른 파일이 필요 없다). 아래는 PowerShell이고 8K의 예다.
 
 ```powershell
 $rt = "$env:LOCALAPPDATA\Generative Rhythm\mapper"
