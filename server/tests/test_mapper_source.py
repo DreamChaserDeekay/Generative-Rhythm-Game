@@ -333,7 +333,7 @@ def test_a_development_checkout_runs_in_place_and_its_changes_are_other_charts(t
     (checkout / ".git").mkdir()
     (checkout / ".git" / "HEAD").write_text("ref", encoding="utf-8")
     monkeypatch.setenv("GRG_MAPPER_SRC", str(checkout))
-    monkeypatch.setattr(rt, "DEV_FINGERPRINT_TTL", 0.0)
+    monkeypatch.setattr(rt, "DEV_FINGERPRINT_TTL", -1.0)  # read again even within one clock tick
     runtime = _runtime_with(tmp_path / "home", rt.ORIGINAL_COMMIT)
     assert runtime.worker_src == checkout
     assert runtime.ensure_source() is False  # the checkout is used as it is, never copied
@@ -356,7 +356,7 @@ def test_the_service_starts_the_worker_again_when_the_development_checkout_chang
     checkout.mkdir()
     (checkout / "inference.py").write_text("A = 1\n", encoding="utf-8")
     monkeypatch.setenv("GRG_MAPPER_SRC", str(checkout))
-    monkeypatch.setattr(rt, "DEV_FINGERPRINT_TTL", 0.0)
+    monkeypatch.setattr(rt, "DEV_FINGERPRINT_TTL", -1.0)  # read again even within one clock tick
     runtime = _runtime_with(tmp_path / "home", rt.ORIGINAL_COMMIT)
     started: list[list[str]] = []
 
