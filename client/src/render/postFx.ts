@@ -925,8 +925,8 @@ export class PostPipeline {
 
   /**
    * Step 2: Extracts strict HDR (>1.0) backdrop light into Dual-Kawase bloom and presents the bloomed
-   * backdrop directly onto the screen BEHIND the 3D track (so opaque lane floors naturally occlude
-   * backdrop god-rays & bloom, keeping falling notes razor-sharp even during peak drops).
+   * backdrop directly onto the screen BEHIND the 3D track (whose floor lets only a share of it through, and
+   * less of a flash: lightBlend.clearShare, keeping falling notes razor-sharp even during peak drops).
    */
   presentBackdrop(renderer: THREE.WebGLRenderer, params: PostFrameParams): void {
     if (!this.backdropTarget) return;

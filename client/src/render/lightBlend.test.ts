@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { FLARE_FRAGMENT, PILLAR_FRAGMENT, SHOCKWAVE_FRAGMENT } from './hitVfx';
 import { JUDGE_RIPPLE_FRAGMENT } from './judgeRippleFx';
 import { KEY_BEAM_FRAGMENT } from './keyBeamFx';
-import { haloMaterial, LIGHT_COVER, LIGHT_OVER, SCREEN_LIGHT_GLSL } from './lightBlend';
+import { clearShare, clearTo, haloMaterial, LIGHT_COVER, LIGHT_OVER, SCREEN_LIGHT_GLSL } from './lightBlend';
 import { LANE_COLORS, laneLight } from './palette';
 
 /** What a pixel shows after lights at full brightness, each the colour given, laid one on another as LIGHT_OVER lays them. */
@@ -55,5 +55,39 @@ describe('lights laid over each other', () => {
     expect(shader.fragmentShader).toContain('gl_FragColor.rgb *= gl_FragColor.a;');
     expect(material.blendDst).toBe(THREE.OneMinusSrcAlphaFactor);
     material.dispose();
+  });
+});
+
+describe('the stage showing through a surface', () => {
+  /** What the screen holds after the surface (its colour, opaque) is drawn over what is behind: premultiplied colour and coverage. */
+  const drawn = (material: THREE.Material, own: number, behind: number, covered: number) => {
+    const share = material.blendAlpha;
+    const factor = (f: number | null) => ({ [THREE.OneFactor]: 1, [THREE.ConstantAlphaFactor]: share, [THREE.OneMinusConstantAlphaFactor]: 1 - share })[f as number]!;
+    return {
+      light: Math.min(1, own * factor(material.blendSrc) + behind * factor(material.blendDst)),
+      alpha: factor(material.blendSrcAlpha) + covered * factor(material.blendDstAlpha),
+    };
+  };
+
+  it('keeps the surface’s own colours whole, and lightens it by no more than the share however light the stage is', () => {
+    const material = clearTo(new THREE.MeshBasicMaterial(), 0.35);
+    expect(material.blending).toBe(THREE.CustomBlending);
+    expect(drawn(material, 0.2, 0, 1).light).toBeCloseTo(0.2, 6);
+    expect(drawn(material, 0.2, 1, 1).light).toBeCloseTo(0.55, 6);
+    // over the HDR stage the canvas stays opaque; over a clear one, the page behind it shows through by the same share
+    expect(drawn(material, 0.2, 0.5, 1).alpha).toBeCloseTo(1, 6);
+    expect(1 - drawn(material, 0.2, 0, 0).alpha).toBeCloseTo(0.35, 6);
+    material.dispose();
+  });
+
+  it('holds a flash of the stage back: the light that comes through stays about what it was', () => {
+    // (the flash as the stage adds it, on a picture of middling light, both as the screen shows them)
+    const shown = (linear: number) => Math.min(1, 1.055 * linear ** (1 / 2.4) - 0.055);
+    const through = (flash: number) => clearShare(0.35, flash) * shown(0.1 + 1.15 * flash);
+    expect(clearShare(0.35, 0)).toBe(0.35);
+    for (const flash of [0.1, 0.2, 0.3, 0.45, 0.55, 0.7]) {
+      expect(through(flash), String(flash)).toBeLessThan(through(0) + 0.05);
+      expect(through(flash), String(flash)).toBeGreaterThan(through(0) - 0.05);
+    }
   });
 });

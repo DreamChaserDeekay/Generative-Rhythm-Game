@@ -53,6 +53,35 @@ vec4 lightOut(vec3 lit, float srgb) {
 }
 `;
 
+/**
+ * Lets `share` of what is drawn behind show through a surface that keeps its own colours whole: the light behind is
+ * added to them, so what the surface shows is as clear as on an opaque one, and no picture behind, however light,
+ * makes it lighter by more than the share. (Over a transparent canvas, the page's own video or picture shows through
+ * it alike.) The share is the material's `blendAlpha`, and may change from frame to frame, but not be 0: three.js
+ * does not hand the graphics card a 0 after another blending, and the share before would stay.
+ */
+export function clearTo<M extends THREE.Material>(material: M, share: number): M {
+  material.transparent = true;
+  material.blending = THREE.CustomBlending;
+  material.blendSrc = THREE.OneFactor;
+  material.blendDst = THREE.ConstantAlphaFactor;
+  material.blendSrcAlpha = THREE.OneMinusConstantAlphaFactor;
+  material.blendDstAlpha = THREE.ConstantAlphaFactor;
+  material.blendAlpha = share;
+  return material;
+}
+
+/** How far a flash of the stage is kept back from what shows through (clearShare). */
+const FLASH_HELD = 5;
+
+/**
+ * The share of the stage that shows through while a flash of it lasts (`flash` 0–1): less the brighter it is, so that
+ * the light coming through stays about what it was, and a drop lights the stage behind the notes and not the lanes under them.
+ */
+export function clearShare(share: number, flash: number): number {
+  return share / (1 + FLASH_HELD * Math.max(0, flash));
+}
+
 /** A plain picture of light (a halo) for the bloom's buffer, laid there as `lightOut` lays an emitter. */
 export function haloMaterial(params: THREE.MeshBasicMaterialParameters): THREE.MeshBasicMaterial {
   const material = new THREE.MeshBasicMaterial({ ...params, ...LIGHT_OVER });

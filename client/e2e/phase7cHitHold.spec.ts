@@ -88,6 +88,9 @@ test('Phase 7C GPU probe: all 13 upgraded skin hit/hold FX, 3D Hold Vortex & Hel
       out.width = W;
       out.height = H;
       const g = out.getContext('2d')!;
+      // on the page's dark, as it is seen: the floor and the deck let what is behind the canvas through
+      g.fillStyle = '#04060d';
+      g.fillRect(0, 0, W, H);
       g.drawImage(canvas, 0, 0, W, H);
       return { data: g.getImageData(0, 0, W, H).data, png: out.toDataURL('image/png') };
     };

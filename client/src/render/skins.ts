@@ -9,7 +9,6 @@ export interface SkinColors {
   trackNear: string;
   trackFar: string;
   fog: string;
-  divider: string;
   bar: string;
   cover: string;
   coverEdge: string;
@@ -137,8 +136,7 @@ export const BASE_SKIN: Skin = {
     trackNear: NEAR,
     trackFar: FAR,
     fog: FAR,
-    // the lane dividers white at 10 % over the track; a bar line a third white, so it stands out from them
-    divider: over('#ffffff', 0.1, NEAR),
+    // a third white, so it stands out from the lane dividers (white at a tenth: TrackRenderer DIVIDER_LIGHT)
     bar: over('#ffffff', 0.35, NEAR),
     cover: over('#000000', 0.3, FAR),
     coverEdge: '#37e2ff',
