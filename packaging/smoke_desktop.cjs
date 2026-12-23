@@ -209,6 +209,8 @@ const MODE_RUNS = [
       await win.getByTestId('song-info').waitFor({ state: 'detached', timeout: 10000 });
       await win.keyboard.press('Shift+Enter');
       await win.getByTestId('play-screen').waitFor({ timeout: 30000 });
+      // (its track is made ready behind the loading card first, which takes longer where a runner draws in software)
+      await win.getByTestId('play-loading').waitFor({ state: 'detached', timeout: 90000 });
       await win.waitForTimeout(7000);
       await win.screenshot({ path: path.join(outDir, '3-play.png') });
     } catch (e) {

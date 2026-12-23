@@ -23,13 +23,23 @@ test('the start card gives way into the track once the play has started (the pla
   const errors = trackErrors(page);
   await page.addInitScript(() => localStorage.setItem('grg.settings.v1', JSON.stringify({ lastKeyMode: '4K' })));
   await page.goto('/');
+  // the card stays a moment over the play as it goes, shorter than a look at the page from here may take after
+  // a long loading: what it was then is written down on the page
+  await page.evaluate(() => {
+    const watch = new MutationObserver(() => {
+      const card = document.querySelector('[data-testid="play-loading-leaving"]');
+      const into = card?.querySelector('.loading-jacket')?.getAttribute('data-into');
+      if (!card || !into) return;
+      watch.disconnect();
+      (window as unknown as { __leaving: unknown }).__leaving = { inert: card.getAttribute('inert'), into, loading: document.querySelector('[data-testid="play-loading"]') !== null };
+    });
+    watch.observe(document.body, { childList: true, subtree: true, attributes: true });
+  });
   await tool(page, 'sync-auto');
-  // the card stays a moment over the play as it goes: no longer "loading", and nothing of it takes a click
-  await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 60_000 });
-  await expect(page.getByTestId('play-loading-leaving')).toHaveAttribute('inert', '');
-  // the sync test has no jacket on its song plate: the card's jacket flies toward the far end of the track instead, up the screen and small
-  // (where it goes is left on it: the flight may be over before this reads it)
-  await expect(page.locator('[data-testid="play-loading-leaving"] .loading-jacket')).toHaveAttribute('data-into', /^translate\(-?[\d.]+px, -[\d.]+px\) scale\(0\.06\)$/);
+  const leaving = await page.waitForFunction(() => (window as unknown as { __leaving?: unknown }).__leaving, null, { timeout: 60_000 });
+  // no longer "loading", and nothing of it takes a click; the sync test has no jacket on its song plate: the card's
+  // jacket flies toward the far end of the track instead, up the screen and small
+  expect(await leaving.jsonValue()).toEqual({ inert: '', into: expect.stringMatching(/^translate\(-?[\d.]+px, -[\d.]+px\) scale\(0\.06\)$/), loading: false });
   // gone soon after (0.7 s; software rendering here runs its frames late)
   await expect(page.getByTestId('play-loading-leaving')).toHaveCount(0, { timeout: 3000 });
 

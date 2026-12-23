@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LIGHT_OVER, SCREEN_LIGHT_GLSL } from './lightBlend';
 import type { VfxTextureSet } from './vfxTextures';
 
 /**
@@ -46,13 +47,7 @@ uniform float uClipNearZ;
 
 out vec4 outColor;
 
-vec3 linearToSrgb(vec3 c) {
-  c = clamp(c, 0.0, 1.0);
-  vec3 lo = c * 12.92;
-  vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
-  return mix(lo, hi, step(vec3(0.0031308), c));
-}
-
+${SCREEN_LIGHT_GLSL}
 void main() {
   // Enforce SUDDEN+ (far) and HIDDEN+ (near) clipping planes identically to MeshBasicMaterial
   if (vWorldZ < uClipFarZ || vWorldZ > uClipNearZ) discard;
@@ -82,16 +77,15 @@ void main() {
   float scanline = uReducedFlash > 0.5 ? 1.0 : (0.91 + 0.09 * sin(dist * 72.0 - uTime * 22.0 + uLaneSeed * 6.28));
 
   float structure = (bodyFill + centerCore * energyTex + edgeRail * (0.95 + 0.45 * noise.g)) * lengthEnv * scanline;
-  float intensity = (structure + baseIgnition * 0.92) * uLevel;
+  float intensity = (structure * 1.12 + baseIgnition * 0.92) * uLevel;
   // Keep the contact point and edge filaments, leave the next note a dark floor.
   intensity *= mix(0.072 + 0.31 * smoothstep(0.18, 0.27, dist), 0.58, smoothstep(0.87, 0.99, cx))
              + 0.30 * exp(-dist * 80.0);
   if (intensity <= 0.004) discard;
 
-  float hot = clamp((baseIgnition * 0.72 + edgeRail * 0.28 * (1.0 - dist)) * (1.0 - 0.4 * uReducedFlash), 0.0, 0.85);
+  float hot = clamp((baseIgnition * 0.45 + edgeRail * 0.20 * (1.0 - dist)) * (1.0 - 0.4 * uReducedFlash), 0.0, 0.5);
   vec3 col = mix(uColor, vec3(1.0), hot);
-  vec3 srgb = linearToSrgb(col * intensity);
-  outColor = vec4(srgb, clamp(max(srgb.r, max(srgb.g, srgb.b)), 0.0, 1.0));
+  outColor = lightOut(col * intensity, 1.0);
 }`;
 
 export interface KeyBeamMaterialUniforms {
@@ -133,7 +127,7 @@ export function createKeyBeamMaterial(
     fragmentShader: KEY_BEAM_FRAGMENT,
     uniforms,
     transparent: true,
-    blending: THREE.AdditiveBlending,
+    ...LIGHT_OVER,
     depthWrite: false,
     toneMapped: false,
   });

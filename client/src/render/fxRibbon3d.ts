@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { FxKind, FxVisual } from '../audio/fxRack';
+import { LIGHT_OVER, SCREEN_LIGHT_GLSL } from './lightBlend';
 import type { FxQuality } from './postFx';
 import type { VfxTextureSet } from './vfxTextures';
 
@@ -102,7 +103,7 @@ uniform float uGain;
 uniform float uOutputSrgb;
 
 out vec4 outColor;
-${LINEAR_TO_SRGB_GLSL}
+${SCREEN_LIGHT_GLSL}
 
 void main() {
   if (uEnergy <= 0.004) discard;
@@ -173,12 +174,7 @@ void main() {
 
   col = mix(col, vec3(1.0), clamp(coreLine * 0.32 * uEnergy, 0.0, 0.42));
   vec3 lit = col * (shape * uGain);
-  if (uOutputSrgb > 0.5) {
-    vec3 s = linearToSrgb(lit);
-    outColor = vec4(s, clamp(max(s.r, max(s.g, s.b)), 0.0, 1.0));
-  } else {
-    outColor = vec4(lit, 1.0);
-  }
+  outColor = lightOut(lit, uOutputSrgb);
 }`;
 
 export const FX_ARC_FRAGMENT = `precision highp float;
@@ -450,14 +446,15 @@ export class FxRibbon3D {
     scene.add(this.sceneGroup);
     bloomScene.add(this.bloomGroup);
 
-    const makeAdditive = (vertexShader: string, fragmentShader: string, uniforms: Record<string, THREE.IUniform>) =>
+    // (`over`: the ribbons', which lie on the rails' light and keep their own colour there)
+    const makeAdditive = (vertexShader: string, fragmentShader: string, uniforms: Record<string, THREE.IUniform>, over = false) =>
       new THREE.RawShaderMaterial({
         glslVersion: THREE.GLSL3,
         vertexShader,
         fragmentShader,
         uniforms,
         transparent: true,
-        blending: THREE.AdditiveBlending,
+        ...(over ? LIGHT_OVER : { blending: THREE.AdditiveBlending }),
         depthTest: false,
         depthWrite: false,
         side: THREE.DoubleSide,
@@ -481,8 +478,8 @@ export class FxRibbon3D {
         uGain: { value: srgb > 0.5 ? 0.72 : 0.45 },
         uOutputSrgb: { value: srgb },
       });
-      const sceneMat = makeAdditive(FX_RIBBON_VERTEX, FX_RIBBON_FRAGMENT, baseUniforms(1));
-      const bloomMat = makeAdditive(FX_RIBBON_VERTEX, FX_RIBBON_FRAGMENT, baseUniforms(0));
+      const sceneMat = makeAdditive(FX_RIBBON_VERTEX, FX_RIBBON_FRAGMENT, baseUniforms(1), true);
+      const bloomMat = makeAdditive(FX_RIBBON_VERTEX, FX_RIBBON_FRAGMENT, baseUniforms(0), true);
       const sceneMesh = new THREE.Mesh(geo, sceneMat);
       sceneMesh.renderOrder = 0.6;
       const bloomMesh = new THREE.Mesh(geo, bloomMat);

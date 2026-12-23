@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LIGHT_COVER, LIGHT_OVER } from './lightBlend';
 import {
   noteShaderFragmentDecl,
   noteShaderFragmentSnippet,
@@ -43,7 +44,8 @@ export function paintTexture(w: number, h: number, paint: Paint): PaintTexture {
 
 /**
  * Puts the material's colour into a tint picture (see Paint); vertex colours still shade it after.
- * Red 0 is `base` (black unless given); `gain` brightens the result like CSS `filter: brightness()`.
+ * Red 0 is `base` (black unless given); `gain` brightens the result, its darks more than its lights: a pale
+ * note's picture still shows in it (multiplied, the whole of it was white).
  * The mixing is done in sRGB, as the mockups' CSS mixes: 18 % of a colour in linear light would
  * show at about twice that.
  */
@@ -77,7 +79,8 @@ export function tintMaterial(
         vec2 tintAmount = tintTexel.rg / max( tintTexel.a, 1e-4 );
         vec3 tintFrom = sRGBTransferOETF( vec4( tintBase, 1.0 ) ).rgb;
         vec3 tintTo = sRGBTransferOETF( vec4( diffuseColor.rgb, 1.0 ) ).rgb;
-        vec3 tinted = min( mix( mix( tintFrom, tintTo, tintAmount.x ), vec3( 1.0 ), tintAmount.y ) * tintGain, vec3( 1.0 ) );
+        vec3 tinted = mix( mix( tintFrom, tintTo, tintAmount.x ), vec3( 1.0 ), tintAmount.y );
+        tinted *= tintGain / ( 1.0 + ( tintGain - 1.0 ) * tinted );
         ${fFx}
         diffuseColor.rgb = sRGBTransferEOTF( vec4( tinted, 1.0 ) ).rgb;
         diffuseColor.a *= tintTexel.a;
@@ -88,37 +91,34 @@ export function tintMaterial(
   return material;
 }
 
-/** Two frames of a flipbook mixed in one quad (lightMaterial): the UV step from the frame shown to the next, and how much of the next shows. */
+/**
+ * Two frames of a flipbook mixed in one quad (lightMaterial): the UV step from the frame shown to the next, how much
+ * of the next shows, and how white its brightest light is (1 white, 0 in the material's colour as the rest).
+ */
 export interface FrameBlend {
   step: THREE.Vector2;
   mix: { value: number };
+  hot: { value: number };
 }
 
 /**
  * A flipbook of light on black, in the material's colour, as the sheets drew the crystal set's
  * flipbooks: the light takes the colour and its brightest core (from `core` up) stays white.
- * The light is added to what is behind it, and the canvas is made only as opaque as the light is
- * bright: its black (the whole picture is opaque) would otherwise hide a background video or the
- * visualizer behind the see-through canvas around the gear.
+ * The light is laid over what is behind it by as much as it is bright (LIGHT_OVER: where lights meet they
+ * keep their colour), and the canvas is made only as opaque: the picture's black (the whole of it is opaque)
+ * would otherwise hide a background video or the visualizer behind the see-through canvas around the gear.
  * With `blend` the frame the texture shows is mixed with the one `blend.step` from it, `blend.mix` of
  * the way (as the sheets' frames are drawn: in sRGB), so a sheet of fewer frames a second than the
- * screen shows moves on every one of them.
+ * screen shows moves on every one of them, and its core is as white as `blend.hot` says.
  */
 export function lightMaterial(params: THREE.MeshBasicMaterialParameters, core: number, blend?: FrameBlend): THREE.MeshBasicMaterial {
-  const material = new THREE.MeshBasicMaterial({
-    ...params,
-    blending: THREE.CustomBlending,
-    blendEquation: THREE.AddEquation,
-    blendSrc: THREE.OneFactor,
-    blendDst: THREE.OneFactor,
-    blendSrcAlpha: THREE.OneFactor,
-    blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
-  });
+  const material = new THREE.MeshBasicMaterial({ ...params, ...LIGHT_OVER });
   material.onBeforeCompile = (shader) => {
     if (blend) {
       shader.uniforms.frameStep = { value: blend.step };
       shader.uniforms.frameMix = blend.mix;
-      shader.fragmentShader = `uniform vec2 frameStep;\nuniform float frameMix;\n${shader.fragmentShader}`;
+      shader.uniforms.lightHot = blend.hot;
+      shader.fragmentShader = `uniform vec2 frameStep;\nuniform float frameMix;\nuniform float lightHot;\n${shader.fragmentShader}`;
     }
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
@@ -132,12 +132,11 @@ export function lightMaterial(params: THREE.MeshBasicMaterialParameters, core: n
         lightTexel.a = mix( lightTexel.a, lightNext.a, frameMix );`
             : ''
         }
-        float lightCore = smoothstep( ${core.toFixed(3)}, 1.0, max( light.r, max( light.g, light.b ) ) );
+        float lightCore = smoothstep( ${core.toFixed(3)}, 1.0, max( light.r, max( light.g, light.b ) ) )${blend ? ' * lightHot' : ''};
         vec3 lit = mix( sRGBTransferOETF( vec4( diffuseColor.rgb, 1.0 ) ).rgb, vec3( 1.0 ), lightCore ) * light;
-        // premultiplied: the colour as much as it shows, the alpha as bright as the light
-        float lightAlpha = diffuseColor.a * lightTexel.a;
-        diffuseColor.rgb = sRGBTransferEOTF( vec4( lit, 1.0 ) ).rgb * lightAlpha;
-        diffuseColor.a = min( 1.0, max( lit.r, max( lit.g, lit.b ) ) * lightAlpha );
+        // premultiplied: the colour as much as it shows, the alpha as bright as it shows (as much of it as LIGHT_COVER)
+        diffuseColor.rgb = sRGBTransferEOTF( vec4( lit, 1.0 ) ).rgb * ( diffuseColor.a * lightTexel.a );
+        diffuseColor.a = ${LIGHT_COVER.toFixed(2)} * sRGBTransferOETF( vec4( vec3( max( diffuseColor.r, max( diffuseColor.g, diffuseColor.b ) ) ), 1.0 ) ).r;
       #endif`,
     );
   };
@@ -1596,10 +1595,10 @@ export const SIDE_PICTURES: Record<Exclude<SidePart, 'tap'>, Paint> = {
     g.fillStyle = ink(1, 0.1);
     g.fillRect(0, 0, w, h);
   },
-  // light across the half: a white-hot core on the judge line (SIDE_FLASH_LINE down) in a bright bar,
-  // and rays of light rising from it a short way up the track, brighter and longer in some places
-  // than others, fading out as they rise; under the line, over the gear, a short glow; the half's
-  // ends fade
+  // light across the half in the side lane's colour: a pale core on the judge line (SIDE_FLASH_LINE down) in a bright
+  // bar (half the track wide: white, it would be a white bar over the keys' own hits), and rays of light rising from
+  // it a short way up the track, brighter and longer in some places than others, fading out as they rise; under the
+  // line, over the gear, a short glow; the half's ends fade
   flash: (g, w, h) => {
     const image = g.createImageData(w, h);
     const fade = w * 0.04;
@@ -1624,7 +1623,7 @@ export const SIDE_PICTURES: Record<Exclude<SidePart, 'tap'>, Paint> = {
         const rise = d < 0 ? 0.62 * rays[x] * Math.exp(d * (2.6 + 2.4 * (1 - rays[x]))) : 0;
         const i = (y * w + x) * 4;
         image.data[i] = 255;
-        image.data[i + 1] = Math.round(255 * Math.min(1, 0.55 * bar + 0.45 * core + 0.3 * rise));
+        image.data[i + 1] = Math.round(255 * Math.min(1, 0.12 * bar + 0.4 * core + 0.06 * rise));
         image.data[i + 3] = Math.round(255 * Math.min(1, bar + rise + below) * Math.min(1, (x + 0.5) / fade, (w - x - 0.5) / fade));
       }
     }

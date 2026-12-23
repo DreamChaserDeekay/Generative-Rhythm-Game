@@ -202,7 +202,8 @@ test('Phase 2 same-lane oncoming note WCAG contrast (>= 4.5:1 @40ms, >= 7.0:1 @6
     const base = coverRows.find((r) => r.hidden === 0 && r.sudden === 0 && r.after === after)!;
     const h20 = coverRows.find((r) => r.hidden === 0.2 && r.sudden === 0 && r.after === after)!;
     const s30 = coverRows.find((r) => r.hidden === 0 && r.sudden === 0.3 && r.after === after)!;
-    expect(base.liftedBelow, `base @${after}ms`).toBeGreaterThan(15_000);
+    // (enough of the hits to compare; the line under them turns their colour, and is no brighter for it)
+    expect(base.liftedBelow, `base @${after}ms`).toBeGreaterThan(10_000);
     expect(
       h20.liftedBelow,
       `HIDDEN+ 20% @${after}ms liftedBelow=${h20.liftedBelow} vs base=${base.liftedBelow}`,

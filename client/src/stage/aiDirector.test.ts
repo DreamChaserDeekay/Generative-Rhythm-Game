@@ -6,6 +6,7 @@ import {
   STAGE_MOODS,
   STAGE_SCRIPT_VERSION,
   fallbackStageScript,
+  lightFromCover,
   restStageDirective,
   sampleStageScript,
   sanitizeStageScript,
@@ -116,5 +117,14 @@ describe('Phase 3 AI Stage Director schema, offline fallback & WCAG safety sanit
     expect(out.spotlightMood).toBe('rave');
     expect(out.laserIntensity).toBeGreaterThanOrEqual(0.78);
     expect(out.laserIntensity).toBeGreaterThan(introLaser);
+  });
+
+  it('takes the light’s colours from the cover and nothing else, with no turn of its own', () => {
+    const script = fallbackStageScript('song-abc', sampleChart);
+    const out = sampleStageScript(script, 40, 'peak', restStageDirective());
+    out.hueShift = 12;
+    const before = { ...out };
+    expect(lightFromCover(out, { primary: 0xff7a1a, secondary: 0xffa01a, accent: 0x3ce0d8 })).toBe(out);
+    expect(out).toEqual({ ...before, primaryHex: 0xff7a1a, secondaryHex: 0xffa01a, accentHex: 0x3ce0d8, hueShift: 0 });
   });
 });

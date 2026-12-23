@@ -54,6 +54,7 @@ import { StageDirector } from '../stage/director';
 import { materialOf, materials } from '../stage/jacketForm';
 import {
   fallbackStageScript,
+  lightFromCover,
   restStageDirective,
   sampleStageScript,
   sanitizeStageScript,
@@ -61,7 +62,7 @@ import {
   type StageScript,
 } from '../stage/aiDirector';
 import { StageLayers, type StageRoots } from '../stage/layers';
-import { cssColor, jacketPalette, type Palette } from '../stage/palette';
+import { cssColor, jacketPalette, stageLight, type Palette, type StageLight } from '../stage/palette';
 import { seedOf } from '../stage/show';
 import { HUD_UNIT, TrackRenderer, type PostStageFrame, type TrackFrame } from '../render/TrackRenderer';
 import { LONG_OF } from '../render/tintArt';
@@ -301,6 +302,8 @@ export class PlayController {
   private disposed = false;
   /** Song main palette RGB (0..1) passed to the GPU post-processing wash pass. */
   private readonly washColor: [number, number, number] = [0.22, 0.89, 1];
+  /** The light round the track in the cover's colours; `seeded`: the cover has none, they are from the song's number. */
+  private songLight: (StageLight & { seeded: boolean }) | null = null;
   /** Preallocated frame payload for TrackRenderer's unified HDR post-processing pass. */
   private readonly postFrame: PostStageFrame = { state: null, washColor: [0.22, 0.89, 1], moving: false };
   /**
@@ -421,6 +424,8 @@ export class PlayController {
   /** What the last loop of a looped practice came to (leaving shows it). */
   private lastLoop: PlayOutcome | null = null;
   private raf = 0;
+  /** The start's lane light on its way (settled without it too): the play waits for it (prepare). */
+  private readonly laneLight: Promise<void>;
   /** The renderer's hudVersion the HUD was last laid for. */
   private hudVersion = -1;
   private readonly resizeObserver: ResizeObserver;
@@ -585,7 +590,7 @@ export class PlayController {
     }
     setup.canvas.dataset.stageFx = this.director ? settings.stageFx : 'off';
     // The start's lane light picture (TRACK CRASH shatter is rendered exclusively by Phase 5 CinematicFx3D)
-    void loadEndArt().then((art) => {
+    this.laneLight = loadEndArt().then((art) => {
       if (!art) return;
       this.renderer.setLaneLight(art.lane);
     });
@@ -646,6 +651,7 @@ export class PlayController {
         this.washColor[0] = p.main[0];
         this.washColor[1] = p.main[1];
         this.washColor[2] = p.main[2];
+        this.songLight = { ...stageLight(p), seeded: p.seeded === true };
         this.layers?.setColors({ main: cssColor(p.main), accent: cssColor(p.accent) });
       };
       const video = settings.bga && Boolean(request.background?.bgaUrl || request.background?.bgaYoutube);
@@ -672,16 +678,34 @@ export class PlayController {
       setup.bgRoot.dataset.stage = 'off';
     }
     setup.canvas.dataset.stageBackdrop = integratedBackdrop ? 'on' : 'off';
-    // the practice's rate and stretch (and its loop, see beginEnding) show for a moment
-    if (this.practice) this.hud.showToast(this.practiceLabel() ?? '', performance.now());
 
     this.resizeObserver = new ResizeObserver(() => this.layout());
     this.resizeObserver.observe(setup.canvas);
+    this.rebuildScroll();
+    this.layout();
+  }
+
+  /**
+   * The track and the HUD with every picture and program of theirs made ready on the graphics card (TrackRenderer
+   * and Hud, prepare), still behind the loading card: to be waited for before the start, so that the song does not
+   * run on while the picture stands still.
+   */
+  async prepare(): Promise<void> {
+    await this.renderer.prepare([this.laneLight]);
+    if (this.disposed) return;
+    const from = performance.now();
+    await this.hud.prepare(this.renderer.geometry.lanes);
+    if (!this.disposed) this.setup.canvas.dataset.prepared += ` hud=${Math.round(performance.now() - from)}`;
+  }
+
+  /** The play begins: the song's clock runs from here, and the keys are the play's. */
+  start(): void {
+    if (this.disposed) return;
+    // the practice's rate and stretch (and its loop, see beginEnding) show for a moment
+    if (this.practice) this.hud.showToast(this.practiceLabel() ?? '', performance.now());
     window.addEventListener('keydown', this.onControlKey);
     window.addEventListener('blur', this.onLeave);
     document.addEventListener('visibilitychange', this.onLeave);
-    this.rebuildScroll();
-    this.layout();
     this.begin();
     this.raf = requestAnimationFrame(this.frame);
     this.pauseIfAway();
@@ -769,6 +793,7 @@ export class PlayController {
     delete this.setup.canvas.dataset.backdropPx;
     delete this.setup.canvas.dataset.fx;
     delete this.setup.canvas.dataset.fxVisual;
+    delete this.setup.canvas.dataset.prepared;
     this.fx?.dispose();
     this.engine.setInsert(null);
     delete this.setup.bgRoot.dataset.stage;
@@ -1359,7 +1384,10 @@ export class PlayController {
         this.lastAudioPerfMs = perfNow;
         this.postFrame.audio = this.audioReactor.sample(stageMoving, audioDt);
         if (this.director && this.stageScript) {
-          this.postFrame.directive = sampleStageScript(this.stageScript, beatPosNow, this.director.sceneAt(showMsNow), this.stageDirective);
+          const directive = sampleStageScript(this.stageScript, beatPosNow, this.director.sceneAt(showMsNow), this.stageDirective);
+          // (a script written for the song keeps its own colours where the cover has none to give)
+          const light = this.songLight;
+          this.postFrame.directive = light && !(light.seeded && this.stageScript.source === 'gemini') ? lightFromCover(directive, light) : directive;
         } else {
           this.postFrame.directive = null;
         }

@@ -10,6 +10,7 @@ import {
   MISS_COLOR,
   PILLAR_FRAGMENT,
   SHOCKWAVE_FRAGMENT,
+  chordShare,
   classifyHitGrade,
   resolveInstrumentVoice,
 } from './hitVfx';
@@ -74,6 +75,28 @@ describe('Phase 2 judgement-grade visual classification & tier hierarchy', () =>
     expect(r).toBeGreaterThan(220);
     expect(r).toBeGreaterThan(g * 4);
     expect(r).toBeGreaterThan(b * 2);
+  });
+});
+
+describe('the light of hits struck together', () => {
+  it('is each a little less than one alone, and together more', () => {
+    expect(chordShare(1)).toBe(1);
+    for (let n = 1; n < 8; n++) {
+      expect(chordShare(n + 1)).toBeLessThan(chordShare(n));
+      expect((n + 1) * chordShare(n + 1)).toBeGreaterThan(n * chordShare(n));
+    }
+    // four at once: none of them so faint that its lane goes unseen
+    expect(chordShare(4)).toBeGreaterThan(0.5);
+  });
+
+  it('burns hotter the better the judgement; a miss never does', () => {
+    const { max100, max90, good, miss } = GRADE_VFX_PROFILES;
+    expect(max100.heat).toBe(1);
+    expect(max90.heat).toBeLessThan(max100.heat);
+    expect(good.heat).toBeLessThan(max90.heat);
+    expect(good.heat).toBeGreaterThan(0);
+    expect(miss.heat).toBe(0);
+    for (const fragment of [SHOCKWAVE_FRAGMENT, PILLAR_FRAGMENT, FLARE_FRAGMENT]) expect(fragment).toContain('hitHeat(uProgress)');
   });
 });
 

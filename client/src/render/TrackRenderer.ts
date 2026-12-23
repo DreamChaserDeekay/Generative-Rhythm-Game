@@ -6,7 +6,7 @@ import type { CameraPoseFx } from './cameraFx';
 import { PostPipeline, type FxQuality, type PostFrameParams } from './postFx';
 import { StageBackdropPass, type BackdropPassOptions } from './stageBackdropPass';
 import type { VisualProfile } from '../stage/visualProfile';
-import { HitVfxSystem, MISS_COLOR, type HitGrade, type InstrumentVoice } from './hitVfx';
+import { CHORD_WINDOW_MS, chordShare, GRADE_VFX_PROFILES, HitVfxSystem, MISS_COLOR, type HitGrade, type InstrumentVoice } from './hitVfx';
 import { HoldVfxSystem, type HoldVfxStats } from './holdVfx';
 import { JudgeRippleFx } from './judgeRippleFx';
 import { ImpactMask } from './impactMask';
@@ -37,11 +37,13 @@ import {
   type SideNotes,
   type TrackGeometry,
 } from './layout';
-import { FEVER_COLORS } from './palette';
+import { FEVER_COLORS, laneLight } from './palette';
+import { haloMaterial } from './lightBlend';
+import { cardThrough, drawOnce, programsBuilt, settled, until } from './firstDraw';
 import { FrameWatch, notePart, reportError, type PlayPhase } from './frameWatch';
 import { activeTrail, setActiveTrail, Trail } from './trail';
 import { disposeSkinArt, flipbookBlendInto, flipbookOffsetInto, hitFrame, type Flipbook, type FlipbookBlend, type MediaEffects, type MediaTexture, type SkinArt } from './skinArt';
-import { burstPoses, holdPoses, LAYER_BURST_MS, LAYER_ROOM, layerMaterial, layerUniforms, setPoses, type LayerSpec, type LayerUniforms } from './layerFx';
+import { burstPoses, hitHeat, holdPoses, LAYER_BURST_MS, LAYER_ROOM, layerMaterial, layerUniforms, setPoses, type LayerSpec, type LayerUniforms } from './layerFx';
 import { hex, laneColorsFor, type Skin, type SkinStyle } from './skins';
 import { beatClock, DECK_PICTURE_PX, GEAR_LIGHTS, GearLightLayer, type BeatClock, type GearLightReactive } from './gearLights';
 import { artPartsOf, borderLookOf, ledSpritesOf, sideBarArtOf, gearArtOf, HIT_SLOTS, isArtHit, longPaintOf, NOTE_WIDTH, notePaintOf, platePaintOf, type StyleImages } from './styleArt';
@@ -84,9 +86,10 @@ const MISSED_COLOR = 0x4a5068;
 const WHITE = new THREE.Color(0xffffff);
 /** How far toward white a lane's colour goes on an effect sheet in colours of its own (see tinge). */
 const PLAIN_WHITE = 0.7;
-/** Long notes: a held one is lit like the sheets' `filter: brightness(1.22)`, a broken one dim. */
-const HOLD_BRIGHTNESS = { idle: 1, held: 1.22, missed: 1 } as const;
+/** Long notes: a held one is lit (tintMaterial's gain: about 1.22 times as bright in its middle tones), a broken one dim. */
+const HOLD_BRIGHTNESS = { idle: 1, held: 1.6, missed: 1 } as const;
 const HOLD_OPACITY = { idle: 1, held: 1, missed: 0.4 } as const;
+const HOLD_STATES = ['idle', 'held', 'missed'] as const;
 /**
  * How far the track (and the deck on it) extends below the judgement line, toward the camera: a
  * far, low camera (the plane one) shows a long way down it.
@@ -283,6 +286,8 @@ const TICK_FADE_MS = 90;
 const TICK_GAP_MS = 180;
 const TICK_SIZE = 0.72;
 const TICK_GAIN = 0.55;
+/** How white the middle of a held note's light is (of 1): its lane's colour shows for as long as it is held. */
+const HOLD_HOT = 0.5;
 /**
  * What tells the player a note was hit is what the first frame on the screen shows: a hit's flipbook
  * starts at its brightest (Flipbook.peak), is drawn PUNCH larger at once, back to its size over
@@ -297,9 +302,11 @@ const FLASH_MS = 100;
 const FLASH_DEPTH = 2.4;
 const FLASH_LINE = 0.78;
 const FLASH_GAIN = 0.9;
-/** The flash's picture at its brightest (of 1), and the light from which its material would draw it white: over that. */
+/** How much smaller a hit is as one of a chord, at none of its light (chordShare): neighbours keep off each other. */
+const CHORD_SHRINK = 0.35;
+/** The flash's picture at its brightest (of 1), and the light from which its material draws it white, as hot as the hit is (hitHeat). */
 const FLASH_PEAK = 0.8;
-const FLASH_CORE = 0.9;
+const FLASH_CORE = 0.4;
 /**
  * The light flowing down a held long note into the judge line (drawFlows), from the note's far end
  * (or the track's, where the note reaches past it): how fast it runs (track units a second), how long
@@ -308,6 +315,8 @@ const FLASH_CORE = 0.9;
 const FLOW_SPEED = 12;
 const FLOW_TILE = 3.2;
 const FLOW_WIDTH = 0.8;
+/** How bright its light is from which on it is white (lightMaterial). */
+const FLOW_CORE = 0.5;
 /** Rows of a flow's quad along the note: its light fades out toward its far end (vertex alpha). */
 const FLOW_ROWS = 8;
 /** Note pictures are drawn this many px deep. */
@@ -326,6 +335,9 @@ const DECK_PICTURE = 2;
  */
 const DECK_STEP = 16;
 const DECK_SETTLE_FRAMES = 20;
+/** A play waits no longer than this before it starts for the pictures still on their way, and for its programs to be built (prepare). */
+const PICTURES_WAIT_MS = 4000;
+const PROGRAMS_WAIT_MS = 15_000;
 /** How often the canvas is told what the renderer holds (tell). */
 const TELL_EVERY_MS = 1000;
 /** While a chart's camera move goes on, its pose is noted on the trail this often (trace). */
@@ -542,11 +554,17 @@ interface EffectQuad {
   /** Own copy of the sheet (sharing its image), so each quad shows its own frame. */
   texture: THREE.Texture;
   material: THREE.MeshBasicMaterial;
+  /** The colour of its light, which its glow is in: the material's is white over a picture in colours of its own. */
+  light: THREE.Color;
   start: number;
   lane: number;
   /** A burst's size and brightness, shares of a hit's (a held note's tick plays a smaller, fainter one). */
   size: number;
   gain: number;
+  /** Its share of a single hit's light, where it is one of a chord (chordShare). */
+  share: number;
+  /** How hot its judgement burns (hitHeat). */
+  heat: number;
   /** A burst that starts larger (a hit's: PUNCH), not a tick's. */
   punch: boolean;
   /** A flipbook's quad: its frame is mixed with the next (lightMaterial). */
@@ -897,6 +915,8 @@ export class TrackRenderer {
   private aspect = 16 / 9;
   /** Colour of each lane: the note colours picked, or the track's (laneColorsFor). */
   private laneColors: number[];
+  /** The colour of each lane's light (laneLight): its best hits' and its held notes'. */
+  private laneLights: number[] = [];
   /** Under the coloured lanes, their colour on the floor: recoloured with the lanes (setLaneColors). */
   private readonly floorTints: { lane: number; material: THREE.MeshBasicMaterial }[] = [];
   /** Materials of colours no lane has any more: let go after the next frame (see setLaneColors). */
@@ -937,7 +957,6 @@ export class TrackRenderer {
     washColor: [0.22, 0.89, 1],
     centerX: 0.5,
     centerY: 0.9,
-    opaqueBackdrop: false,
     reducedFlash: false,
     still: false,
     cssHeight: 720,
@@ -1169,6 +1188,9 @@ export class TrackRenderer {
   private laneLight: THREE.Texture | null = null;
   /** The last frame drew a start or an end: the next one without it puts the track back as it plays. */
   private staged = false;
+  /** The pictures on their way when the track was made (prepare waits for them), and whether the track was handed to the graphics card (warm). */
+  private readonly coming: Promise<unknown>[] = [];
+  private warmed = false;
   /** How far each lane has dropped away in this frame (a failed play's; null: none has): what is on a dropped lane is not drawn. */
   private gone: readonly number[] | null = null;
 
@@ -1225,6 +1247,7 @@ export class TrackRenderer {
     this.packedParts = (options.art?.packed ?? []).join(' ');
     this.artParts = [...artPartsOf(this.style, this.images), ...(this.flipbook ? ['hit'] : [])].join(' ');
     this.hitSheet = hit === 'none' || this.flipbook ? null : effectSheet(hit);
+    this.laneLights = this.lightsOf(this.laneColors);
     if (this.hitSheet) this.own(this.hitSheet.texture);
     const fit = (lanes: number) => (options.hitEffectSize === 'small' ? Math.min(1, SMALL_HIT_LANES / lanes) : options.hitEffectSize === 'large' ? LARGE_HIT : 1);
     const reach = this.hitSheet?.reach ?? 1;
@@ -1255,12 +1278,11 @@ export class TrackRenderer {
     });
     this.bloomStripTex = this.own(linearFadeTexture());
     this.bloomRadialPool = new MeshPool(this.bloomScene, () => {
-      const mat = new THREE.MeshBasicMaterial({
+      const mat = haloMaterial({
         map: this.glowTexture,
         color: 0xffffff,
         transparent: true,
         opacity: 1,
-        blending: THREE.AdditiveBlending,
         depthTest: false,
         depthWrite: false,
         toneMapped: false,
@@ -1268,12 +1290,11 @@ export class TrackRenderer {
       return new THREE.Mesh(this.flatGeometry, mat);
     });
     this.bloomStripPool = new MeshPool(this.bloomScene, () => {
-      const mat = new THREE.MeshBasicMaterial({
+      const mat = haloMaterial({
         map: this.bloomStripTex,
         color: 0xffffff,
         transparent: true,
         opacity: 1,
-        blending: THREE.AdditiveBlending,
         depthTest: false,
         depthWrite: false,
         toneMapped: false,
@@ -1281,7 +1302,7 @@ export class TrackRenderer {
       });
       return new THREE.Mesh(this.flatGeometry, mat);
     });
-    this.vfxTextures = createVfxTextures();
+    this.vfxTextures = createVfxTextures(this.coming);
     const vfxSizeScale = options.hitEffectSize === 'small' ? 0.68 : options.hitEffectSize === 'large' ? 1.28 : 1;
     this.hitVfx = new HitVfxSystem(this.scene, this.bloomScene, this.vfxTextures, {
       reducedFlash: this.reducedFlash,
@@ -1297,7 +1318,7 @@ export class TrackRenderer {
         x: l.x,
         width: l.width,
         over: Boolean(l.over),
-        color: this.laneColors[l.index],
+        color: this.laneLights[l.index],
       })),
       {
         reducedFlash: this.reducedFlash,
@@ -1323,7 +1344,7 @@ export class TrackRenderer {
       reducedFlash: this.reducedFlash,
       still: this.stillMotion,
     });
-    this.emblemTextures = createEmblemTextures();
+    this.emblemTextures = createEmblemTextures(this.coming);
     this.cinematicFx = new CinematicFx3D(
       {
         trackWidth: this.geometry.width,
@@ -1410,8 +1431,8 @@ export class TrackRenderer {
     });
     this.primeHits();
     // the build's pictures: what stands by the gear, and the mark the notes are cut in (standees.ts)
-    if (STAGES[this.style.deck]) void this.loadStandees();
-    if (isLogoNote(this.style.note)) void this.loadNoteMark();
+    if (STAGES[this.style.deck]) this.coming.push(this.loadStandees());
+    if (isLogoNote(this.style.note)) this.coming.push(this.loadNoteMark());
   }
 
   /** The hit effects' quads, all of them (see HITS_PER_LANE): none where the hit is off or has no picture. */
@@ -1430,14 +1451,106 @@ export class TrackRenderer {
   }
 
   /**
+   * Everything the track can show made ready before its play begins, behind the loading card: the pictures on
+   * their way are waited for (`also`: the play's own), what is made at its first showing is made now, and the
+   * graphics card is given all of it (warm) and has drawn each thing once (firstDraw.ts). The page is free while
+   * the driver builds the programs. A track that is not prepared (the settings' preview, the editor's) is handed
+   * over at its first frame; should the waits run out, what is left comes when it is first drawn.
+   */
+  async prepare(also: readonly Promise<unknown>[] = []): Promise<void> {
+    const told: string[] = [];
+    let from = performance.now();
+    const took = (part: string) => {
+      const now = performance.now();
+      told.push(`${part}=${Math.round(now - from)}`);
+      from = now;
+    };
+    try {
+      await settled([...this.coming, ...also, ...(this.backdropPass ? [this.backdropPass.pictured] : [])], PICTURES_WAIT_MS);
+      took('pictures');
+      if (this.disposed) return;
+      if (this.deckPending) this.paintDeckPicture(this.deckPending);
+      this.stageLanes ??= this.buildStageLanes();
+      this.warm();
+      took('warm');
+      await until(() => this.disposed || programsBuilt(this.renderer), PROGRAMS_WAIT_MS);
+      took('built');
+      if (this.disposed) return;
+      this.drawAllOnce();
+      took('drawn');
+      const through = cardThrough(this.renderer.getContext() as WebGL2RenderingContext);
+      await until(() => this.disposed || through(), PROGRAMS_WAIT_MS);
+      took('through');
+    } catch (error) {
+      // the play begins all the same: its first frame does what is left
+      reportError('track:prepare', error);
+    }
+    if (this.disposed) return;
+    // (how long each part of it took, ms: for the tests, the measuring and the desktop app's log)
+    this.pageCanvas.dataset.prepared = told.join(' ');
+  }
+
+  /** One of every note the lanes can show, hidden: a tap, and a long note idle, held and missed, in the materials they are drawn with in the song. */
+  private everyNote(): THREE.Group {
+    const notes = new THREE.Group();
+    notes.visible = false;
+    const taken = new Set<THREE.Material>();
+    const take = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
+      if (taken.has(material)) return;
+      taken.add(material);
+      notes.add(new THREE.Mesh(geometry, material));
+    };
+    this.geometry.lanes.forEach((lane, i) => {
+      const inState = (state: (typeof HOLD_STATES)[number]) => (state === 'missed' ? MISSED_COLOR : this.laneColors[i]);
+      const dots = this.sideDots && lane.kind === 'side';
+      for (const color of [this.laneColors[i], MISSED_COLOR]) {
+        if (lane.over) take(this.flatGeometry, this.sideMaterial('tap', color, 'idle'));
+        else take(this.noteGeometry, this.noteMaterial(color, noteKindOf(lane)));
+      }
+      for (const state of HOLD_STATES) {
+        if (lane.over) for (const part of ['body', 'end'] as const) take(this.flatGeometry, this.sideMaterial(part, inState(state), state));
+        else {
+          take(this.longBodyShape, this.bodyMaterial(inState(state), state, dots));
+          take(this.longEndShape, this.endMaterial(inState(state), state, dots));
+        }
+      }
+    });
+    return notes;
+  }
+
+  /** Each scene drawn once where it is drawn in the play, everything in it shown, and the canvas cleared of it. */
+  private drawAllOnce(): void {
+    const { renderer, backdropPass } = this;
+    const notes = this.everyNote();
+    this.scene.add(notes);
+    drawOnce(renderer, this.stageScene, this.stageCamera, null);
+    drawOnce(renderer, this.scene, this.camera, null);
+    this.scene.remove(notes);
+    if (this.post.active) {
+      const { backdrop, bloom } = this.post.targets();
+      if (backdropPass && backdrop) drawOnce(renderer, backdropPass.scene, backdropPass.camera, backdrop);
+      if (bloom) drawOnce(renderer, this.bloomScene, this.camera, bloom);
+      this.post.drawOnce(renderer);
+    }
+    renderer.setRenderTarget(null);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear();
+  }
+
+  /**
    * Has the graphics card take, before the first frame is drawn, every picture the track can show and
    * every program it is drawn with. Left to itself the renderer hands a picture over the first time it
    * is drawn, and compiles a program the first time a thing of its kind is: the hit effect's sheet at
    * the first note hit, a long note's and its effect's at the first long note, in the middle of the
-   * song. One of each pooled thing is made for it (hidden), so that its kind is there to be compiled.
+   * song. One of each pooled thing is made for it (hidden), so that its kind is there to be compiled, and
+   * every note the lanes can show is in the scene for it. A program is another one for the screen than for a
+   * target of the HDR pipeline: each scene's are built with the target set that it is drawn into.
    */
   private warm(): void {
+    this.warmed = true;
     this.trail.note('warm');
+    const notes = this.everyNote();
+    this.scene.add(notes);
     for (const pool of [this.notePool, this.bodyPool, this.endPool, this.barPool, this.sideBodyPool, this.sidePool, this.bloomRadialPool, this.bloomStripPool]) pool.prime();
     const seen = new Set<THREE.Texture>();
     const take = (texture: THREE.Texture | null | undefined) => {
@@ -1460,9 +1573,15 @@ export class TrackRenderer {
     for (const texture of [this.vfxTextures.noise, this.vfxTextures.flow, this.vfxTextures.ring, this.vfxTextures.flare]) take(texture);
     for (const texture of [this.emblemTextures.fever, this.emblemTextures.milestone, this.emblemTextures.clear, this.emblemTextures.crash]) take(texture);
     this.renderer.compile(this.scene, this.camera);
+    this.scene.remove(notes);
     this.renderer.compile(this.stageScene, this.stageCamera);
-    if (this.post.active) this.renderer.compile(this.bloomScene, this.camera);
-    if (this.backdropPass) this.renderer.compile(this.backdropPass.scene, this.backdropPass.camera);
+    if (this.post.active) {
+      const { backdrop, bloom } = this.post.targets();
+      this.renderer.setRenderTarget(bloom ?? backdrop);
+      this.renderer.compile(this.bloomScene, this.camera);
+      if (this.backdropPass) this.renderer.compile(this.backdropPass.scene, this.backdropPass.camera);
+      this.renderer.setRenderTarget(null);
+    }
     this.post.warm(this.renderer);
   }
 
@@ -1510,7 +1629,7 @@ export class TrackRenderer {
     }
   }
 
-  /** Emits a radial additive HDR glow into `bloomScene` (linear space, zero allocation). */
+  /** Emits a radial HDR glow into `bloomScene` (linear space, zero allocation). */
   private emitRadialBloom(x: number, y: number, z: number, sx: number, sz: number, color: THREE.Color | number, energy: number): void {
     if (energy <= 0.008) return;
     const mesh = this.bloomRadialPool.next();
@@ -1588,7 +1707,7 @@ export class TrackRenderer {
         h.mesh.position.z,
         h.mesh.scale.x * 0.52,
         h.mesh.scale.z * 0.52,
-        h.material.color,
+        h.light,
         0.38 * h.material.opacity * scale * (1 - 0.86 * this.mask.impact[h.lane]),
       );
     }
@@ -1602,7 +1721,7 @@ export class TrackRenderer {
         this.judgeZ,
         f.mesh.scale.x * 1.15,
         Math.min(f.mesh.scale.z * 0.38, 0.72 * this.stretch),
-        f.material.color,
+        f.light,
         0.42 * f.material.opacity * scale * (1 - 0.86 * this.mask.impact[f.lane]),
       );
     }
@@ -1616,7 +1735,7 @@ export class TrackRenderer {
         this.judgeZ,
         f.mesh.scale.x * 1.05,
         Math.min(f.mesh.scale.z * 0.55, 1.1 * this.stretch),
-        f.material.color,
+        f.light,
         1.25 * f.material.opacity * scale * (1 - 0.9 * this.mask.impact[f.lane]),
       );
     }
@@ -1628,7 +1747,7 @@ export class TrackRenderer {
         this.judgeZ,
         b.mesh.scale.x * 1.02,
         Math.min(b.mesh.scale.z * 0.5, 0.9 * this.stretch),
-        b.material.color,
+        b.light,
         0.95 * b.material.opacity * scale,
       );
     }
@@ -1642,7 +1761,7 @@ export class TrackRenderer {
         this.judgeZ,
         h.mesh.scale.x * 0.58,
         h.mesh.scale.z * 0.58,
-        h.material.color,
+        h.light,
         0.95 * h.material.opacity * scale,
       );
     }
@@ -1654,7 +1773,7 @@ export class TrackRenderer {
         this.judgeZ,
         c.mesh.scale.x * 0.65,
         c.mesh.scale.z * 0.65,
-        c.material.color,
+        c.light,
         0.85 * c.material.opacity * scale,
       );
     }
@@ -1670,8 +1789,8 @@ export class TrackRenderer {
         mesh.position.z,
         mesh.scale.x * 1.15,
         mesh.scale.z,
-        this.laneColors[lane],
-        0.7 * mat.opacity * scale,
+        this.laneLights[lane],
+        0.4 * mat.opacity * scale,
       );
     });
     this.beams.forEach((beam, lane) => {
@@ -1702,7 +1821,7 @@ export class TrackRenderer {
           s.flare.scale.x,
           s.flare.scale.z,
           this.laneColors[s.lane],
-          1.15 * fm.opacity * scale,
+          1.35 * fm.opacity * scale,
         );
       }
     }
@@ -2011,7 +2130,7 @@ export class TrackRenderer {
     return this.holdVfx.stats;
   }
 
-  /** A hit on the judge line of a lane, in `color`, differentiated by judgement `grade` and chords. */
+  /** A key pressed: its beam and the wave it sends up the rails. */
   keyPress(lane: number, perfNow: number): void {
     const g = this.geometry.lanes[lane];
     if (!g || !this.geometry.width) return;
@@ -2020,6 +2139,10 @@ export class TrackRenderer {
     this.cyberStage.triggerRailKeyPulse(g.x / (this.geometry.width * 0.5), 0.68, perfNow, lane);
   }
 
+  /**
+   * A hit on the judge line of a lane, differentiated by judgement `grade` and chords. `color`: the judgement's, which
+   * a hit short of the best one shines in; the best shines in its lane's (laneLight).
+   */
   hitEffect(
     lane: number,
     color: number,
@@ -2033,8 +2156,9 @@ export class TrackRenderer {
     if (!laneGeo) return this.strayNote(lane);
     this.trail.tally('hits', perfNow);
 
+    const light = grade === 'max100' ? this.laneLights[lane] : color;
     const lowQ = !this.post.active;
-    const vfx = this.hitVfx.trigger(lane, laneGeo.x, laneGeo.width, this.geometry.width, this.judgeZ, color, grade, perfNow, lowQ, instrument);
+    const vfx = this.hitVfx.trigger(lane, laneGeo.x, laneGeo.width, this.geometry.width, this.judgeZ, light, grade, perfNow, lowQ, instrument);
     if (vfx.instrument !== this.lastPostData.lastInstrument) {
       this.lastPostData.lastInstrument = vfx.instrument;
       this.pageCanvas.dataset.lastInstrument = vfx.instrument;
@@ -2048,18 +2172,30 @@ export class TrackRenderer {
     }
 
     if (grade === 'miss') return;
+    const heat = GRADE_VFX_PROFILES[grade].heat;
     if (grade === 'good') {
-      this.burst(lane, color, perfNow, this.flipbook ? 0.72 : 0.64, this.flipbook ? 0.58 : 0.44, false);
+      this.burst(lane, light, perfNow, this.flipbook ? 0.72 : 0.64, this.flipbook ? 0.58 : 0.44, false, heat);
+      this.shareChord(vfx.chordCount, perfNow);
       return;
     }
     const isMax100 = grade === 'max100';
     // a side lane laid over the keys: the band of light across its half, and a burst as wide as the half in the middle of it
-    if (laneGeo.over) this.sideFlash(lane, color, perfNow);
-    else this.lineFlash(lane, color, perfNow);
+    if (laneGeo.over) this.sideFlash(lane, light, perfNow);
+    else this.lineFlash(lane, light, perfNow, heat);
     // Preserve custom skin flipbooks at full native strength; keep default procedural sheet lean so 3D VFX rings stay crisp
     const size = this.flipbook ? (isMax100 ? 1 : 0.88) : isMax100 ? 0.82 : 0.72;
-    const gain = this.flipbook ? (isMax100 ? 1 : 0.84) : isMax100 ? 0.62 : 0.5;
-    this.burst(lane, color, perfNow, size, gain, true);
+    const gain = this.flipbook ? (isMax100 ? 1 : 0.74) : isMax100 ? 0.62 : 0.46;
+    this.burst(lane, light, perfNow, size, gain, true, heat);
+    this.shareChord(vfx.chordCount, perfNow);
+  }
+
+  /** The effects of the `count` lanes struck now, the first of them too, each at its share of a single hit's light. */
+  private shareChord(count: number, perfNow: number): void {
+    if (count < 2) return;
+    const share = chordShare(count);
+    for (const quads of [this.hits, this.lineFlashes, this.flashes]) {
+      for (const q of quads) if (q?.mesh.visible && perfNow - q.start <= CHORD_WINDOW_MS) q.share = share;
+    }
   }
 
   /** Distinct crimson error shatter & localized glitch ripple when a note is missed/broken. */
@@ -2106,37 +2242,45 @@ export class TrackRenderer {
     this.tickBurstAt[lane] = perfNow;
     const laneGeo = this.geometry.lanes[lane];
     if (laneGeo) {
-      this.hitVfx.triggerHoldTick(laneGeo.x, laneGeo.width, this.judgeZ, this.laneColors[lane], perfNow, !this.post.active);
+      this.hitVfx.triggerHoldTick(laneGeo.x, laneGeo.width, this.judgeZ, this.laneLights[lane], perfNow, !this.post.active);
       this.holdVfx.triggerTick(lane, perfNow);
     }
-    this.burst(lane, this.laneColors[lane], perfNow, TICK_SIZE, TICK_GAIN);
+    this.burst(lane, this.laneLights[lane], perfNow, TICK_SIZE, TICK_GAIN, false, HOLD_HOT);
+  }
+
+  /** The colour of each lane's light (laneLight): the lane's, or on hits in colours of their own (MediaTexture.plain) the hits'. */
+  private lightsOf(colors: readonly number[]): number[] {
+    const hit = this.flipbook ? this.art.hitBurst?.spec : undefined;
+    return colors.map((own) => laneLight(hit?.plain ? hit.tone ?? 0xffffff : own));
   }
 
   /**
-   * An effect's colour: the lane's; on a code sheet in colours of its own (EffectSheet.plain), white tinged
-   * with it, so the sheet's colours show; on a flipbook in colours of its own (MediaTexture.plain: the skins'
+   * An effect's colour: the light's it is given; on a code sheet in colours of its own (EffectSheet.plain), white
+   * tinged with it, so the sheet's colours show; on a flipbook in colours of its own (MediaTexture.plain: the skins'
    * hits), white, the flipbook's colours as they are.
    */
-  private tinge(material: THREE.MeshBasicMaterial, color: number): void {
-    material.color.setHex(color);
+  private tinge({ material, light }: EffectQuad, color: number): void {
+    material.color.copy(light.setHex(color));
     const image = material.map?.image;
     if (this.hitSheet?.plain && image === this.hitSheet.texture.image) material.color.lerp(WHITE, PLAIN_WHITE);
     else if (HIT_SLOTS.some((slot) => this.art[slot]?.spec.plain && this.art[slot]?.texture.image === image)) material.color.copy(WHITE);
   }
 
   /** A burst on the judge line of a lane, `size` and `gain` shares of a hit's (in the middle of a side lane's half). */
-  private burst(lane: number, color: number, perfNow: number, size = 1, gain = 1, punch = false): void {
+  private burst(lane: number, color: number, perfNow: number, size: number, gain: number, punch: boolean, heat: number): void {
     // one of the quads made with the renderer (primeHits): a free one, else the one that began first.
     // None is made here: a quad's copy of the sheet marks the sheet changed, and the whole of it
     // (1536 px a side) went to the graphics card again for every quad a denser passage called for
     let h = this.hits.find((x) => !x.mesh.visible);
     if (!h) h = this.hits.reduce<EffectQuad | undefined>((first, x) => (!first || x.start < first.start ? x : first), undefined);
     if (!h) return;
-    this.tinge(h.material, color);
+    this.tinge(h, color);
     h.start = perfNow;
     h.lane = lane;
     h.size = size;
     h.gain = gain;
+    h.share = 1;
+    h.heat = heat;
     h.punch = punch && !this.reducedFlash;
     h.mesh.visible = true;
     this.drawHit(h, perfNow);
@@ -2265,6 +2409,15 @@ export class TrackRenderer {
           this.lastPostData.stageMaterial = matName;
           this.pageCanvas.dataset.stageMaterial = matName;
         }
+        const fxVisual = frame.post?.fx ?? null;
+        this.fxRibbon.update(fxVisual, perfNow, this.post.active, this.post.profile.emissiveScale, this.post.profile.quality);
+        const fxs = this.fxRibbon.stats;
+        const fxTag = fxs.active ? `${fxs.leftKind}:${fxs.rightKind}` : '';
+        if (fxTag !== this.lastPostData.fxVisual) {
+          this.lastPostData.fxVisual = fxTag;
+          this.pageCanvas.dataset.fxVisual = fxTag;
+        }
+
         this.cyberStage.update(
           postState,
           frame.post?.audio ?? null,
@@ -2281,6 +2434,7 @@ export class TrackRenderer {
           beatPulse,
           materialIdx,
           [holdLeft, holdRight],
+          [fxs.leftEnergy, fxs.rightEnergy],
         );
         const cs = this.cyberStage.stats;
         const csState = cs.active ? 'on' : 'off';
@@ -2301,15 +2455,6 @@ export class TrackRenderer {
         if (ftStr !== this.lastPostData.feverTier) {
           this.lastPostData.feverTier = ftStr;
           this.pageCanvas.dataset.feverTier = ftStr;
-        }
-
-        const fxVisual = frame.post?.fx ?? null;
-        this.fxRibbon.update(fxVisual, perfNow, this.post.active, this.post.profile.emissiveScale, this.post.profile.quality);
-        const fxs = this.fxRibbon.stats;
-        const fxTag = fxs.active ? `${fxs.leftKind}:${fxs.rightKind}` : '';
-        if (fxTag !== this.lastPostData.fxVisual) {
-          this.lastPostData.fxVisual = fxTag;
-          this.pageCanvas.dataset.fxVisual = fxTag;
         }
 
         this.cinematicFx.update(
@@ -2352,7 +2497,6 @@ export class TrackRenderer {
           p.washColor = frame.post?.washColor ?? this.defaultWash;
           p.centerX = cx;
           p.centerY = cy;
-          p.opaqueBackdrop = hasBackdrop;
           p.reducedFlash = this.reducedFlash;
           p.still = this.stillMotion;
           p.cssHeight = this.cssHeight;
@@ -2456,7 +2600,7 @@ export class TrackRenderer {
     const dt = this.lastFrameMs > 0 ? Math.min(100, perfNow - this.lastFrameMs) : 16;
     this.lastFrameMs = perfNow;
     this.drawnMs = frame.timeMs;
-    if (first) {
+    if (first && !this.warmed) {
       const from = performance.now();
       try {
         this.warm();
@@ -2695,9 +2839,10 @@ export class TrackRenderer {
   setLaneColors(colors: readonly number[]): void {
     if (colors.length !== this.laneColors.length || colors.every((c, i) => c === this.laneColors[i])) return;
     this.laneColors = [...colors];
+    this.laneLights = this.lightsOf(colors);
     for (const { lane, material } of this.floorTints) material.color.setHex(this.laneColors[lane]);
     this.beamMats.forEach((mat, lane) => (mat.uniforms.uColor.value as THREE.Color).setHex(this.laneColors[lane]));
-    this.holdVfx.setLaneColors(this.laneColors);
+    this.holdVfx.setLaneColors(this.laneLights);
     // the cached materials are made again in the new colours; the old ones go once a frame has
     // drawn with the new (their shaders stay compiled in between)
     for (const cache of [this.noteMaterials, this.bodyMaterials, this.endMaterials, this.sideMaterials]) {
@@ -3356,7 +3501,7 @@ export class TrackRenderer {
         const depth = this.flashDepth * 0.7 * pulse * (1 + 0.2 * kick) * this.stretch;
         band.mesh.scale.set(g.width * SIDE_SPAN, 1, depth);
         band.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (0.5 - SIDE_FLASH_LINE));
-        band.material.color.setHex(this.laneColors[lane]);
+        band.material.color.copy(band.light.setHex(this.laneLights[lane]));
         band.material.opacity = (0.4 + 0.3 * kick) * dim;
       }
       if (core) {
@@ -3364,22 +3509,24 @@ export class TrackRenderer {
         if (book) {
           const [u, v] = flipbookOffsetInto(book, HOLD_BURST_FRAME, this.uv);
           core.texture.offset.set(u, v);
+          if (core.blend) core.blend.hot.value = HOLD_HOT;
         }
         const size = w * CORE_SIZE * FX_SCALE * flash * this.fxFit.core * (this.art.hitBurst?.spec.span ?? 1) * swell;
         core.mesh.scale.set(size, 1, size * this.stretch);
         core.mesh.position.set(g.x, 0.029, this.judgeZ + size * this.stretch * ((this.art.hitBurst?.spec.anchorY ?? 0.5) - 0.5));
-        this.tinge(core.material, this.laneColors[lane]);
+        this.tinge(core, this.laneLights[lane]);
         core.material.opacity = dim * (0.85 + 0.15 * kick);
       }
       if (sparks?.spec.layers && h.layers) {
         // each lane at another moment of the loop, so neighbouring lights do not move in step
         const holdTimeMs = this.stillMotion ? 0 : frame.timeMs;
         setPoses(h.layers, holdPoses(holdTimeMs + lane * 700, sparks.spec.layers));
+        h.layers.hot.value = HOLD_HOT;
         const size = w * SPARKS_SIZE * FX_SCALE * flash * this.fxFit.sparks * (sparks.spec.span ?? 1) * (1 + 0.5 * TICK_KICK * kick);
         const depth = size * this.stretch;
         h.mesh.scale.set(size * LAYER_ROOM, 1, depth * LAYER_ROOM);
         h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * ((sparks.spec.anchorY ?? 0.5) - 0.5));
-        this.tinge(h.material, this.laneColors[lane]);
+        this.tinge(h, this.laneLights[lane]);
         h.material.opacity = dim;
         return;
       }
@@ -3389,13 +3536,14 @@ export class TrackRenderer {
         const holdTimeMs = this.stillMotion ? 0 : frame.timeMs;
         const n = (holdTimeMs / 1000) * book.fps + lane * 5;
         this.showFrame(h, book, ((n % book.frames) + book.frames) % book.frames);
+        if (h.blend) h.blend.hot.value = HOLD_HOT;
         // the sparks play about the judge line (where the sheet says it crosses them)
         const size = w * SPARKS_SIZE * FX_SCALE * flash * this.fxFit.sparks * (sparks.spec.span ?? 1) * (1 + 0.5 * TICK_KICK * kick);
         const depth = size * this.stretch;
         const anchor = sparks.spec.anchorY ?? 0.15;
         h.mesh.scale.set(size, 1, depth);
         h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (anchor - 0.5));
-        this.tinge(h.material, this.laneColors[lane]);
+        this.tinge(h, this.laneLights[lane]);
         h.material.opacity = dim;
         return;
       }
@@ -3411,7 +3559,7 @@ export class TrackRenderer {
       const depth = sheet.size[1] * w * HOLD_SIZE * pulse * this.stretch;
       h.mesh.scale.set(across, 1, depth);
       h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (0.5 - sheet.centre));
-      this.tinge(h.material, this.laneColors[lane]);
+      this.tinge(h, this.laneLights[lane]);
       h.material.opacity = 0.75 * dim;
     });
   }
@@ -3431,7 +3579,7 @@ export class TrackRenderer {
       mesh.scale.set(g.width * this.long.width * FLOW_WIDTH, 1, near - top);
       mesh.position.set(g.x, 0.023, (near + top) / 2);
       const material = mesh.material as THREE.MeshBasicMaterial;
-      material.color.setHex(this.laneColors[lane]);
+      material.color.setHex(this.laneLights[lane]);
       material.opacity = this.reducedFlash ? this.artEffects.reducedFlashOpacity : 1;
       // the picture runs along the track toward the line: v follows the world's z, shifted with time
       const run = this.stillMotion ? 0 : (FLOW_SPEED * frame.timeMs) / 1000;
@@ -3455,7 +3603,8 @@ export class TrackRenderer {
       colors.set([1, 1, 1, Math.sqrt(near)], i * 4);
     }
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 4));
-    const material = lightMaterial({ map: this.flowTexture, transparent: true, depthWrite: false, depthTest: false, vertexColors: true, clippingPlanes: this.clipPlanes, fog: false }, 0.9);
+    // (white down its middle: over a body of its own colour it would not show)
+    const material = lightMaterial({ map: this.flowTexture, transparent: true, depthWrite: false, depthTest: false, vertexColors: true, clippingPlanes: this.clipPlanes, fog: false }, FLOW_CORE);
     const mesh = new THREE.Mesh(geometry, material);
     // over the long notes and their ends, under the taps
     mesh.renderOrder = 3.2;
@@ -3486,17 +3635,17 @@ export class TrackRenderer {
   /**
    * The flash on a lane's judge line at a hit: there in the frame the hit is drawn in, at its brightest,
    * and gone FLASH_MS later (see PUNCH). In the colour the hit's effect is drawn in: `color`, or the colour
-   * of its sheet's own light (MediaTexture.tone).
+   * of its sheet's own light (MediaTexture.tone); as bright and as white as the hit is hot.
    */
-  private lineFlash(lane: number, color: number, perfNow: number): void {
+  private lineFlash(lane: number, color: number, perfNow: number, heat: number): void {
     const f = this.lineFlashes[lane];
     if (!f) return;
     const burst = this.flipbook ? this.art.hitBurst : undefined;
-    if (burst?.spec.plain) f.material.color.setHex(burst.spec.tone ?? 0xffffff);
-    else {
-      f.material.color.setHex(color);
-      if (this.hitSheet?.plain) f.material.color.lerp(WHITE, PLAIN_WHITE);
-    }
+    f.material.color.copy(f.light.setHex(burst?.spec.plain ? burst.spec.tone ?? 0xffffff : color));
+    if (this.hitSheet?.plain) f.material.color.lerp(WHITE, PLAIN_WHITE);
+    f.gain = 0.6 + 0.4 * heat;
+    f.share = 1;
+    f.heat = heat;
     f.start = perfNow;
     f.mesh.visible = true;
     this.drawLineFlash(f, perfNow);
@@ -3514,17 +3663,19 @@ export class TrackRenderer {
     f.mesh.scale.set(g.width, 1, depth);
     f.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (0.5 - FLASH_LINE));
     // (the light is added in linear light: a third of it still looks more than half as bright, so it falls fast)
-    f.material.opacity = FLASH_GAIN * (1 - p) ** 3 * (1 - 0.78 * this.mask.impact[f.lane]);
+    f.material.opacity = FLASH_GAIN * f.gain * f.share * (1 - p) ** 3 * (1 - 0.78 * this.mask.impact[f.lane]);
+    if (f.blend) f.blend.hot.value = hitHeat(perfNow - f.start, f.heat) * f.share;
   }
 
   /** A lane's flash on the judge line (lineFlash): one picture for all, no frames. */
   private lineFlashQuad(texture: THREE.Texture): EffectQuad {
-    const material = lightMaterial({ map: texture, transparent: true, depthWrite: false, depthTest: false, fog: false }, FLASH_CORE);
+    const blend = { step: new THREE.Vector2(), mix: { value: 0 }, hot: { value: 1 } };
+    const material = lightMaterial({ map: texture, transparent: true, depthWrite: false, depthTest: false, fog: false }, FLASH_CORE, blend);
     const mesh = new THREE.Mesh(this.flatGeometry, material);
     mesh.renderOrder = 9.95;
     mesh.visible = false;
     this.scene.add(mesh);
-    return { mesh, texture, material, start: 0, lane: this.lineFlashes.length, size: 1, gain: 1, punch: false, blend: null, layers: null };
+    return { mesh, texture, material, light: new THREE.Color(), start: 0, lane: this.lineFlashes.length, size: 1, gain: 1, share: 1, heat: 1, punch: false, blend, layers: null };
   }
 
   /** Shows a flipbook's quad at `frame` (a frame and a share of the way to the next: the two are mixed). */
@@ -3547,7 +3698,8 @@ export class TrackRenderer {
       f = this.flashQuad();
       this.flashes.push(f);
     }
-    f.material.color.setHex(color);
+    f.material.color.copy(f.light.setHex(color));
+    f.share = 1;
     f.start = perfNow;
     f.lane = lane;
     f.mesh.visible = true;
@@ -3566,7 +3718,7 @@ export class TrackRenderer {
     const depth = this.flashDepth * (1 + 0.3 * p) * this.stretch;
     f.mesh.scale.set(g.width * SIDE_SPAN, 1, depth);
     f.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (0.5 - SIDE_FLASH_LINE));
-    f.material.opacity = dim * (1 - p) * (1 - 0.92 * this.mask.impact[f.lane]);
+    f.material.opacity = dim * f.share * (1 - p) * (1 - 0.92 * this.mask.impact[f.lane]);
   }
 
   /** The flash lying across a half at the judge line (a side lane's hit or hold over the keys): one picture for all, no frames. */
@@ -3584,7 +3736,7 @@ export class TrackRenderer {
     mesh.renderOrder = 9.9;
     mesh.visible = false;
     this.scene.add(mesh);
-    return { mesh, texture, material, start: 0, lane: 0, size: 1, gain: 1, punch: false, blend: null, layers: null };
+    return { mesh, texture, material, light: new THREE.Color(), start: 0, lane: 0, size: 1, gain: 1, share: 1, heat: 1, punch: false, blend: null, layers: null };
   }
 
   /**
@@ -3606,10 +3758,11 @@ export class TrackRenderer {
     const w = Math.min(g.width, 1.6);
     const p = frame / frames;
     const dim = this.reducedFlash ? this.artEffects.reducedFlashOpacity : 1;
-    const punch = h.punch ? 1 + PUNCH * (1 - Math.min(1, elapsed / PUNCH_MS)) ** 2 : 1;
+    const punch = this.hitScale(h, elapsed);
     const rp = this.mask.impact[h.lane];
     if (book) {
       this.showFrame(h, book, frame);
+      if (h.blend) h.blend.hot.value = hitHeat(elapsed, h.heat) * h.share;
       // a frame has room round the effect (its span): the effect itself is BURST_SIZE lanes
       const size = w * BURST_SIZE * FX_SCALE * (this.reducedFlash ? this.artEffects.reducedFlashScale : 1) * this.fxFit.burst * (burst?.spec.span ?? 1) * h.size * punch * (1 - 0.32 * rp);
       const depth = size * this.stretch;
@@ -3617,7 +3770,7 @@ export class TrackRenderer {
       // the judge line crosses the sheet at its anchor (the middle unless it says)
       h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * ((burst?.spec.anchorY ?? 0.5) - 0.5));
       // the sheet fades by itself; its last frames fade out too, so the effect does not cut off
-      h.material.opacity = dim * h.gain * Math.min(1, (1 - p) / 0.3) * (1 - 0.68 * rp);
+      h.material.opacity = dim * h.gain * h.share * Math.min(1, (1 - p) / 0.3) * (1 - 0.68 * rp);
       return;
     }
     const sheet = this.hitSheet as EffectSheet;
@@ -3628,7 +3781,13 @@ export class TrackRenderer {
     const depth = sheet.size[1] * w * HIT_SIZE * scale * this.stretch;
     h.mesh.scale.set(across, 1, depth);
     h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * (0.5 - sheet.centre));
-    h.material.opacity = dim * h.gain * (1 - 0.68 * rp);
+    h.material.opacity = dim * h.gain * h.share * (1 - 0.68 * rp);
+  }
+
+  /** How large a hit is `elapsed` ms after it, of its own size: PUNCH larger at first, smaller as one of a chord. */
+  private hitScale(h: EffectQuad, elapsed: number): number {
+    const punch = h.punch ? 1 + PUNCH * (1 - Math.min(1, elapsed / PUNCH_MS)) ** 2 : 1;
+    return punch * (1 - CHORD_SHRINK * (1 - h.share));
   }
 
   /** A hit drawn from layers (layerFx.ts): as large as a sheet's, in a quad LAYER_ROOM larger for its layers to grow into. */
@@ -3638,16 +3797,17 @@ export class TrackRenderer {
       return;
     }
     setPoses(h.layers, burstPoses(elapsed, spec.layers as LayerSpec));
+    h.layers.hot.value = hitHeat(elapsed, h.heat) * h.share;
     const g = this.geometry.lanes[h.lane];
     const w = Math.min(g.width, 1.6);
     const dim = this.reducedFlash ? this.artEffects.reducedFlashOpacity : 1;
-    const punch = h.punch ? 1 + PUNCH * (1 - Math.min(1, elapsed / PUNCH_MS)) ** 2 : 1;
+    const punch = this.hitScale(h, elapsed);
     const rp = this.mask.impact[h.lane];
     const size = w * BURST_SIZE * FX_SCALE * (this.reducedFlash ? this.artEffects.reducedFlashScale : 1) * this.fxFit.burst * (spec.span ?? 1) * h.size * punch * (1 - 0.32 * rp);
     const depth = size * this.stretch;
     h.mesh.scale.set(size * LAYER_ROOM, 1, depth * LAYER_ROOM);
     h.mesh.position.set(g.x, 0.03, this.judgeZ + depth * ((spec.anchorY ?? 0.5) - 0.5));
-    h.material.opacity = dim * h.gain * (1 - 0.68 * rp);
+    h.material.opacity = dim * h.gain * h.share * (1 - 0.68 * rp);
   }
 
   /**
@@ -3668,13 +3828,13 @@ export class TrackRenderer {
       blending: THREE.AdditiveBlending,
       fog: false,
     };
-    const blend = source !== this.hitSheet?.texture ? { step: new THREE.Vector2(), mix: { value: 0 } } : null;
+    const blend = source !== this.hitSheet?.texture ? { step: new THREE.Vector2(), mix: { value: 0 }, hot: { value: 1 } } : null;
     const material = blend ? lightMaterial(params, core, blend) : this.hitSheet?.plain ? new THREE.MeshBasicMaterial(params) : tintMaterial(params);
     const mesh = new THREE.Mesh(this.flatGeometry, material);
     mesh.renderOrder = 10;
     mesh.visible = false;
     this.scene.add(mesh);
-    return { mesh, texture, material, start: 0, lane: 0, size: 1, gain: 1, punch: false, blend, layers: null };
+    return { mesh, texture, material, light: new THREE.Color(), start: 0, lane: 0, size: 1, gain: 1, share: 1, heat: 1, punch: false, blend, layers: null };
   }
 
   /** A quad of a hit drawn from still layers (layerFx.ts): the whole atlas, its cells picked in the shader. */
@@ -3688,7 +3848,7 @@ export class TrackRenderer {
     mesh.renderOrder = 10;
     mesh.visible = false;
     this.scene.add(mesh);
-    return { mesh, texture, material, start: 0, lane: 0, size: 1, gain: 1, punch: false, blend: null, layers };
+    return { mesh, texture, material, light: new THREE.Color(), start: 0, lane: 0, size: 1, gain: 1, share: 1, heat: 1, punch: false, blend: null, layers };
   }
 
   private drawFever(frame: TrackFrame): void {
@@ -4013,7 +4173,8 @@ export class TrackRenderer {
     const core = new THREE.Mesh(this.flatGeometry, new THREE.MeshBasicMaterial({ color: hex(j.core), transparent: true, depthWrite: false }));
     core.scale.set(width, 1, j.height * 0.34 * PX);
     core.position.set(0, LINE_Y, 0);
-    core.renderOrder = 9.52;
+    // over the hits' lights (flares 10.6): they cover what they lie on (LIGHT_OVER), and the line would be cut at each
+    core.renderOrder = 10.7;
     this.judgeGroup.add(core);
     // CNC anodized laser emitter end-cap brackets mounted flush at both rail junctions (0px line shift)
     const emitterTex = this.own(judgeEmitterTexture(j.line, j.core));

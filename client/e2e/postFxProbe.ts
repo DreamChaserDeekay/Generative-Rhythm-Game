@@ -122,12 +122,11 @@ export function runPostFxProbe(): PostFxProbeResult {
   const sdrBuf = readCanvas(canvas, W, H);
 
   // Split-pass HDR opaque backdrop (black backdrop) + direct SDR scene + empty bloom
-  const neutralParams = (opaqueBackdrop: boolean) => ({
+  const neutralParams = () => ({
     stage: null,
     washColor: [0.22, 0.89, 1] as const,
     centerX: 0.5,
     centerY: 0.5,
-    opaqueBackdrop,
     reducedFlash: false,
     still: false,
     cssHeight: H,
@@ -138,11 +137,11 @@ export function runPostFxProbe(): PostFxProbeResult {
   renderer.setRenderTarget(null);
   renderer.setClearColor(0x000000, 1);
   renderer.clear();
-  post.presentBackdrop(renderer, neutralParams(true));
+  post.presentBackdrop(renderer, neutralParams());
   renderer.render(swatchScene, cam);
   if (post.beginBloom(renderer, true)) {
     renderer.render(emptyBloom, cam);
-    post.finishBloom(renderer, neutralParams(true));
+    post.finishBloom(renderer, neutralParams());
   }
   const hdrOpaqueBuf = readCanvas(canvas, W, H);
 
@@ -153,7 +152,7 @@ export function runPostFxProbe(): PostFxProbeResult {
   renderer.render(swatchScene, cam);
   if (post.beginBloom(renderer, false)) {
     renderer.render(emptyBloom, cam);
-    post.finishBloom(renderer, neutralParams(false));
+    post.finishBloom(renderer, neutralParams());
   }
   const hdrTransBuf = readCanvas(canvas, W, H);
 
@@ -215,7 +214,6 @@ export function runPostFxProbe(): PostFxProbeResult {
       washColor: [0.22, 0.89, 1] as const,
       centerX: 0.5,
       centerY: 0.92,
-      opaqueBackdrop: true,
       reducedFlash: false,
       still: false,
       cssHeight: H,
@@ -282,7 +280,7 @@ export function runPostFxProbe(): PostFxProbeResult {
     renderer.render(sdrBarScene, cam);
     if (post.beginBloom(renderer, false)) {
       renderer.render(bloomBarScene, cam);
-      post.finishBloom(renderer, neutralParams(opaque));
+      post.finishBloom(renderer, neutralParams());
     }
     return readCanvas(canvas, W, H);
   };
@@ -319,7 +317,6 @@ export function runPostFxProbe(): PostFxProbeResult {
       washColor: [0.2, 0.85, 1],
       centerX: 0.5,
       centerY: 0.5,
-      opaqueBackdrop: true,
       reducedFlash: false,
       still: false,
       cssHeight: H,

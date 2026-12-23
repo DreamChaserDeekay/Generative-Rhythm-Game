@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { context2d, paintCanvas, type PaintCanvas } from './paintCanvas';
+import { picture } from './pictures';
 
 /**
  * Runtime loader & procedural canvas fallback for Phase 5 Gemini 2K emblem masks
@@ -32,6 +33,8 @@ export const EMBLEM_FILES: Readonly<Record<EmblemKind, string>> = {
   clear: 'emblem_clear.webp',
   crash: 'emblem_crash.webp',
 };
+
+export const EMBLEM_KINDS: readonly EmblemKind[] = ['fever', 'milestone', 'clear', 'crash'];
 
 export function emblemUrl(kind: EmblemKind): string {
   return `${EMBLEM_BASE}/${EMBLEM_FILES[kind]}`;
@@ -131,33 +134,28 @@ function makeTexture(canvas: PaintCanvas): THREE.Texture {
   return tex;
 }
 
-export function createEmblemTextures(): EmblemTextureSet {
-  const kinds: readonly EmblemKind[] = ['fever', 'milestone', 'clear', 'crash'];
+/** The emblem masks. Each picture on its way is added to `coming`, settled once it is on its texture or cannot be read. */
+export function createEmblemTextures(coming: Promise<unknown>[] = []): EmblemTextureSet {
   const textures = {} as Record<EmblemKind, THREE.Texture>;
-  for (const kind of kinds) {
+  for (const kind of EMBLEM_KINDS) {
     const c = paintCanvas();
     paintFallbackEmblem(c, kind);
     textures[kind] = makeTexture(c);
   }
-  const all = kinds.map((k) => textures[k]);
+  const all = EMBLEM_KINDS.map((k) => textures[k]);
   let disposed = false;
 
-  if (typeof Image !== 'undefined') {
-    for (const kind of kinds) {
-      const img = new Image();
-      img.decoding = 'async';
-      img.onload = () => {
-        if (disposed || !(img.naturalWidth > 0)) return;
+  for (const kind of EMBLEM_KINDS) {
+    coming.push(
+      picture(emblemUrl(kind)).then((img) => {
+        // (one that cannot be read: keep crisp procedural fallback silently)
+        if (disposed || !img) return;
         // Dispose 128x128 fallback WebGL2 immutable storage before uploading crisp 512x512 Gemini mask
         textures[kind].dispose();
         textures[kind].image = img;
         textures[kind].needsUpdate = true;
-      };
-      img.onerror = () => {
-        // Keep crisp procedural fallback silently
-      };
-      img.src = emblemUrl(kind);
-    }
+      }),
+    );
   }
 
   return {
