@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { filterSat, FILTER_REST } from './layers';
-import { cssColor, paletteOf, rgbOfHsv, seededPalette } from './palette';
+import { cssColor, LIGHT_LUMINANCE, LIGHT_RED, paletteOf, rgbOfHsv, seededPalette, stageLight } from './palette';
 import { backdropBrightness } from './backdrop';
 
 /** A picture of `n` pixels of each of the colours given. */
@@ -53,6 +53,58 @@ describe('a song’s colours', () => {
     expect(rgbOfHsv(0, 1, 1)).toEqual([1, 0, 0]);
     expect(rgbOfHsv(120, 1, 1)).toEqual([0, 1, 0]);
     expect(rgbOfHsv(-120, 1, 1)).toEqual([0, 0, 1]);
+  });
+});
+
+describe('the light round the track', () => {
+  const rgb = (hex: number) => [(hex >> 16) & 0xff, (hex >> 8) & 0xff, hex & 0xff].map((c) => c / 255) as [number, number, number];
+  const hue = (hex: number) => hueOf(rgb(hex));
+  const pale = (hex: number) => Math.min(...rgb(hex));
+  const luminance = (hex: number) => {
+    const [r, g, b] = rgb(hex).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+
+  it('is the cover’s: the rails in its main colour, the waves on them in its second, however little of it there is', () => {
+    // a brown yard with a teal drum in it
+    const p = paletteOf(pixels([120, 82, 48, 400], [40, 140, 140, 30], [90, 88, 86, 200]), 1);
+    const light = stageLight(p);
+    expect(p.seeded).toBeUndefined();
+    expect(p.single).toBeUndefined();
+    expect(apart(hue(light.primary), 28)).toBeLessThan(12);
+    expect(apart(hue(light.accent), 180)).toBeLessThan(15);
+  });
+
+  it('runs only a shade toward the second colour up the track', () => {
+    const light = stageLight(paletteOf(pixels([220, 90, 20, 300], [30, 60, 220, 200]), 1));
+    expect(apart(hue(light.secondary), hue(light.primary))).toBeGreaterThan(8);
+    expect(apart(hue(light.secondary), hue(light.primary))).toBeLessThan(20);
+  });
+
+  it('is one light, its waves a pale shade of it, for a cover of one colour', () => {
+    const p = paletteOf(pixels([30, 90, 200, 400]), 1);
+    const light = stageLight(p);
+    expect(p.single).toBe(true);
+    expect(apart(hue(light.accent), hue(light.primary))).toBeLessThan(6);
+    expect(pale(light.accent)).toBeGreaterThan(pale(light.primary) + 0.3);
+  });
+
+  it('is a dark cover’s as well; only one with no colour gives its song’s number’s', () => {
+    const dark = paletteOf(pixels([26, 10, 8, 300], [6, 6, 6, 300]), 1);
+    expect(dark.seeded).toBeUndefined();
+    expect(apart(hue(stageLight(dark).primary), 7)).toBeLessThan(15);
+    expect(paletteOf(pixels([200, 200, 200, 300]), 77).seeded).toBe(true);
+  });
+
+  it('is bright enough to be seen and never near a pure red, whatever the hue', () => {
+    for (let h = 0; h < 360; h += 5) {
+      const light = stageLight({ main: rgbOfHsv(h, 0.8, 0.9), second: rgbOfHsv(h + 90, 0.8, 0.9), accent: [1, 1, 1] });
+      for (const hex of [light.primary, light.secondary, light.accent]) {
+        const [r, g, b] = rgb(hex);
+        expect(luminance(hex), hex.toString(16)).toBeGreaterThan(LIGHT_LUMINANCE - 0.01);
+        expect(r / (r + g + b), hex.toString(16)).toBeLessThan(LIGHT_RED + 0.01);
+      }
+    }
   });
 });
 

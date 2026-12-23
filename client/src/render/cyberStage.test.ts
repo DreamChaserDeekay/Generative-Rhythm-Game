@@ -13,6 +13,9 @@ import {
   CyberStage3D,
   SLIPSTREAM_PARTICLE_COUNT,
   WARP_BEAM_COUNT,
+  asLight,
+  railLight,
+  turnToward,
 } from './cyberStage';
 import type { VfxTextureSet } from './vfxTextures';
 import { restStageDirective } from '../stage/aiDirector';
@@ -22,6 +25,66 @@ function dummyTextures(): VfxTextureSet {
   const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
   return { noise: t, flow: t, ring: t, flare: t, onContextRestored: () => {}, dispose: () => t.dispose() };
 }
+
+const hueOf = (color: THREE.Color) => color.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace).h * 360;
+const apart = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
+
+describe('the light of the rails', () => {
+  it('is held back in an intro and a verse and opens in a chorus, never quite out', () => {
+    expect(railLight(0)).toBeGreaterThan(0.1);
+    for (let g = 0; g < 1; g += 0.1) expect(railLight(g + 0.1)).toBeGreaterThan(railLight(g));
+    // show.ts LOOKS: a verse's glow .32, a chorus' .75
+    expect(railLight(0.75)).toBeGreaterThan(2 * railLight(0.32));
+    expect(railLight(3)).toBe(railLight(1));
+  });
+
+  it('turns from one colour to another round the wheel, as vivid all the way (mixed they would meet in grey)', () => {
+    const orange = () => new THREE.Color(0xff8020);
+    const violet = new THREE.Color(0xa855ff);
+    for (const t of [0.25, 0.5, 0.75]) {
+      const { s } = turnToward(orange(), violet, t).getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
+      expect(s).toBeGreaterThan(0.9);
+    }
+    expect(apart(hueOf(turnToward(orange(), violet, 1)), hueOf(violet))).toBeLessThan(1);
+    // the short way: over red, not over green and blue
+    expect(apart(hueOf(turnToward(orange(), violet, 0.5)), 330)).toBeLessThan(25);
+  });
+
+  it('is off a pure red and never a dark blue, and leaves any other colour as it is', () => {
+    const red = asLight(new THREE.Color(0xff0000)).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
+    expect(red.r / (red.r + red.g + red.b)).toBeLessThan(0.64);
+    expect(asLight(new THREE.Color(0x0000ff)).g).toBeGreaterThan(0.05);
+    expect(asLight(new THREE.Color(0xff9a30)).getHex()).toBe(0xff9a30);
+    expect(asLight(new THREE.Color(0x3ce0d8)).getHex()).toBe(0x3ce0d8);
+    // an orange a chorus has turned toward red goes back a little, to the side it came from
+    const turned = hueOf(asLight(new THREE.Color(0xff4424)));
+    expect(turned).toBeGreaterThan(hueOf(new THREE.Color(0xff4424)));
+    expect(turned).toBeLessThan(30);
+  });
+
+  it('stays the song’s in FEVER, the tier’s colour in the waves’ crests, and gives way to a held sound effect on its side', () => {
+    const scene = new THREE.Scene();
+    const tex = dummyTextures();
+    const stage = new CyberStage3D(scene, new THREE.Scene(), tex, { trackWidth: 4, trackLength: 24, railOuter: 0.4, reducedFlash: false, still: false });
+    const state = { ...restState(), glow: 0.75, speed: 1.4 };
+    const song = { ...restStageDirective(), primaryHex: 0xff9a30, secondaryHex: 0xffb040, accentHex: 0x3ce0d8, hueShift: 0 };
+    for (let t = 1000; t < 4000; t += 50) stage.update(state, null, song, t, true, true, 1.0, 'high', 2, true, 1.2, 0.5, 0, 6, [0, 0], [1, 0]);
+    const rails: THREE.ShaderMaterial[] = [];
+    scene.traverse((object) => {
+      const material = (object as THREE.Mesh).material;
+      if (material instanceof THREE.ShaderMaterial && material.uniforms.uOwn) rails.push(material);
+    });
+    expect(rails.length).toBe(2);
+    for (const { uniforms } of rails) {
+      expect(apart(hueOf(uniforms.uPrimary.value), hueOf(new THREE.Color(0xff9a30)))).toBeLessThan(2);
+      // x3's violet
+      expect(apart(hueOf(uniforms.uAccent.value), hueOf(new THREE.Color(0xa855ff)))).toBeLessThan(15);
+      expect(uniforms.uOwn.value).toBeCloseTo(uniforms.uSide.value < 0 ? 0.2 : 1, 5);
+    }
+    stage.dispose();
+    tex.dispose();
+  });
+});
 
 describe('Outer-track 3D velocity cyber stage (Option B rail EQ + gear slipstream + peripheral warp)', () => {
   it('provisions rail-hugging 3-band EQ, 280 gear-flank slipstream particles, and 144 peripheral warp beams', () => {

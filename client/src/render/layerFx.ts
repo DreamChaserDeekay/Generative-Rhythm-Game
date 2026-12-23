@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LIGHT_COVER, LIGHT_OVER } from './lightBlend';
 
 /**
  * The skins' hit effects drawn from a few still layers that the game moves on every frame of the screen, not
@@ -157,11 +158,23 @@ export function holdPoses(ms: number, spec: LayerSpec): LayerPose[] {
   return poses;
 }
 
+/**
+ * How white the brightest light of a hit is `ms` after it (LayerUniforms.hot, of an effect that takes a colour), of a
+ * judgement as hot as `heat` (hitVfx.ts GRADE_VFX_PROFILES): the best one's white at its moment and in its lane's colour
+ * five frames on, a pale core of it left; the lesser ones' never white. The flash of a hit is its first frames' light:
+ * held white to the end, a chord's hits ran together into one white bar.
+ */
+export function hitHeat(ms: number, heat = 1): number {
+  return heat * (0.3 + 0.7 * Math.exp(-((Math.max(0, ms) / 50) ** 2)));
+}
+
 /** A layered quad's numbers, written into its material each frame (setPoses). */
 export interface LayerUniforms {
   cells: THREE.Vector4[];
   poses: THREE.Vector4[];
   cuts: THREE.Vector4[];
+  /** How white its brightest light is (1 white, 0 in the material's colour as the rest). */
+  hot: { value: number };
   orderCell: THREE.Vector4;
   atlas: Pick<LayerSpec, 'cols' | 'rows'>;
 }
@@ -178,6 +191,7 @@ export function layerUniforms(atlas: Pick<LayerSpec, 'cols' | 'rows'>): LayerUni
     cells: Array.from({ length: SLOTS }, () => new THREE.Vector4()),
     poses: Array.from({ length: SLOTS }, () => new THREE.Vector4(1, 0, 0, 0)),
     cuts: Array.from({ length: SLOTS }, () => new THREE.Vector4(0, 1, 0, 0)),
+    hot: { value: 1 },
     orderCell: cellOf(atlas, ORDER),
     atlas,
   };
@@ -198,27 +212,20 @@ export function setPoses(u: LayerUniforms, poses: readonly LayerPose[], gain = 1
 }
 
 /**
- * The material of a layered quad: light on black, added to the screen as lightMaterial adds a sheet's
- * (premultiplied; light at least `core` bright turns white, toward the lane's colour where the effect takes it),
+ * The material of a layered quad: light on black, laid on the screen as lightMaterial lays a sheet's
+ * (premultiplied; light at least `core` bright turns white, as far as its `hot` says, the rest in the lane's colour),
  * its layers laid one over another as light over light ("screen": white over colour stays white, never brighter).
  * `inset`: half a pixel of a cell, so that a layer never reads its neighbour's.
  */
 export function layerMaterial(params: THREE.MeshBasicMaterialParameters, core: number, u: LayerUniforms, inset: number): THREE.MeshBasicMaterial {
-  const material = new THREE.MeshBasicMaterial({
-    ...params,
-    blending: THREE.CustomBlending,
-    blendEquation: THREE.AddEquation,
-    blendSrc: THREE.OneFactor,
-    blendDst: THREE.OneFactor,
-    blendSrcAlpha: THREE.OneFactor,
-    blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
-  });
+  const material = new THREE.MeshBasicMaterial({ ...params, ...LIGHT_OVER });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.layerCell = { value: u.cells };
     shader.uniforms.layerPose = { value: u.poses };
     shader.uniforms.layerCut = { value: u.cuts };
     shader.uniforms.layerOrder = { value: u.orderCell };
-    shader.fragmentShader = `uniform vec4 layerCell[ ${SLOTS} ];\nuniform vec4 layerPose[ ${SLOTS} ];\nuniform vec4 layerCut[ ${SLOTS} ];\nuniform vec4 layerOrder;\n${shader.fragmentShader}`;
+    shader.uniforms.layerHot = u.hot;
+    shader.fragmentShader = `uniform vec4 layerCell[ ${SLOTS} ];\nuniform vec4 layerPose[ ${SLOTS} ];\nuniform vec4 layerCut[ ${SLOTS} ];\nuniform vec4 layerOrder;\nuniform float layerHot;\n${shader.fragmentShader}`;
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
       `#ifdef USE_MAP
@@ -261,11 +268,10 @@ export function layerMaterial(params: THREE.MeshBasicMaterialParameters, core: n
         vec2 edge = abs( vMapUv - 0.5 );
         // (smoothstep with its edges the wrong way round is undefined in GLSL: some GPUs draw lines with it)
         light *= 1.0 - smoothstep( 0.44, 0.5, max( edge.x, edge.y ) );
-        float lightCore = smoothstep( ${core.toFixed(3)}, 1.0, max( light.r, max( light.g, light.b ) ) );
+        float lightCore = smoothstep( ${core.toFixed(3)}, 1.0, max( light.r, max( light.g, light.b ) ) ) * layerHot;
         vec3 lit = mix( sRGBTransferOETF( vec4( diffuseColor.rgb, 1.0 ) ).rgb, vec3( 1.0 ), lightCore ) * light;
-        float lightAlpha = diffuseColor.a;
-        diffuseColor.rgb = sRGBTransferEOTF( vec4( lit, 1.0 ) ).rgb * lightAlpha;
-        diffuseColor.a = min( 1.0, max( lit.r, max( lit.g, lit.b ) ) * lightAlpha );
+        diffuseColor.rgb = sRGBTransferEOTF( vec4( lit, 1.0 ) ).rgb * diffuseColor.a;
+        diffuseColor.a = ${LIGHT_COVER.toFixed(2)} * sRGBTransferOETF( vec4( vec3( max( diffuseColor.r, max( diffuseColor.g, diffuseColor.b ) ) ), 1.0 ) ).r;
       #endif`,
     );
   };

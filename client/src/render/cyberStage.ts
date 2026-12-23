@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import type { AudioReactorFrame } from '../audio/audioReactor';
 import type { Presentation } from '../settings/settings';
 import type { StageDirective } from '../stage/aiDirector';
+import { LIGHT_LUMINANCE, LIGHT_RED } from '../stage/palette';
 import type { StageState } from '../stage/sample';
 import { VISUAL_PROFILE_SPECS, type VisualProfile } from '../stage/visualProfile';
 import { FEVER_STAGE_SPECS, type FeverStageTier } from './cinematicFx';
 import type { InstrumentVoice } from './hitVfx';
+import { LIGHT_OVER, SCREEN_LIGHT_GLSL } from './lightBlend';
 import type { FxQuality } from './postFx';
 import type { VfxTextureSet } from './vfxTextures';
 
@@ -37,6 +39,61 @@ import type { VfxTextureSet } from './vfxTextures';
 export const CYBER_EQ_BANDS = 3; // Continuous 3-band spatial profile (Bass near, Mid middle, High far)
 export const SLIPSTREAM_PARTICLE_COUNT = 320;
 export const WARP_BEAM_COUNT = 160;
+
+/**
+ * How far a section opens the rails' light, by its look's glow (show.ts LOOKS; the combo's heat and FEVER add to it):
+ * held back in an intro, a break and a verse (still lit: a rail of neon, not a dark line), wide open in a chorus.
+ */
+export function railLight(glow: number): number {
+  const g = Math.min(1, Math.max(0, glow));
+  return 0.16 + 0.14 * g + 0.55 * g * g;
+}
+
+/** How far a rail gives way to the ribbon of a sound effect held on its side (fxRibbon3d.ts): two colours half through each other are a pale one. */
+const FX_YIELD = 0.8;
+
+/** The colour a FEVER tier brings to the rails: its own (x5's is near white, as light it would be white: its accent). */
+const feverRailHex = (tier: FeverStageTier): number => (tier === 4 ? FEVER_STAGE_SPECS[4].accentHex : FEVER_STAGE_SPECS[tier].primaryHex);
+
+/** How many times a second x5's waves go round the colour wheel. */
+const RAINBOW_HZ = 0.06;
+
+const hslFrom = { h: 0, s: 0, l: 0 };
+const hslTo = { h: 0, s: 0, l: 0 };
+const rgbNow = { r: 0, g: 0, b: 0 };
+const PAPER = new THREE.Color(0xffffff);
+
+/**
+ * Turns `color` `t` of the way to `target` round the colour wheel, the short way. (Mixed channel by channel, two colours
+ * far apart on it meet in grey: the rails went white and pink-grey in FEVER whatever the song's colours were.)
+ */
+export function turnToward(color: THREE.Color, target: THREE.Color, t: number): THREE.Color {
+  color.getHSL(hslFrom, THREE.SRGBColorSpace);
+  target.getHSL(hslTo, THREE.SRGBColorSpace);
+  let turn = hslTo.h - hslFrom.h;
+  turn -= Math.round(turn);
+  return color.setHSL(
+    (hslFrom.h + turn * t + 1) % 1,
+    hslFrom.s + (hslTo.s - hslFrom.s) * t,
+    hslFrom.l + (hslTo.l - hslFrom.l) * t,
+    THREE.SRGBColorSpace,
+  );
+}
+
+/**
+ * A colour as a light may be (stage/palette.ts), after a section's turn or a FEVER tier's: off pure red, to the side of
+ * red it is on (an orange stays an orange; halfway between the sides it is made paler), and a dark blue paler.
+ */
+export function asLight(color: THREE.Color): THREE.Color {
+  const { r, g, b } = color.getRGB(rgbNow, THREE.SRGBColorSpace);
+  const short = r * (1 / LIGHT_RED - 1) - g - b;
+  if (r > 0 && short > 0) {
+    const side = Math.max(-1, Math.min(1, (g - b) / (0.15 * r)));
+    color.setRGB(r, g + (short * (1 + side)) / 2, b + (short * (1 - side)) / 2, THREE.SRGBColorSpace);
+  }
+  const seen = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
+  return seen < LIGHT_LUMINANCE ? color.lerp(PAPER, (LIGHT_LUMINANCE - seen) / (1 - seen)) : color;
+}
 
 export interface CyberStageStats {
   active: boolean;
@@ -95,17 +152,18 @@ uniform vec4 uWaveWidth;     // 4 wave Gaussian sharpness values (6.0 = heavy ba
 uniform float uHoldFlow;     // 0..1 sustained long-note energy flowing seamlessly up this rail
 uniform float uChordPulse;   // 0..1 synchronized chord twin-crest harmonic
 uniform float uReleaseFold;  // 0..1 crisp fold-in residue near judge line when a long note finishes
-uniform float uFever;
 uniform float uTime;
-uniform float uGain;
+uniform float uGain;         // the rail's own light: as far as the section opens it (railLight)
+uniform float uWaveGain;     // the light of what the keys send up it
+uniform float uOwn;          // how much of its own colour it keeps under a sound effect's ribbon (FX_YIELD)
 uniform float uSide;         // -1 = left rail, +1 = right rail
 uniform float uOutputSrgb;
 
 out vec4 outColor;
-${LINEAR_TO_SRGB_GLSL}
+${SCREEN_LIGHT_GLSL}
 
 void main() {
-  if (uGain <= 0.004) discard;
+  if (max(uGain, uWaveGain) <= 0.004) discard;
   // outward: 0 = flush against outer rail edge, 1 = far outward edge away from track
   float outward = uSide > 0.0 ? vUv.x : (1.0 - vUv.x);
 
@@ -139,24 +197,33 @@ void main() {
 
   // Geometric outward-swelling wave contour: sleek at rest (~0.16), swells outward on keypress & twin-crests on chords
   float contour = clamp(0.14 + 0.20 * bandLevel + 0.44 * min(1.22, ripple) + 0.18 * undulate + 0.09 * uHitPulse + 0.08 * uChordPulse, 0.10, 0.84);
-  float innerRim = exp(-pow(outward * 15.0, 2.0)) * (0.44 + 0.42 * min(1.0, bandLevel) + 0.68 * min(1.22, ripple) + 0.45 * relFold);
-  // Crisp glowing liquid crest riding along the undulating outer edge (+ secondary chord echo crest)
-  float crestLine = exp(-pow((outward - contour) * 15.0, 2.0)) * (0.14 + 0.88 * min(1.22, ripple) + 0.34 * uHitPulse);
-  float twinCrest = uChordPulse * exp(-pow((outward - contour * 0.62) * 18.0, 2.0)) * (0.48 * min(1.2, ripple));
-  float insideWave = smoothstep(0.0, 0.04, outward) * (1.0 - smoothstep(contour * 0.55, contour + 0.13, outward));
-  float glowBody = insideWave * (0.24 + 0.52 * min(1.18, level) + 0.38 * shimmerWave);
+  // The rail's own light: a thin line along the track's edge, and its glow falling off outward
+  float innerRim = exp(-pow(outward * 19.0, 2.0)) * (0.72 + 0.38 * min(1.0, bandLevel));
+  float fall = exp(-outward * 7.0) * (0.12 + 0.30 * min(1.0, bandLevel));
+  // The wave of a key press on it: a crisp liquid crest riding along the undulating outer edge (+ secondary chord echo
+  // crest), over a body that is seen through, a little of it thicker toward the crest as water is. (As bright as the
+  // crest, it was a solid slab as wide as the ribbon.)
+  float crestLine = exp(-pow((outward - contour) * 19.0, 2.0)) * (0.04 + 1.05 * min(1.22, ripple) + 0.20 * uHitPulse);
+  float twinCrest = uChordPulse * exp(-pow((outward - contour * 0.62) * 22.0, 2.0)) * (0.55 * min(1.2, ripple));
+  float insideWave = smoothstep(0.0, 0.04, outward) * (1.0 - smoothstep(contour * 0.55, contour + 0.10, outward));
+  float waveBody = insideWave * (0.35 + 0.65 * smoothstep(contour * 0.35, contour, outward)) * (0.03 * min(1.18, level) + 0.13 * min(1.22, ripple) + 0.10 * shimmerWave);
+  float rimWave = exp(-pow(outward * 19.0, 2.0)) * (0.55 * min(1.22, ripple) + 0.45 * relFold);
   // Seamless soft taper only at the very near-camera & far-horizon endpoints
   float endFade = smoothstep(0.0, 0.04, vUv.y) * smoothstep(1.0, 0.92, vUv.y);
   float flow = 0.90 + 0.10 * sin(vUv.y * 12.566 - uTime * 4.5);
-  float shape = (innerRim * 1.10 + glowBody + crestLine * 0.95 + twinCrest + relFold * 0.75) * endFade * flow;
-  if (shape <= 0.004) discard;
+  float rail = (innerRim + fall) * endFade * flow * uGain;
+  float body = (waveBody + rimWave) * endFade * flow * uWaveGain;
+  float crest = (crestLine + twinCrest + relFold * 0.75) * endFade * flow * uWaveGain;
+  if (rail + body + crest <= 0.002) discard;
 
-  vec3 bandCol = mix(uPrimary, uSecondary, smoothstep(0.15, 0.90, vUv.y) * 0.58);
-  bandCol = mix(bandCol, uAccent, clamp(uFever * 0.42 + bandLevel * 0.18 + ripple * 0.48 + uHitPulse * 0.24 + uChordPulse * 0.22, 0.0, 0.88));
-  vec3 col = mix(bandCol, vec3(1.0), clamp((innerRim * 0.32 + crestLine * 0.58 + twinCrest * 0.45 + ripple * 0.32 + relFold * 0.50), 0.0, 0.78));
-  vec3 lit = col * shape * uGain;
-  if (uOutputSrgb > 0.5) lit = linearToSrgb(lit);
-  outColor = vec4(lit, 1.0);
+  // The rail in the song's own colour, a shade further round toward its second one up the track, and the wave swelling
+  // out of it in the same. Only the wave's crests, thin lines, are in the second one, or a FEVER tier's: laid over the
+  // rest (added, colours far apart on the wheel turn white), and no wider, for they are muddy where they mix
+  vec3 railLit = mix(uPrimary, uSecondary, smoothstep(0.15, 0.90, vUv.y)) * ((rail + body) * uOwn);
+  float white = uOutputSrgb * clamp((crestLine * 0.24 + twinCrest * 0.18) * ripple + relFold * 0.35, 0.0, 0.35);
+  vec3 crestLit = mix(uAccent, vec3(1.0), white) * crest;
+  vec4 c = screenLight(crestLit);
+  outColor = uOutputSrgb > 0.5 ? c + (1.0 - c.a) * screenLight(railLit) : vec4(crestLit + (1.0 - c.a) * railLit, 1.0);
 }`;
 
 // ── 2) GPU-Instanced Gear-Flank & Rail-Side 3D Slipstream Particles Shader ───────
@@ -263,11 +330,12 @@ void main() {
     float head = exp(-pow((1.0 - vUv.y) * 4.8, 2.0));
     float tail = smoothstep(0.0, 0.88, vUv.y) * smoothstep(1.0, 0.88, vUv.y) * 0.76;
     shape = (head * 1.35 * (coreW + haloW * 0.60) + tail * (coreW + haloW * 0.45)) * vAlpha;
-    coreHot = clamp(head * 0.78 * coreW, 0.0, 0.86);
+    coreHot = clamp(head * 0.55 * coreW, 0.0, 0.6);
   }
   if (shape <= 0.004) discard;
 
-  vec3 base = mix(uPrimary, mix(uSecondary, uAccent, 0.55), vColorMix);
+  // (each in one of the song's three colours: mixed, colours far apart on the wheel turn grey)
+  vec3 base = vColorMix < 0.45 ? uPrimary : (vColorMix < 0.76 ? uSecondary : uAccent);
   // Subtle genre color temperature accent (warm amber for jazz brass, cool pearl for classical water)
   if (uMaterial < 0.5) base = mix(base, vec3(0.86, 0.94, 1.0), 0.28);
   else if (uMaterial < 1.5) base = mix(base, vec3(1.0, 0.76, 0.44), 0.42);
@@ -359,8 +427,8 @@ void main() {
   float shape = core * (tip * 0.86 + headHot * 0.64) * vAlpha;
   if (shape <= 0.004) discard;
 
-  vec3 col = mix(uPrimary, uAccent, vColorMix);
-  col = mix(col, vec3(1.0), clamp(headHot * 0.72 * core, 0.0, 0.78));
+  vec3 col = vColorMix < 0.62 ? uPrimary : uAccent;
+  col = mix(col, vec3(1.0), clamp(headHot * 0.55 * core, 0.0, 0.6));
   vec3 lit = col * shape * uIntensity * uGain;
   if (uOutputSrgb > 0.5) lit = linearToSrgb(lit);
   outColor = vec4(lit, 1.0);
@@ -374,7 +442,6 @@ in float vViewZ;
 
 uniform sampler2D uFlowTex;
 uniform vec3 uPrimary;
-uniform vec3 uAccent;
 uniform float uTime;
 uniform float uScroll;
 uniform float uSubBass;
@@ -383,15 +450,16 @@ uniform vec4 uWavePos;
 uniform vec4 uWaveAmp;
 uniform float uFever;
 uniform float uGain;
+uniform float uWaveGain;
 uniform float uTrackLen;
 uniform float uSide;       // -1 = left rail, +1 = right rail
 uniform float uOutputSrgb;
 
 out vec4 outColor;
-${LINEAR_TO_SRGB_GLSL}
+${SCREEN_LIGHT_GLSL}
 
 void main() {
-  if (uGain <= 0.004) discard;
+  if (max(uGain, uWaveGain) <= 0.004) discard;
   // vUv.x: 0..1 across narrow outer rail strip; outward = 0 flush against rail, 1 outer feather
   float outward = uSide > 0.0 ? vUv.x : (1.0 - vUv.x);
   float across = smoothstep(0.0, 0.14, outward) * exp(-max(0.0, outward - 0.14) * 5.2);
@@ -408,14 +476,14 @@ void main() {
   ugWave += exp(-pow((vUv.y - uWavePos.w) * 11.0, 2.0)) * uWaveAmp.w;
   ugWave = min(1.35, ugWave);
   float rippleShimmer = uTime > 0.0 ? (0.5 + 0.5 * sin(vUv.y * 24.0 - uTime * 11.0 + uSide * 1.3)) * (0.45 * uHitPulse + 0.55 * ugWave) : 0.0;
-  float energy = across * (0.42 + 0.30 * flow + 0.42 * speedTick + 0.24 * uSubBass + 0.58 * ugWave + 0.26 * rippleShimmer) * depthFade;
-  if (energy <= 0.004) discard;
+  // The rail's glow on the ground with the speed ticks in it, and the keys' wave
+  float glow = across * (0.16 + 0.26 * flow + (0.62 + 0.25 * uFever) * speedTick + 0.20 * uSubBass) * depthFade;
+  float wave = across * (0.20 * ugWave + 0.14 * rippleShimmer) * depthFade;
+  float energy = glow * uGain + wave * uWaveGain;
+  if (energy <= 0.002) discard;
 
-  vec3 col = mix(uPrimary, uAccent, clamp(uFever * 0.52 + speedTick * 0.22 + ugWave * 0.45 + rippleShimmer * 0.22, 0.0, 0.88));
-  col = mix(col, vec3(1.0), clamp((speedTick * 0.40 + ugWave * 0.52 + rippleShimmer * 0.18) * across, 0.0, 0.72));
-  vec3 lit = col * energy * uGain;
-  if (uOutputSrgb > 0.5) lit = linearToSrgb(lit);
-  outColor = vec4(lit, 1.0);
+  vec3 lit = mix(uPrimary, vec3(1.0), clamp(speedTick * 0.30 * across, 0.0, 0.3)) * energy;
+  outColor = uOutputSrgb > 0.5 ? screenLight(lit) : vec4(lit, 1.0);
 }`;
 
 // ── Deterministic Procedural Geometry Builders ───────────────────────────────────
@@ -617,6 +685,8 @@ export class CyberStage3D {
   private lastArchitecture = 'velocity-corridor';
   private lastFeverTier: FeverStageTier = 0;
   private smoothFeverTier = 0;
+  /** How far round the wheel x5's waves are (turns). */
+  private rainbow = 0;
 
   constructor(
     scene: THREE.Scene,
@@ -649,14 +719,15 @@ export class CyberStage3D {
     this.trackOccluder.renderOrder = -0.2;
     this.bloomGroup.add(this.trackOccluder);
 
-    const makeAdditiveMat = (vertexShader: string, fragmentShader: string, uniforms: Record<string, THREE.IUniform>) =>
+    // (`over`: the rails' on the screen, wide lights that lie on each other; the specks are too small to pile up)
+    const makeAdditiveMat = (vertexShader: string, fragmentShader: string, uniforms: Record<string, THREE.IUniform>, over = false) =>
       new THREE.RawShaderMaterial({
         glslVersion: THREE.GLSL3,
         vertexShader,
         fragmentShader,
         uniforms,
         transparent: true,
-        blending: THREE.AdditiveBlending,
+        ...(over ? LIGHT_OVER : { blending: THREE.AdditiveBlending }),
         depthTest: false,
         depthWrite: false,
         side: THREE.DoubleSide,
@@ -684,13 +755,14 @@ export class CyberStage3D {
         uHoldFlow: { value: 0 },
         uChordPulse: { value: 0 },
         uReleaseFold: { value: 0 },
-        uFever: { value: 0 },
         uTime: { value: 0 },
         uGain: { value: srgb > 0.5 ? 0.55 : 0.72 },
+        uWaveGain: { value: 0 },
+        uOwn: { value: 1 },
         uSide: { value: side },
         uOutputSrgb: { value: srgb },
       });
-      const sMat = makeAdditiveMat(BASIC_VERTEX, CYBER_RAIL_EQ_FRAGMENT, makeUniforms(1));
+      const sMat = makeAdditiveMat(BASIC_VERTEX, CYBER_RAIL_EQ_FRAGMENT, makeUniforms(1), true);
       const bMat = makeAdditiveMat(BASIC_VERTEX, CYBER_RAIL_EQ_FRAGMENT, makeUniforms(0));
       const sMesh = new THREE.Mesh(this.railRibbonGeo, sMat);
       sMesh.position.set(baseX, 0.014, ribbonCenterZ);
@@ -781,7 +853,6 @@ export class CyberStage3D {
       const makeUgUniforms = (srgb: number) => ({
         uFlowTex: { value: textures.flow },
         uPrimary: { value: this.colorPrimary.clone() },
-        uAccent: { value: this.colorAccent.clone() },
         uTime: { value: 0 },
         uScroll: { value: 0 },
         uSubBass: { value: 0 },
@@ -794,11 +865,12 @@ export class CyberStage3D {
         uReleaseFold: { value: 0 },
         uFever: { value: 0 },
         uGain: { value: srgb > 0.5 ? 0.62 : 0.92 },
+        uWaveGain: { value: 0 },
         uTrackLen: { value: options.trackLength },
         uSide: { value: side },
         uOutputSrgb: { value: srgb },
       });
-      const sMat = makeAdditiveMat(BASIC_VERTEX, CYBER_UNDERGLOW_FRAGMENT, makeUgUniforms(1));
+      const sMat = makeAdditiveMat(BASIC_VERTEX, CYBER_UNDERGLOW_FRAGMENT, makeUgUniforms(1), true);
       const bMat = makeAdditiveMat(BASIC_VERTEX, CYBER_UNDERGLOW_FRAGMENT, makeUgUniforms(0));
       const sMesh = new THREE.Mesh(this.railGeo, sMat);
       sMesh.position.set(side * (halfW + options.railOuter + stripW * 0.5 + 0.04), 0.008, -options.trackLength / 2 + 4);
@@ -906,6 +978,7 @@ export class CyberStage3D {
     beatPulse = 0,
     materialIndex = 6,
     holdSides: readonly [number, number] = [0, 0],
+    fxSides: readonly [number, number] = [0, 0],
   ): void {
     const active = stage !== null && arenaEnabled;
     this.lastActive = active;
@@ -967,7 +1040,8 @@ export class CyberStage3D {
       this.colorAccent.offsetHSL(hueShiftRad, 0, 0);
     }
 
-    // Smooth FEVER x2..x5 color & velocity tier evolution
+    // Smooth FEVER x2..x5 color & velocity tier evolution. The rails stay the song's: the tier's colour is in the
+    // crests of the keys' waves and in the specks
     const tierStep = this.still ? 1 : Math.min(1, dtSec * 4.5);
     this.smoothFeverTier += (feverTier - this.smoothFeverTier) * tierStep;
     const effTier = this.smoothFeverTier;
@@ -979,34 +1053,19 @@ export class CyberStage3D {
     const smoothWarpBoost = loSpec.warpBoost + (hiSpec.warpBoost - loSpec.warpBoost) * tierFrac;
     const smoothStageLift = loSpec.stageLift + (hiSpec.stageLift - loSpec.stageLift) * tierFrac;
     if (effTier > 0.01) {
-      const tierBlend = Math.min(0.84, 0.28 * Math.min(1, effTier) + effTier * 0.14);
-      this.feverColorScratch.setHex(loSpec.primaryHex);
-      if (hiIdx !== loIdx) {
-        this.colorScratch.setHex(hiSpec.primaryHex);
-        this.feverColorScratch.lerp(this.colorScratch, tierFrac);
-      }
-      this.colorPrimary.lerp(this.feverColorScratch, tierBlend);
-
-      this.feverColorScratch.setHex(loSpec.secondaryHex);
-      if (hiIdx !== loIdx) {
-        this.colorScratch.setHex(hiSpec.secondaryHex);
-        this.feverColorScratch.lerp(this.colorScratch, tierFrac);
-      }
-      this.colorSecondary.lerp(this.feverColorScratch, tierBlend);
-
-      this.feverColorScratch.setHex(loSpec.accentHex);
-      if (hiIdx !== loIdx) {
-        this.colorScratch.setHex(hiSpec.accentHex);
-        this.feverColorScratch.lerp(this.colorScratch, tierFrac);
-      }
-      this.colorAccent.lerp(this.feverColorScratch, tierBlend);
-
-      if (feverTier === 4 && !this.still && !this.reducedFlash) {
-        const drift = (animSec * 0.06) % 1;
-        this.colorPrimary.offsetHSL(drift, 0, 0);
-        this.colorAccent.offsetHSL((drift + 0.33) % 1, 0, 0);
-      }
+      this.feverColorScratch.setHex(feverRailHex(loIdx));
+      if (hiIdx !== loIdx) turnToward(this.feverColorScratch, this.colorScratch.setHex(feverRailHex(hiIdx)), tierFrac);
+      turnToward(this.colorAccent, this.feverColorScratch, 0.9 * Math.min(1, effTier));
     }
+    // x5: the crests go slowly round the whole wheel (and back the short way as it ends)
+    const x5 = Math.max(0, effTier - 3);
+    if (x5 > 0 && !this.still && !this.reducedFlash) {
+      this.rainbow = (this.rainbow + dtSec * RAINBOW_HZ * x5) % 1;
+      this.colorAccent.offsetHSL((this.rainbow - Math.round(this.rainbow)) * x5, 0, 0);
+    } else this.rainbow = 0;
+    asLight(this.colorPrimary);
+    asLight(this.colorSecondary);
+    asLight(this.colorAccent);
 
     // Audio & rhythm signals: smoothly damped 3-band energy (frozen under `still`)
     const stageBeatPulse = this.still ? 0 : Math.max(0, Math.min(1, stage.pulse * 0.55));
@@ -1113,10 +1172,14 @@ export class CyberStage3D {
       }
     }
 
-    // Sleek calm idle rail glow; swells brightly on active key-press waves so ripples pop vividly without idle bloom bleed
-    const activeRailPulse = Math.max(this.railPulse[0], this.railPulse[1]);
-    const eqSceneGain = (0.42 + 0.18 * stage.glow + 0.16 * fever + 0.18 * activeRailPulse) * dimMask * (this.reducedFlash ? 0.45 : 1);
-    const eqBloomGain = Math.min(0.54 + 0.28 * activeRailPulse, eqSceneGain * (0.50 + 0.18 * activeRailPulse) * bloomMult);
+    // The rails as bright as the section opens them; the keys' waves follow it less, for they answer the player in a
+    // quiet verse as well
+    const open = railLight(stage.glow);
+    const calmFlash = this.reducedFlash ? 0.45 : 1;
+    const eqSceneGain = (open + 0.08 * fever) * dimMask * calmFlash;
+    const waveSceneGain = (0.26 + 0.6 * open + 0.08 * fever) * dimMask * calmFlash;
+    const eqBloomGain = Math.min(0.54, eqSceneGain * 0.62 * bloomMult);
+    const waveBloomGain = Math.min(0.5, waveSceneGain * 0.48 * bloomMult);
     for (let idx = 0; idx < this.railRibbons.length; idx++) {
       const ribbon = this.railRibbons[idx];
       const sideIdx = ribbon.side < 0 ? 0 : 1;
@@ -1124,9 +1187,10 @@ export class CyberStage3D {
       const wAmp = this.waveAmpScratch[sideIdx];
       const wWid = this.waveWidthScratch[sideIdx];
       const hitPulse = this.railPulse[sideIdx];
-      for (const [mat, gain] of [
-        [ribbon.sceneMat, eqSceneGain],
-        [ribbon.bloomMat, eqBloomGain],
+      const own = 1 - FX_YIELD * Math.min(1, fxSides[sideIdx]);
+      for (const [mat, gain, waveGain] of [
+        [ribbon.sceneMat, eqSceneGain, waveSceneGain],
+        [ribbon.bloomMat, eqBloomGain, waveBloomGain],
       ] as const) {
         mat.uniforms.uPrimary.value.copy(this.colorPrimary);
         mat.uniforms.uSecondary.value.copy(this.colorSecondary);
@@ -1141,17 +1205,19 @@ export class CyberStage3D {
         mat.uniforms.uHoldFlow.value = this.railHold[sideIdx];
         mat.uniforms.uChordPulse.value = this.railChordPulse;
         mat.uniforms.uReleaseFold.value = this.railRelease[sideIdx];
-        mat.uniforms.uFever.value = fever;
         mat.uniforms.uTime.value = animSec;
         mat.uniforms.uGain.value = gain;
+        mat.uniforms.uWaveGain.value = waveGain;
+        mat.uniforms.uOwn.value = own;
       }
     }
 
     // 2) Update Gear-Flank & Rail-Side 3D Slipstream Particles (density-driven + note-speed proportional + genre material)
     const dirWarp = directive?.warpIntensity ?? 0.35;
     const bridgeSlipScale = 1 - 0.72 * this.smoothBridgeCalm;
+    const awake = Math.min(1, stage.glow / 0.32); // a verse's glow: all of the particles' resting light from there on
     const rawSlip = Math.max(
-      0.38,
+      0.22 + 0.16 * awake,
       stage.lines * 0.88,
       stage.glow * 0.66 + bass * 0.30,
       fever * 0.68 + smoothStageLift * 0.42,
@@ -1172,8 +1238,8 @@ export class CyberStage3D {
         (0.20 + 0.36 * speedFactor + stage.lines * 0.35 + fever * 0.28 + stage.burstLight * 0.3) * profSpec.particleSpeedMul,
       );
       for (const [mat, gain] of [
-        [this.slipSceneMat, this.reducedFlash ? 0.26 : 0.70 * hyperBlurDamp],
-        [this.slipBloomMat, Math.min(0.32, 0.28 * hyperBlurDamp * bloomMult)],
+        [this.slipSceneMat, this.reducedFlash ? 0.26 : hyperBlurDamp],
+        [this.slipBloomMat, Math.min(0.4, 0.35 * hyperBlurDamp * bloomMult)],
       ] as const) {
         mat.uniforms.uScroll.value = this.slipScroll;
         mat.uniforms.uStretch.value = slipStretch;
@@ -1190,7 +1256,7 @@ export class CyberStage3D {
     // 3) Update Peripheral Hyper-Speed 3D Warp Streaks (clears first on 'break' bridges so traces breathe!)
     const bridgeWarpScale = 1 - 0.88 * this.smoothBridgeCalm;
     const rawWarp = Math.max(
-      0.28,
+      0.16 + 0.12 * awake,
       stage.lines,
       stage.burstLight * 0.85,
       fever * 0.65 + smoothStageLift * 0.45,
@@ -1208,8 +1274,8 @@ export class CyberStage3D {
         (0.18 + 0.34 * speedFactor + stage.lines * 0.45 + fever * 0.32 + stage.burstLight * 0.35 + high * 0.2) * profSpec.particleSpeedMul,
       );
       for (const [mat, gain] of [
-        [this.warpSceneMat, this.reducedFlash ? 0.24 : 0.62 * hyperBlurDamp],
-        [this.warpBloomMat, Math.min(0.28, 0.24 * hyperBlurDamp * bloomMult)],
+        [this.warpSceneMat, this.reducedFlash ? 0.24 : 0.9 * hyperBlurDamp],
+        [this.warpBloomMat, Math.min(0.35, 0.3 * hyperBlurDamp * bloomMult)],
       ] as const) {
         mat.uniforms.uScroll.value = this.warpScroll;
         mat.uniforms.uIntensity.value = warpIntensity;
@@ -1222,21 +1288,19 @@ export class CyberStage3D {
     }
 
     // 4) Update Dual Outer Track Rail High-Speed Aero Underglow & Speed Ticks (synchronized with key-press rail waves)
-    const railGain = (0.38 + 0.22 * subBass + 0.20 * fever + 0.14 * activeRailPulse) * dimMask * (this.reducedFlash ? 0.45 : 1);
-    const railBloomGain = Math.min(0.54 + 0.24 * activeRailPulse, railGain * (0.46 + 0.16 * activeRailPulse) * bloomMult);
-    this.colorScratch.copy(this.colorPrimary).lerp(this.colorAccent, fever * 0.45);
+    const railGain = (0.14 + 0.55 * open + 0.22 * subBass + 0.08 * fever) * dimMask * calmFlash;
+    const railBloomGain = Math.min(0.54, railGain * 0.5 * bloomMult);
     for (let i = 0; i < this.underglows.length; i++) {
       const ug = this.underglows[i];
       const sideIdx = i === 0 ? 0 : 1;
       const hitPulse = this.railPulse[sideIdx];
       const wPos = this.wavePosScratch[sideIdx];
       const wAmp = this.waveAmpScratch[sideIdx];
-      for (const [mat, gain] of [
-        [ug.sceneMat, railGain],
-        [ug.bloomMat, railBloomGain],
+      for (const [mat, gain, waveGain] of [
+        [ug.sceneMat, railGain, waveSceneGain],
+        [ug.bloomMat, railBloomGain, waveBloomGain],
       ] as const) {
-        mat.uniforms.uPrimary.value.copy(this.colorScratch);
-        mat.uniforms.uAccent.value.copy(this.colorAccent);
+        mat.uniforms.uPrimary.value.copy(this.colorPrimary);
         mat.uniforms.uTime.value = animSec;
         mat.uniforms.uScroll.value = this.still ? 0 : this.railScroll;
         mat.uniforms.uSubBass.value = subBass;
@@ -1245,6 +1309,7 @@ export class CyberStage3D {
         mat.uniforms.uWaveAmp.value.copy(wAmp);
         mat.uniforms.uFever.value = fever;
         mat.uniforms.uGain.value = gain;
+        mat.uniforms.uWaveGain.value = waveGain;
       }
     }
   }
@@ -1278,6 +1343,7 @@ export class CyberStage3D {
     this.lastParticleVelocityScale = 1.0;
     this.lastFeverTier = 0;
     this.smoothFeverTier = 0;
+    this.rainbow = 0;
     this.sceneGroup.visible = false;
     this.bloomGroup.visible = false;
   }

@@ -1,4 +1,5 @@
 import type { Chart } from '../engine/types';
+import type { StageLight } from './palette';
 import { seedOf } from './show';
 import type { SceneKind } from './structure';
 import {
@@ -354,6 +355,19 @@ export function restStageDirective(): StageDirective {
     secondaryHex: 0x7a5cff,
     accentHex: 0xff3ca6,
   };
+}
+
+/**
+ * A sampled directive with its light in the cover's colours (palette.ts stageLight), not the script's own, which was
+ * written without seeing it. No turn of the script's either: the light goes round only as far as the backdrop behind it
+ * does (the show's `hue`), and stays the colour of the cover it is beside.
+ */
+export function lightFromCover(out: StageDirective, light: StageLight): StageDirective {
+  out.primaryHex = light.primary;
+  out.secondaryHex = light.secondary;
+  out.accentHex = light.accent;
+  out.hueShift = 0;
+  return out;
 }
 
 /**

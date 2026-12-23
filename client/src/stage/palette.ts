@@ -2,9 +2,10 @@ import { context2d, paintCanvas } from '../render/paintCanvas';
 
 /**
  * A song's colours, taken from its jacket: the stage's light is in them (the backdrop's, the wash over the
- * picture, the tinted flash, the burst out of the lane's far end). Three: the jacket's main colour, a second one well apart from it, and
- * an accent (the most vivid). A jacket with next to no colour (a black and white one), and a song without a
- * jacket, get colours from the song's own number instead, so that every song has its own.
+ * picture, the tinted flash, the burst out of the lane's far end; the rails and the specks beside them: stageLight).
+ * Three: the jacket's main colour, a second one well apart from it, and an accent (the most vivid). A jacket with next
+ * to no colour (a black and white one), and a song without a jacket, get colours from the song's own number instead,
+ * so that every song has its own.
  */
 export type Rgb = readonly [number, number, number];
 
@@ -12,13 +13,26 @@ export interface Palette {
   main: Rgb;
   second: Rgb;
   accent: Rgb;
+  /** From the song's number: its jacket has no colour to speak of (or there is none). */
+  seeded?: true;
+  /** The jacket is all of one colour: `second` is none of its own. */
+  single?: true;
+}
+
+/** The colours (sRGB numbers) of the light round the track: the rails', what they run to up the track, and the keys' waves on them. */
+export interface StageLight {
+  primary: number;
+  secondary: number;
+  accent: number;
 }
 
 const BINS = 24;
 /** The second colour is at least this far round from the main one (degrees). */
 const APART_DEG = 50;
-/** A jacket whose vivid share is under this has no colour to speak of. */
-const GREY_SHARE = 0.04;
+/** A jacket with less vivid colour than this share of its brightness has none to speak of (by the share: a dark jacket's colour is one too). */
+const GREY_SHARE = 0.045;
+/** A colour well apart from the main one is the jacket's second from this share of the main one's weight on (a teal drum in a brown yard). */
+const SECOND_SHARE = 0.05;
 
 function hsv(r: number, g: number, b: number): [number, number, number] {
   const max = Math.max(r, g, b);
@@ -67,7 +81,43 @@ function lit(h: number, s: number, v: number): Rgb {
 export function seededPalette(seed: number): Palette {
   const hue = (seed >>> 0) % 360;
   const turn = 110 + ((seed >>> 9) % 100);
-  return { main: lit(hue, 0.62, 0.9), second: lit(hue + turn, 0.6, 0.9), accent: lit(hue + 35, 0.8, 1) };
+  return { main: lit(hue, 0.62, 0.9), second: lit(hue + turn, 0.6, 0.9), accent: lit(hue + 35, 0.8, 1), seeded: true };
+}
+
+/** How far round from the rails' colour the one they run to is at most (degrees): a shade of the same light, not a third colour. */
+const RUN_DEG = 16;
+/** How pale the keys' waves are on the rails of a jacket of one colour (1 white). */
+const SINGLE_PALE = 0.6;
+/** A light's least luminance (0..1), and the most red it may be of all its light (WCAG 2.3.1 counts a saturated red's flashes apart). */
+export const LIGHT_LUMINANCE = 0.16;
+export const LIGHT_RED = 0.62;
+
+/** A hue as a light's colour: vivid (or `pale` so much), and paler only where vivid it would be dark (blue, violet) or too red. */
+function neon(hue: number, pale = 0): number {
+  const linear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  for (let s = 0.86; ; s -= 0.04) {
+    const [r, g, b] = rgbOfHsv(hue, s, 1);
+    const seen = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    if (s > 0.5 && (seen < LIGHT_LUMINANCE || r / (r + g + b) > LIGHT_RED)) continue;
+    const [red, green, blue] = [r, g, b].map((c) => Math.round(255 * (c + (1 - c) * pale)));
+    return (red << 16) | (green << 8) | blue;
+  }
+}
+
+/**
+ * The light round the track in a song's colours: the rails in its main colour, a shade nearer its second one up the
+ * track, and the crests of the keys' waves on them in the second one itself (a jacket's all of one colour: in a pale
+ * shade of it). Only the hues are the jacket's: a brown one's light is amber, for brown light is a dim one.
+ */
+export function stageLight({ main, second, single }: Palette): StageLight {
+  const [from] = hsv(...main);
+  const [to] = hsv(...second);
+  const turn = ((to - from + 540) % 360) - 180;
+  return {
+    primary: neon(from),
+    secondary: neon(from + Math.max(-RUN_DEG, Math.min(RUN_DEG, turn))),
+    accent: single ? neon(from, SINGLE_PALE) : neon(to),
+  };
 }
 
 /**
@@ -81,14 +131,14 @@ export function paletteOf(pixels: ArrayLike<number>, seed: number): Palette {
   const sumX = new Float64Array(BINS);
   const sumY = new Float64Array(BINS);
   let vivid = 0;
-  let count = 0;
+  let bright = 0;
   for (let i = 0; i + 3 < pixels.length; i += 4) {
     if (pixels[i + 3] < 128) continue;
     const [h, s, v] = hsv(pixels[i] / 255, pixels[i + 1] / 255, pixels[i + 2] / 255);
-    count++;
-    // (a colour counts by how vivid it is: a grey wall says nothing of the jacket's colours)
+    bright += v;
+    // (a colour counts by how vivid it is: a grey wall says nothing of the jacket's colours, nor does the noise in its black)
     const w = s * s * v;
-    if (w < 0.02) continue;
+    if (w < 0.004) continue;
     vivid += w;
     const bin = Math.min(BINS - 1, Math.floor((h / 360) * BINS));
     weight[bin] += w;
@@ -98,7 +148,7 @@ export function paletteOf(pixels: ArrayLike<number>, seed: number): Palette {
     sumX[bin] += Math.cos(a) * w;
     sumY[bin] += Math.sin(a) * w;
   }
-  if (count === 0 || vivid / count < GREY_SHARE) return seededPalette(seed);
+  if (bright <= 0 || vivid < GREY_SHARE * bright) return seededPalette(seed);
   // a bin with its neighbours: a colour that falls on a bin's edge is one colour still
   const around = (b: number) => weight[b] + 0.6 * (weight[(b + 1) % BINS] + weight[(b + BINS - 1) % BINS]);
   const colorOf = (b: number): [number, number, number] => {
@@ -126,10 +176,16 @@ export function paletteOf(pixels: ArrayLike<number>, seed: number): Palette {
   let other = -1;
   for (let b = 0; b < BINS; b++) if (far(b) && (other < 0 || around(b) > around(other))) other = b;
   // a jacket all of one colour: its second is the same colour turned a third of the way round
-  const second = other >= 0 && around(other) > 0.08 * around(first) ? colorOf(other) : ([h1 + 120, s1, v1] as [number, number, number]);
+  const single = other < 0 || around(other) <= SECOND_SHARE * around(first);
+  const second = single ? ([h1 + 120, s1, v1] as [number, number, number]) : colorOf(other);
   // the accent: the more vivid of the two, pushed brighter
   const pick = second[1] * second[2] > s1 * v1 ? second : ([h1, s1, v1] as [number, number, number]);
-  return { main: lit(h1, s1, v1), second: lit(second[0], second[1], second[2]), accent: rgbOfHsv(pick[0], Math.min(0.95, Math.max(0.7, pick[1])), 1) };
+  return {
+    main: lit(h1, s1, v1),
+    second: lit(second[0], second[1], second[2]),
+    accent: rgbOfHsv(pick[0], Math.min(0.95, Math.max(0.7, pick[1])), 1),
+    ...(single ? { single } : {}),
+  };
 }
 
 export function cssColor([r, g, b]: Rgb): string {

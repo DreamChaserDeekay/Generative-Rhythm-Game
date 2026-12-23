@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LIGHT_OVER, SCREEN_LIGHT_GLSL } from './lightBlend';
 
 /**
  * Localized Judge-Line Plasma Ripple Wave Overlay (Phase 2).
@@ -6,7 +7,7 @@ import * as THREE from 'three';
  * Injects traveling plasma energy waves along the judge line's horizontal axis whenever a lane is struck
  * (up to 12 concurrent waves in a GPU uniform ring buffer, with constructive interference on chords).
  *
- * Geometry is strictly static at `y = LINE_Y` inside `judgeGroup` — pure additive luminance modulation,
+ * Geometry is strictly static at `y = LINE_Y` inside `judgeGroup` — pure light laid over the line,
  * NEVER displacing or warping the judge line (0.000 px movement). Auto-hides when no ripple is active
  * so idle frames have 0 draw calls and 0/255 diff on SDR notes & gears.
  */
@@ -37,13 +38,7 @@ uniform float uOutputSrgb;
 
 out vec4 outColor;
 
-vec3 linearToSrgb(vec3 c) {
-  c = clamp(c, 0.0, 1.0);
-  vec3 lo = c * 12.92;
-  vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
-  return mix(lo, hi, step(vec3(0.0031308), c));
-}
-
+${SCREEN_LIGHT_GLSL}
 void main() {
   // Tight Gaussian cross-section centered strictly on the judge line (vUv.y = 0.5)
   float dy = (vUv.y - 0.5) * 2.0;
@@ -52,6 +47,7 @@ void main() {
   float edgeMask = smoothstep(0.0, 0.03, vUv.x) * smoothstep(1.0, 0.97, vUv.x);
 
   vec3 accum = vec3(0.0);
+  float total = 0.0;
   float hot = 0.0;
 
   for (int i = 0; i < ${RIPPLE_SLOTS}; i++) {
@@ -70,23 +66,20 @@ void main() {
     float originFlash = exp(-pow(dist / 0.085, 2.0)) * exp(-age * 13.5);
     float pulse = (wave * 1.15 + originFlash * 1.35) * strength;
 
-    vec3 col = uRippleColors[i];
-    float whiteLift = r.w > 0.5 ? 0.12 : clamp(pulse * 0.55, 0.0, 0.85);
-    accum += mix(col, vec3(1.0), whiteLift) * pulse;
-    hot += originFlash * strength * (1.0 - r.w * 0.8);
+    accum += uRippleColors[i] * pulse;
+    total += pulse;
+    // White-hot only where and when a lane is struck: gone in five frames (a miss never is)
+    hot += exp(-pow(dist / 0.05, 2.0)) * exp(-age * 30.0) * strength * (1.0 - r.w);
   }
 
-  float lum = max(accum.r, max(accum.g, accum.b));
-  if (lum <= 0.004) discard;
+  if (total <= 0.004) discard;
 
+  // Waves that meet keep their colours: the colours are averaged, and the light closes in on full, never past it.
   // Core line plasma + soft vertical glow feathering
-  vec3 lit = (accum * (coreBand * 1.25 + glowBand) + vec3(hot * coreBand * 0.45)) * (edgeMask * uGain);
-  if (uOutputSrgb > 0.5) {
-    vec3 s = linearToSrgb(lit);
-    outColor = vec4(s, clamp(max(s.r, max(s.g, s.b)), 0.0, 1.0));
-  } else {
-    outColor = vec4(lit, 1.0);
-  }
+  vec3 col = mix(accum / total, vec3(1.0), clamp(hot * coreBand * 0.6, 0.0, 0.55));
+  float energy = 1.0 - exp(-total * 1.05);
+  vec3 lit = col * (energy * (coreBand * 1.25 + glowBand) * edgeMask * uGain);
+  outColor = lightOut(lit, uOutputSrgb);
 }`;
 
 export class JudgeRippleFx {
@@ -123,7 +116,7 @@ export class JudgeRippleFx {
           uOutputSrgb: { value: outputSrgb ? 1 : 0 },
         },
         transparent: true,
-        blending: THREE.AdditiveBlending,
+        ...LIGHT_OVER,
         depthTest: false,
         depthWrite: false,
         toneMapped: false,

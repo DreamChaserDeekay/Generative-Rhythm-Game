@@ -3,6 +3,7 @@ import type { FxVisual } from '../audio/fxRack';
 import { PaceWatch } from '../stage/backdrop';
 import { stageLook, type StageLook } from '../stage/layers';
 import type { StageState } from '../stage/sample';
+import { LIGHT_OVER } from './lightBlend';
 
 /**
  * Split-Pass Unified WebGL2 HDR + Selective Dual-Kawase Bloom Pipeline (Phase 1).
@@ -23,8 +24,9 @@ import type { StageState } from '../stage/sample';
  *                          3D emissive bloom scene (`bloomScene`: judge glow/shines, active hits,
  *                          flashes, holds, flows, key beams — never notes or gears).
  *   5. Dual-Kawase Pyramid 3..5 mip 5-tap down / 8-tap tent upsample with progressive scatter blend.
- *   6. Bloom Overlay       Single additive fullscreen pass over screen with edge-clamped radial CA and
- *                          valid premultiplied RGBA output over transparent BGA/still-jacket layers.
+ *   6. Bloom Overlay       Single fullscreen pass over screen with edge-clamped radial CA and valid premultiplied
+ *                          RGBA output over transparent BGA/still-jacket layers; halos that meet keep their
+ *                          colours (lightBlend.ts).
  *
  * Software renderers (SwiftShader, llvmpipe, Basic Render) and 'low' quality automatically bypass
  * offscreen passes (zero frame cost) unless `force` is requested by DEV tests/captures.
@@ -41,7 +43,7 @@ export interface PostProfile {
   maxDpr: number;
   /** Number of Dual-Kawase mip levels (0 = bloom off). */
   bloomMips: number;
-  /** Additive bloom blend strength at normal reducedFlash=false. */
+  /** Bloom strength at normal reducedFlash=false. */
   bloomStrength: number;
   /** Progressive scatter factor between upsample mips (0.5..0.9: higher = wider silky halo). */
   bloomScatter: number;
@@ -167,8 +169,6 @@ export interface PostFrameParams {
   /** Track vanishing point on screen in UV coordinates (0..1 left->right, 0..1 bottom->top). */
   centerX: number;
   centerY: number;
-  /** True when integrated backdrop filled the screen opaquely; false when transparent over DOM/BGA video. */
-  opaqueBackdrop: boolean;
   /** Whether 번쩍임 줄이기 is active (caps bloom, kills chroma/invert/shockwave). */
   reducedFlash: boolean;
   /** Whether 동작 줄이기 (prefers-reduced-motion) is active (kills backdrop shockwave warp). */
@@ -584,7 +584,7 @@ void main() {
   outColor = vec4(mapped, 1.0);
 }`;
 
-// ── Pass 5: Additive Selective HDR Dual-Kawase Bloom Overlay (on top of Direct SDR 3D Track) ──
+// ── Pass 5: Selective HDR Dual-Kawase Bloom Overlay (on top of Direct SDR 3D Track) ──
 
 export const BLOOM_OVERLAY_FRAGMENT = `precision highp float;
 in vec2 vUv;
@@ -594,17 +594,21 @@ uniform sampler2D uBloom;
 uniform vec2 uResolution;
 uniform float uBloomStrength;
 uniform float uChromaPx;
-uniform float uOpaque;
 
 // Smooth display-space exponential bloom rolloff:
 // - Finite linear slope near 0 (no sRGB pow(x, 1/2.4) gamma blow-up on faint tails -> 0/255 bleed on SDR notes/gears).
-// - Bright HDR emitters (>1.0) roll off into silky saturated halos + luminous white-hot cores without harsh clipping.
+// - Bright HDR emitters (>1.0) roll off as a whole, by their brightest channel: a halo stays the colour of its light
+//   (rolled off channel by channel, every one of them reached the top and a chord's halo was white). Only light far
+//   past full turns a little toward white.
 vec3 toneMapBloom(vec3 c) {
   c = max(c, vec3(0.0));
-  vec3 rolled = 1.0 - exp(-c * 0.92);
   float peak = max(c.r, max(c.g, c.b));
-  float lift = smoothstep(1.1, 4.0, peak) * 0.35;
-  return mix(rolled, vec3(max(rolled.r, max(rolled.g, rolled.b))), lift);
+  float rolled = 1.0 - exp(-peak * 0.92);
+  float lift = smoothstep(2.0, 6.0, peak) * 0.2;
+  vec3 tone = c / max(peak, 1e-4);
+  // (these are screen values and the light is linear: kept as it is, its colour would show deeper than the light's own)
+  tone = mix(tone, sqrt(tone), 0.5);
+  return mix(tone, vec3(1.0), lift) * rolled;
 }
 
 void main() {
@@ -630,9 +634,10 @@ void main() {
     return;
   }
   vec3 mapped = clamp(toneMapBloom(scaled), 0.0, 1.0);
-  // Valid premultiplied alpha over transparent BGA/still jacket (rgb <= a); opaque mode leaves screen alpha at 1.0.
-  float a = uOpaque > 0.5 ? 0.0 : clamp(max(mapped.r, max(mapped.g, mapped.b)), 0.0, 1.0);
-  outColor = vec4(mapped, a);
+  // What is behind a halo gives way to it, half as much as it is bright: halos meeting stay their colours, and a note
+  // under one stays the brightest thing there. (Premultiplied: over a transparent BGA/still jacket the page's picture
+  // gives way as much. An opaque screen's alpha is 1.0 before and after.)
+  outColor = vec4(mapped, 0.5 * max(mapped.r, max(mapped.g, mapped.b)));
 }`;
 
 interface PassRig {
@@ -652,7 +657,7 @@ function makePass(
   geometry: THREE.BufferGeometry,
   fragmentShader: string,
   uniforms: Record<string, THREE.IUniform>,
-  additiveOverlay = false,
+  overlay = false,
 ): PassRig {
   const material = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -662,17 +667,7 @@ function makePass(
     depthTest: false,
     depthWrite: false,
     toneMapped: false,
-    ...(additiveOverlay
-      ? {
-          transparent: true,
-          blending: THREE.CustomBlending,
-          blendEquation: THREE.AddEquation,
-          blendSrc: THREE.OneFactor,
-          blendDst: THREE.OneFactor,
-          blendSrcAlpha: THREE.OneFactor,
-          blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
-        }
-      : {}),
+    ...(overlay ? { transparent: true, ...LIGHT_OVER } : {}),
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;
@@ -767,7 +762,6 @@ export class PostPipeline {
         uResolution: { value: new THREE.Vector2(1280, 720) },
         uBloomStrength: { value: 0.82 },
         uChromaPx: { value: 0 },
-        uOpaque: { value: 0 },
       },
       true,
     );
@@ -1041,7 +1035,7 @@ export class PostPipeline {
 
     const bloomTex = this.runBloomPyramid(renderer, mips, profile.bloomScatter);
 
-    // Additive HDR Bloom Overlay onto default screen framebuffer (never clears direct SDR 3D track!)
+    // HDR Bloom Overlay onto default screen framebuffer (never clears direct SDR 3D track!)
     const stage = params.stage;
     const look = stage ? stageLook(stage, params.cssHeight, this.lookScratch) : null;
     const fxState = fxScreenParams(params.fx, params.reducedFlash, params.still, this.fxScratch, params.perfNow);
@@ -1058,7 +1052,6 @@ export class PostPipeline {
     ou.uResolution.value.set(this.cssWidth * this.dpr, this.cssHeight * this.dpr);
     ou.uBloomStrength.value = profile.bloomStrength * (params.reducedFlash ? 0.35 : 1);
     ou.uChromaPx.value = chromaPx;
-    ou.uOpaque.value = params.opaqueBackdrop ? 1 : 0;
 
     renderer.setRenderTarget(null);
     renderer.render(this.bloomOverlayPass.scene, this.bloomOverlayPass.camera);

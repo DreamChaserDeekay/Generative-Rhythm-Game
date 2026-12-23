@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { StemName } from '../engine/types';
+import { LIGHT_COVER, LIGHT_OVER, SCREEN_LIGHT_GLSL } from './lightBlend';
 import { SparkField } from './sparkField';
 import type { ImpactMask } from './impactMask';
 import type { VfxTextureSet } from './vfxTextures';
@@ -218,6 +219,8 @@ export interface HitGradeVfxProfile {
   sparkGravity: number;
   /** White-hot core mix (0..1). */
   coreMix: number;
+  /** How hot its light burns (1: white at its moment): the better the hit, the whiter and the longer. */
+  heat: number;
   /** Judge-line localized plasma ripple strength (0..1). */
   rippleStrength: number;
 }
@@ -230,11 +233,11 @@ export const GRADE_VFX_PROFILES: Readonly<Record<HitGrade, HitGradeVfxProfile>> 
     shockGain: 0.88,
     pillarHeight: 3.15,
     pillarMs: 200,
-    pillarGain: 0.4,
+    pillarGain: 0.5,
     flareWidth: 4.4,
     flareHeight: 0.34,
     flareMs: 180,
-    flareGain: 1.05,
+    flareGain: 1.6,
     sparkCount: 24,
     sparkSpeedMin: 9.5,
     sparkSpeedMax: 20.5,
@@ -244,6 +247,7 @@ export const GRADE_VFX_PROFILES: Readonly<Record<HitGrade, HitGradeVfxProfile>> 
     sparkLifeMax: 0.44,
     sparkGravity: 15.0,
     coreMix: 0.55,
+    heat: 1,
     rippleStrength: 0.95,
   },
   max90: {
@@ -253,7 +257,7 @@ export const GRADE_VFX_PROFILES: Readonly<Record<HitGrade, HitGradeVfxProfile>> 
     shockGain: 0.66,
     pillarHeight: 2.25,
     pillarMs: 170,
-    pillarGain: 0.28,
+    pillarGain: 0.38,
     flareWidth: 2.8,
     flareHeight: 0.26,
     flareMs: 145,
@@ -267,6 +271,7 @@ export const GRADE_VFX_PROFILES: Readonly<Record<HitGrade, HitGradeVfxProfile>> 
     sparkLifeMax: 0.36,
     sparkGravity: 15.5,
     coreMix: 0.3,
+    heat: 0.5,
     rippleStrength: 0.65,
   },
   good: {
@@ -290,6 +295,7 @@ export const GRADE_VFX_PROFILES: Readonly<Record<HitGrade, HitGradeVfxProfile>> 
     sparkLifeMax: 0.26,
     sparkGravity: 16.0,
     coreMix: 0.12,
+    heat: 0.25,
     rippleStrength: 0.3,
   },
   miss: {
@@ -313,12 +319,23 @@ export const GRADE_VFX_PROFILES: Readonly<Record<HitGrade, HitGradeVfxProfile>> 
     sparkLifeMax: 0.34,
     sparkGravity: 20.0,
     coreMix: 0.05,
+    heat: 0,
     rippleStrength: 0.45,
   },
 };
 
 export const MISS_COLOR = 0xff2848;
 export const CHORD_WINDOW_MS = 28;
+/** The flare across a chord: the judge line's own cyan, whatever its lanes' colours are. */
+const BRIDGE_COLOR = 0x7cf7ff;
+/** A chord's own flares, in lanes: no wider than that, so that each stays on its lane (the bridge flare spans the chord). */
+const CHORD_FLARE_LANES = 1.9;
+
+/**
+ * How bright each hit of a chord is, `n` struck at once: together brighter than one alone, each a little less.
+ * (Each at a single hit's light or more, a chord was one white bar with no lanes to be seen in it.)
+ */
+export const chordShare = (n: number): number => (n <= 1 ? 1 : n ** -0.35);
 
 /** Maps DJMAX/ruleset judge outcome into the 4 distinct Phase 2 visual tiers (aligned with `ruleset.ts` gradeClass). */
 export function classifyHitGrade(percent: number, isBreak: boolean): HitGrade {
@@ -397,6 +414,13 @@ void main() {
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`;
 
+/** GLSL. How white-hot a hit still is `p` of the way through: as hot as its judgement at its moment, little of it four frames on. */
+const HIT_HEAT_GLSL = `uniform float uHeat;
+float hitHeat(float p) {
+  return uHeat * pow(1.0 - p, 4.0);
+}
+`;
+
 // ── 1) 3D Floor Shockwave Ring Fragment Shader ──────────────────────────────────
 
 export const SHOCKWAVE_FRAGMENT = `precision highp float;
@@ -410,14 +434,7 @@ uniform float uMiss;
 uniform float uInstMode;
 uniform float uOutputSrgb;
 out vec4 outColor;
-
-vec3 linearToSrgb(vec3 c) {
-  c = clamp(c, 0.0, 1.0);
-  vec3 lo = c * 12.92;
-  vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
-  return mix(lo, hi, step(vec3(0.0031308), c));
-}
-
+${SCREEN_LIGHT_GLSL}${HIT_HEAT_GLSL}
 void main() {
   vec2 d = vUv - 0.5;
   float r = length(d) * 2.0;
@@ -487,14 +504,9 @@ void main() {
   float shape = (core * 1.15 + halo * 0.55 + rays * 0.42) * fade;
   if (shape <= 0.004) discard;
 
-  vec3 tinted = mix(instTint, vec3(1.0), clamp(core * (1.0 - uMiss) * 0.40 * (1.0 - uProgress), 0.0, 0.78));
+  vec3 tinted = mix(instTint, vec3(1.0), clamp(core * 0.55 * hitHeat(uProgress), 0.0, 0.6));
   vec3 lit = tinted * (shape * uGain);
-  if (uOutputSrgb > 0.5) {
-    vec3 s = linearToSrgb(lit);
-    outColor = vec4(s, clamp(max(s.r, max(s.g, s.b)), 0.0, 1.0));
-  } else {
-    outColor = vec4(lit, 1.0);
-  }
+  outColor = lightOut(lit, uOutputSrgb);
 }`;
 
 // ── 2) Vertical 3D Volumetric Light Pillar Fragment Shader ──────────────────────
@@ -510,14 +522,7 @@ uniform float uTime;
 uniform float uGain;
 uniform float uOutputSrgb;
 out vec4 outColor;
-
-vec3 linearToSrgb(vec3 c) {
-  c = clamp(c, 0.0, 1.0);
-  vec3 lo = c * 12.92;
-  vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
-  return mix(lo, hi, step(vec3(0.0031308), c));
-}
-
+${SCREEN_LIGHT_GLSL}${HIT_HEAT_GLSL}
 void main() {
   // vUv.y: 0 = base on judge line, 1 = top of 3D light column
   float h = vUv.y;
@@ -540,14 +545,9 @@ void main() {
   if (energy <= 0.004) discard;
 
   float hotCore = clamp(baseIgnition * 0.55 + pow(1.0 - ndotv, 2.5) * 0.3, 0.0, 0.75);
-  vec3 col = mix(uColor, vec3(1.0), hotCore * (1.0 - uProgress * 0.5));
+  vec3 col = mix(uColor, vec3(1.0), hotCore * hitHeat(uProgress));
   vec3 lit = col * (energy * uGain);
-  if (uOutputSrgb > 0.5) {
-    vec3 s = linearToSrgb(lit);
-    outColor = vec4(s, clamp(max(s.r, max(s.g, s.b)), 0.0, 1.0));
-  } else {
-    outColor = vec4(lit, 1.0);
-  }
+  outColor = lightOut(lit, uOutputSrgb);
 }`;
 
 // ── 3) Anamorphic Horizontal Optical Lens Flare Fragment Shader ─────────────────
@@ -560,14 +560,7 @@ uniform float uProgress;
 uniform float uGain;
 uniform float uOutputSrgb;
 out vec4 outColor;
-
-vec3 linearToSrgb(vec3 c) {
-  c = clamp(c, 0.0, 1.0);
-  vec3 lo = c * 12.92;
-  vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
-  return mix(lo, hi, step(vec3(0.0031308), c));
-}
-
+${SCREEN_LIGHT_GLSL}${HIT_HEAT_GLSL}
 void main() {
   // Subtle optical prismatic dispersion along the outer anamorphic blade tips
   float edge = abs(vUv.x - 0.5) * 2.0;
@@ -581,14 +574,10 @@ void main() {
 
   // Snappy flash-in, fast exponential decay
   float fade = smoothstep(0.0, 0.05, uProgress) * pow(1.0 - uProgress, 1.75);
-  vec3 tinted = mix(uColor, vec3(1.0), clamp(lum * 0.62 * (1.0 - 0.45 * uProgress), 0.0, 0.86)) * flare;
+  vec3 tinted = mix(uColor, vec3(1.0), clamp(lum * 0.62 * hitHeat(uProgress), 0.0, 0.6)) * flare;
   vec3 lit = tinted * (fade * uGain);
-  if (uOutputSrgb > 0.5) {
-    vec3 s = linearToSrgb(lit);
-    outColor = vec4(s, clamp(max(s.r, max(s.g, s.b)), 0.0, 1.0));
-  } else {
-    outColor = vec4(lit, 1.0);
-  }
+  // Its ends lie on the judge line of the next lanes and only add to it: covering it, they would darken the line.
+  outColor = lightOut(lit, uOutputSrgb, ${LIGHT_COVER.toFixed(2)} * (1.0 - smoothstep(0.2, 0.55, edge)));
 }`;
 
 interface ShockSlot {
@@ -603,6 +592,8 @@ interface ShockSlot {
   z: number;
   maxRadius: number;
   baseGain: number;
+  share: number;
+  heat: number;
   isMiss: boolean;
   active: boolean;
 }
@@ -620,6 +611,8 @@ interface PillarSlot {
   width: number;
   maxHeight: number;
   baseGain: number;
+  share: number;
+  heat: number;
   active: boolean;
 }
 
@@ -634,8 +627,12 @@ interface FlareSlot {
   x: number;
   z: number;
   maxWidth: number;
+  /** As wide as it is in a chord. */
+  chordWidth: number;
   height: number;
   baseGain: number;
+  share: number;
+  heat: number;
   active: boolean;
 }
 
@@ -707,7 +704,7 @@ export class HitVfxSystem {
         fragmentShader,
         uniforms,
         transparent: true,
-        blending: THREE.AdditiveBlending,
+        ...LIGHT_OVER,
         depthTest: false,
         depthWrite: false,
         toneMapped: false,
@@ -718,7 +715,7 @@ export class HitVfxSystem {
       const sMat = makeMat(SHOCKWAVE_FRAGMENT, {
         uRingTex: { value: textures.ring },
         uNoiseTex: { value: textures.noise },
-        uColor: { value: new THREE.Color(0x37e2ff) },
+        uColor: { value: new THREE.Color(0x37e2ff) }, uHeat: { value: 1 },
         uProgress: { value: 0 },
         uGain: { value: 1 },
         uMiss: { value: 0 },
@@ -728,7 +725,7 @@ export class HitVfxSystem {
       const bMat = makeMat(SHOCKWAVE_FRAGMENT, {
         uRingTex: { value: textures.ring },
         uNoiseTex: { value: textures.noise },
-        uColor: { value: new THREE.Color(0x37e2ff) },
+        uColor: { value: new THREE.Color(0x37e2ff) }, uHeat: { value: 1 },
         uProgress: { value: 0 },
         uGain: { value: 1 },
         uMiss: { value: 0 },
@@ -754,6 +751,8 @@ export class HitVfxSystem {
         z: 0,
         maxRadius: 1,
         baseGain: 1,
+        share: 1,
+        heat: 1,
         isMiss: false,
         active: false,
       });
@@ -765,7 +764,7 @@ export class HitVfxSystem {
         {
           uFlowTex: { value: textures.flow },
           uNoiseTex: { value: textures.noise },
-          uColor: { value: new THREE.Color(0x37e2ff) },
+          uColor: { value: new THREE.Color(0x37e2ff) }, uHeat: { value: 1 },
           uProgress: { value: 0 },
           uTime: { value: 0 },
           uGain: { value: 0.4 },
@@ -778,7 +777,7 @@ export class HitVfxSystem {
         {
           uFlowTex: { value: textures.flow },
           uNoiseTex: { value: textures.noise },
-          uColor: { value: new THREE.Color(0x37e2ff) },
+          uColor: { value: new THREE.Color(0x37e2ff) }, uHeat: { value: 1 },
           uProgress: { value: 0 },
           uTime: { value: 0 },
           uGain: { value: 0.6 },
@@ -807,6 +806,8 @@ export class HitVfxSystem {
         width: 1,
         maxHeight: 2,
         baseGain: 0.4,
+        share: 1,
+        heat: 1,
         active: false,
       });
     }
@@ -816,7 +817,7 @@ export class HitVfxSystem {
         FLARE_FRAGMENT,
         {
           uFlareTex: { value: textures.flare },
-          uColor: { value: new THREE.Color(0x37e2ff) },
+          uColor: { value: new THREE.Color(0x37e2ff) }, uHeat: { value: 1 },
           uProgress: { value: 0 },
           uGain: { value: 1 },
           uOutputSrgb: { value: 1 },
@@ -827,7 +828,7 @@ export class HitVfxSystem {
         FLARE_FRAGMENT,
         {
           uFlareTex: { value: textures.flare },
-          uColor: { value: new THREE.Color(0x37e2ff) },
+          uColor: { value: new THREE.Color(0x37e2ff) }, uHeat: { value: 1 },
           uProgress: { value: 0 },
           uGain: { value: 1 },
           uOutputSrgb: { value: 0 },
@@ -852,8 +853,11 @@ export class HitVfxSystem {
         x: 0,
         z: 0,
         maxWidth: 4,
+        chordWidth: 4,
         height: 0.5,
         baseGain: 1,
+        share: 1,
+        heat: 1,
         active: false,
       });
     }
@@ -887,7 +891,6 @@ export class HitVfxSystem {
     if (!this.enabled) return { grade, chordCount: 1, rippleStrength: 0, tint, instrument: mod.voice };
 
     const chord = grade === 'miss' ? { count: 1, minX: laneX, maxX: laneX, centerX: laneX, span: 0 } : this.chords.record(lane, laneX, perfNow);
-    const chordBoost = chord.count >= 3 ? 1.32 : chord.count === 2 ? 1.16 : 1.0;
     const sz = this.sizeScale;
 
     this.lastGrade = grade;
@@ -895,7 +898,7 @@ export class HitVfxSystem {
     this.lastChordCount = chord.count;
 
     // 1) 3D Floor Shockwave Ring (expands UNDER falling notes; compact & calm under reducedFlash)
-    const shockScale = this.reducedFlash ? 0.68 : chord.count >= 2 ? 1.08 : 1.0;
+    const shockScale = this.reducedFlash ? 0.68 : 1.0;
     const shockGain = profile.shockGain * mod.shockGainMul * (this.reducedFlash ? 0.26 : 1.0);
     const shockDur = Math.round(profile.shockMs * mod.shockMsMul * (this.reducedFlash ? 0.8 : 1.0));
     this.spawnShock(
@@ -908,6 +911,7 @@ export class HitVfxSystem {
       shockGain,
       grade === 'miss',
       mod.shaderMode,
+      profile.heat,
       perfNow,
     );
 
@@ -915,13 +919,14 @@ export class HitVfxSystem {
     if (profile.pillarHeight > 0 && !this.reducedFlash) {
       const pHeight = profile.pillarHeight * mod.pillarHeightMul * sz * (chord.count >= 2 ? 1.08 : 1);
       const pDur = Math.round(profile.pillarMs * mod.pillarMsMul);
-      this.spawnPillar(lane, laneX, judgeZ, laneWidth * 0.9 * Math.min(sz, 1.12), pHeight, pDur, tint, profile.pillarGain, perfNow);
+      this.spawnPillar(lane, laneX, judgeZ, laneWidth * 0.9 * Math.min(sz, 1.12), pHeight, pDur, tint, profile.pillarGain, profile.heat, perfNow);
     }
 
     // 3) Anamorphic Horizontal Lens Flare (clamped to track width; disabled under reducedFlash for WCAG 2.3.1 margin)
     if (profile.flareWidth > 0 && !this.reducedFlash) {
       const maxSingleW = Math.min(trackWidth * 1.12, laneWidth * profile.flareWidth * mod.flareWidthMul) * sz;
-      this.spawnFlare(lane, laneX, judgeZ, maxSingleW, profile.flareHeight * mod.flareHeightMul * sz, profile.flareMs, tint, profile.flareGain, perfNow);
+      const chordW = Math.min(maxSingleW, laneWidth * CHORD_FLARE_LANES * sz);
+      this.spawnFlare(lane, laneX, judgeZ, maxSingleW, chordW, profile.flareHeight * mod.flareHeightMul * sz, profile.flareMs, tint, profile.flareGain, profile.heat, perfNow);
       if (chord.count >= 2) {
         // Track-framed synchronized chord bridge flare spanning across all simultaneously struck lanes
         const bridgeW = Math.min(trackWidth * 1.16, chord.span + laneWidth * 1.8) * sz;
@@ -935,14 +940,17 @@ export class HitVfxSystem {
           chord.centerX,
           judgeZ,
           bridgeW,
+          bridgeW,
           profile.flareHeight * 1.12 * sz,
           Math.round(profile.flareMs * 1.1),
-          grade === 'max100' ? 0x9ef4ff : tint,
-          Math.min(1.05, 0.68 * chordBoost),
+          grade === 'max100' ? BRIDGE_COLOR : tint,
+          chord.count >= 3 ? 0.9 : 0.79,
+          profile.heat,
           perfNow,
         );
       }
     }
+    if (chord.count >= 2) this.shareChord(chordShare(chord.count), perfNow);
 
     // 4) GPU Instanced 3D Velocity-Stretched Sparks (1,024 pool)
     const qualityMult = lowQuality ? 0.5 : 1.0;
@@ -969,10 +977,21 @@ export class HitVfxSystem {
     return {
       grade,
       chordCount: chord.count,
-      rippleStrength: Math.min(1.25, profile.rippleStrength * chordBoost * (this.reducedFlash ? 0.22 : 1)),
+      rippleStrength: profile.rippleStrength * (this.reducedFlash ? 0.22 : 1),
       tint,
       instrument: mod.voice,
     };
+  }
+
+  /** Every hit of the chord struck now, the first of them too, at its `share` of a single one's light and heat. */
+  private shareChord(share: number, perfNow: number): void {
+    for (const s of this.shocks) if (s.active && !s.isMiss && perfNow - s.startMs <= CHORD_WINDOW_MS) s.share = share;
+    for (const p of this.pillars) if (p.active && perfNow - p.startMs <= CHORD_WINDOW_MS) p.share = share;
+    for (const f of this.flares) {
+      if (!f.active || f.lane < 0 || perfNow - f.startMs > CHORD_WINDOW_MS) continue;
+      f.share = share;
+      f.maxWidth = f.chordWidth;
+    }
   }
 
   /** Subtle spark & micro-ring pulse on held long-note combo ticks. */
@@ -1007,6 +1026,7 @@ export class HitVfxSystem {
     gain: number,
     isMiss: boolean,
     instMode: number,
+    heat: number,
     perfNow: number,
   ): void {
     const s = this.shocks[this.shockCursor];
@@ -1018,6 +1038,8 @@ export class HitVfxSystem {
     s.maxRadius = maxRadius;
     s.lane = lane;
     s.baseGain = gain;
+    s.share = 1;
+    s.heat = heat;
     s.isMiss = isMiss;
     s.active = true;
     this.colorScratch.setHex(color);
@@ -1029,7 +1051,7 @@ export class HitVfxSystem {
     s.bloomMat.uniforms.uInstMode.value = instMode;
   }
 
-  private spawnPillar(lane: number, x: number, z: number, width: number, maxHeight: number, durMs: number, color: number, gain: number, perfNow: number): void {
+  private spawnPillar(lane: number, x: number, z: number, width: number, maxHeight: number, durMs: number, color: number, gain: number, heat: number, perfNow: number): void {
     const p = this.pillars[this.pillarCursor];
     this.pillarCursor = (this.pillarCursor + 1) % this.pillars.length;
     p.startMs = perfNow;
@@ -1040,13 +1062,15 @@ export class HitVfxSystem {
     p.maxHeight = maxHeight;
     p.lane = lane;
     p.baseGain = gain;
+    p.share = 1;
+    p.heat = heat;
     p.active = true;
     this.colorScratch.setHex(color);
     p.sceneMat.uniforms.uColor.value.copy(this.colorScratch);
     p.bloomMat.uniforms.uColor.value.copy(this.colorScratch);
   }
 
-  private spawnFlare(lane: number, x: number, z: number, maxWidth: number, height: number, durMs: number, color: number, gain: number, perfNow: number): FlareSlot {
+  private spawnFlare(lane: number, x: number, z: number, maxWidth: number, chordWidth: number, height: number, durMs: number, color: number, gain: number, heat: number, perfNow: number): FlareSlot {
     const f = this.flares[this.flareCursor];
     if (this.bridge === f) this.bridge = null;
     this.flareCursor = (this.flareCursor + 1) % this.flares.length;
@@ -1055,9 +1079,12 @@ export class HitVfxSystem {
     f.x = x;
     f.z = z;
     f.maxWidth = maxWidth;
+    f.chordWidth = chordWidth;
     f.height = height;
     f.lane = lane;
     f.baseGain = gain;
+    f.share = 1;
+    f.heat = heat;
     f.active = true;
     this.colorScratch.setHex(color);
     f.sceneMat.uniforms.uColor.value.copy(this.colorScratch);
@@ -1099,13 +1126,14 @@ export class HitVfxSystem {
       s.sceneMesh.scale.set(diam, 1, depth);
       s.sceneMesh.visible = true;
       s.sceneMat.uniforms.uProgress.value = p;
-      s.sceneMat.uniforms.uGain.value = s.baseGain * (0.9 - 0.42 * readPressure);
+      s.sceneMat.uniforms.uGain.value = s.baseGain * s.share * (0.9 - 0.42 * readPressure);
+      s.sceneMat.uniforms.uHeat.value = s.bloomMat.uniforms.uHeat.value = s.heat * s.share;
 
       s.bloomMesh.position.copy(s.sceneMesh.position);
       s.bloomMesh.scale.copy(s.sceneMesh.scale);
       s.bloomMesh.visible = bloomMult > 0.005;
       s.bloomMat.uniforms.uProgress.value = p;
-      s.bloomMat.uniforms.uGain.value = s.baseGain * (0.68 - 0.60 * readPressure) * bloomMult;
+      s.bloomMat.uniforms.uGain.value = s.baseGain * s.share * (0.68 - 0.60 * readPressure) * bloomMult;
     }
 
     let pCount = 0;
@@ -1130,14 +1158,15 @@ export class HitVfxSystem {
       pSlot.sceneMesh.visible = true;
       pSlot.sceneMat.uniforms.uProgress.value = p;
       pSlot.sceneMat.uniforms.uTime.value = nowSec;
-      pSlot.sceneMat.uniforms.uGain.value = pSlot.baseGain * (1 - 0.91 * readPressure);
+      pSlot.sceneMat.uniforms.uGain.value = pSlot.baseGain * pSlot.share * (1 - 0.91 * readPressure);
+      pSlot.sceneMat.uniforms.uHeat.value = pSlot.bloomMat.uniforms.uHeat.value = pSlot.heat * pSlot.share;
 
       pSlot.bloomMesh.position.copy(pSlot.sceneMesh.position);
       pSlot.bloomMesh.scale.copy(pSlot.sceneMesh.scale);
       pSlot.bloomMesh.visible = bloomMult > 0.005;
       pSlot.bloomMat.uniforms.uProgress.value = p;
       pSlot.bloomMat.uniforms.uTime.value = nowSec;
-      pSlot.bloomMat.uniforms.uGain.value = pSlot.baseGain * (0.55 - 0.54 * readPressure) * bloomMult;
+      pSlot.bloomMat.uniforms.uGain.value = pSlot.baseGain * pSlot.share * (0.55 - 0.54 * readPressure) * bloomMult;
     }
 
     let fCount = 0;
@@ -1159,14 +1188,15 @@ export class HitVfxSystem {
       f.sceneMesh.scale.set(f.maxWidth * expandX, f.height * squeezeY, 1);
       f.sceneMesh.visible = true;
       f.sceneMat.uniforms.uProgress.value = p;
-      f.sceneMat.uniforms.uGain.value = f.baseGain * (0.92 - 0.36 * readPressure);
+      f.sceneMat.uniforms.uGain.value = f.baseGain * f.share * (0.92 - 0.36 * readPressure);
+      f.sceneMat.uniforms.uHeat.value = f.bloomMat.uniforms.uHeat.value = f.heat * f.share;
 
       f.bloomMesh.position.copy(f.sceneMesh.position);
       f.bloomMesh.quaternion.copy(f.sceneMesh.quaternion);
       f.bloomMesh.scale.copy(f.sceneMesh.scale);
       f.bloomMesh.visible = bloomMult > 0.005;
       f.bloomMat.uniforms.uProgress.value = p;
-      f.bloomMat.uniforms.uGain.value = f.baseGain * (1.1 - 0.55 * readPressure) * bloomMult;
+      f.bloomMat.uniforms.uGain.value = f.baseGain * f.share * (1.1 - 0.55 * readPressure) * bloomMult;
     }
 
     this.activeShockwaves = shCount;

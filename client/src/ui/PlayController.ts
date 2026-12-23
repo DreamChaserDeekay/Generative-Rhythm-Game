@@ -54,6 +54,7 @@ import { StageDirector } from '../stage/director';
 import { materialOf, materials } from '../stage/jacketForm';
 import {
   fallbackStageScript,
+  lightFromCover,
   restStageDirective,
   sampleStageScript,
   sanitizeStageScript,
@@ -61,7 +62,7 @@ import {
   type StageScript,
 } from '../stage/aiDirector';
 import { StageLayers, type StageRoots } from '../stage/layers';
-import { cssColor, jacketPalette, type Palette } from '../stage/palette';
+import { cssColor, jacketPalette, stageLight, type Palette, type StageLight } from '../stage/palette';
 import { seedOf } from '../stage/show';
 import { HUD_UNIT, TrackRenderer, type PostStageFrame, type TrackFrame } from '../render/TrackRenderer';
 import { LONG_OF } from '../render/tintArt';
@@ -301,6 +302,8 @@ export class PlayController {
   private disposed = false;
   /** Song main palette RGB (0..1) passed to the GPU post-processing wash pass. */
   private readonly washColor: [number, number, number] = [0.22, 0.89, 1];
+  /** The light round the track in the cover's colours; `seeded`: the cover has none, they are from the song's number. */
+  private songLight: (StageLight & { seeded: boolean }) | null = null;
   /** Preallocated frame payload for TrackRenderer's unified HDR post-processing pass. */
   private readonly postFrame: PostStageFrame = { state: null, washColor: [0.22, 0.89, 1], moving: false };
   /**
@@ -648,6 +651,7 @@ export class PlayController {
         this.washColor[0] = p.main[0];
         this.washColor[1] = p.main[1];
         this.washColor[2] = p.main[2];
+        this.songLight = { ...stageLight(p), seeded: p.seeded === true };
         this.layers?.setColors({ main: cssColor(p.main), accent: cssColor(p.accent) });
       };
       const video = settings.bga && Boolean(request.background?.bgaUrl || request.background?.bgaYoutube);
@@ -1380,7 +1384,10 @@ export class PlayController {
         this.lastAudioPerfMs = perfNow;
         this.postFrame.audio = this.audioReactor.sample(stageMoving, audioDt);
         if (this.director && this.stageScript) {
-          this.postFrame.directive = sampleStageScript(this.stageScript, beatPosNow, this.director.sceneAt(showMsNow), this.stageDirective);
+          const directive = sampleStageScript(this.stageScript, beatPosNow, this.director.sceneAt(showMsNow), this.stageDirective);
+          // (a script written for the song keeps its own colours where the cover has none to give)
+          const light = this.songLight;
+          this.postFrame.directive = light && !(light.seeded && this.stageScript.source === 'gemini') ? lightFromCover(directive, light) : directive;
         } else {
           this.postFrame.directive = null;
         }

@@ -4,6 +4,7 @@ import {
   burstPoses,
   CORE,
   GLOW,
+  hitHeat,
   holdPoses,
   LATE,
   LAYER_BURST_MS,
@@ -115,6 +116,19 @@ describe('the light of a held long note drawn from layers', () => {
         });
       }
     }
+  });
+});
+
+describe('how white a hit is', () => {
+  it('is white at its moment and in its colour a few frames on, hotter the better the judgement', () => {
+    expect(hitHeat(0)).toBe(1);
+    expect(hitHeat(5 * 16.7)).toBeLessThan(0.4);
+    for (let ms = 0; ms < 300; ms += 16) expect(hitHeat(ms + 16)).toBeLessThanOrEqual(hitHeat(ms));
+    expect(hitHeat(0, 0.5)).toBe(0.5);
+    expect(hitHeat(40, 0.5)).toBeLessThan(hitHeat(40, 1));
+    expect(hitHeat(0, 0)).toBe(0);
+    // (a clock a moment behind the hit's)
+    expect(hitHeat(-4)).toBe(1);
   });
 });
 
