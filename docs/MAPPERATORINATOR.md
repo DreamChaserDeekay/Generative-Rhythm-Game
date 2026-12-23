@@ -1,6 +1,6 @@
 # Mapperatorinator: 채보 생성
 
-Mapperatorinator가 사용자 PC에서 채보를 만든다. NVIDIA GPU가 없으면 설정 → 채보 생성기에서 CPU와 v32-mini를 선택할 수 있다. [빠른 생성 문서](MAPPER_ACCELERATION.md)에 설치, 실험 환경, 측정 결과와 원복 방법을 정리했다. 아래 날짜별 기록의 GPU 전용 설명은 당시 버전을 가리킨다.
+Mapperatorinator가 사용자 PC에서 채보를 만든다. NVIDIA GPU가 없으면 설정 → 채보 생성에서 CPU와 v32-mini를 선택할 수 있다. [빠른 생성 문서](MAPPER_ACCELERATION.md)에 설치, 실험 환경, 측정 결과와 원복 방법을 정리했다. 아래 날짜별 기록의 GPU 전용 설명은 당시 버전을 가리킨다.
 
 - 2026-11-09 `claude/mapperatorinator` 브랜치에서 시작했다(요청: "generative rhythm에서 브랜치 따로 파서 이 mapperatorinator를 적용한 버전으로 새로 하나 빌드해줄래?"). 모든 키 모드를 Mapperatorinator로 만들고, 7K+1S는 8K로 만들어 맨 왼쪽 열을 스크래치로 쓴다.
 - 2026-11-11 `claude/mapper-only` 브랜치에서 예전의 규칙 기반 생성기를 지웠다(사용자 결정). 지운 것과 남은 일은 이 문서 끝의 "mapper 전용 정리"에 있다.
@@ -23,7 +23,7 @@ Mapperatorinator가 사용자 PC에서 채보를 만든다. NVIDIA GPU가 없으
     - 소스(`config/mapper.json`의 `runtime.source` 또는 같은 버전의 동봉 소스, 로컬 시험판은 `runtime.localSourceCommit`)
     - 가중치(Hugging Face, 선택한 모델의 박자용과 mania용)
   - CUDA 설치 시 약 4GB를 내려받는다. 모델과 장치에 따라 크기가 달라진다.
-  - **설정 → 채보 생성기**에서 **설치**를 누르면 진행률이 나온다. NVIDIA GPU가 없는 PC에서는 먼저 **CPU로 사용 · v32-mini**를 선택하고 **CPU용 설치**를 누른다.
+  - **설정 → 채보 생성**에서 **설치**를 누르면 진행률이 나온다. NVIDIA GPU가 없는 PC에서는 먼저 **CPU로 사용 · v32-mini**를 선택하고 **CPU용 설치**를 누른다.
 - **채보를 만드는 방식** (`server/rhythm_server/mapper/`)
   1. 서버가 곡의 오디오(WAV)를 넘긴다.
   2. 박자는 모델이 찾는다. 곡의 첫 채보는 타이밍 없이 요청해서, 모델이 곡 전체를 한 번 지나며 박자를 찾고(TIMING 패스) 이어서 노트를 만든다. 그 박자를 곡에 남겨 두고(`songs/<곡>/mapper_timing.json`, 모델별), 그 곡의 다른 채보를 만들 때는 타이밍만 있는 `.osu`로 넘긴다(`in_context=[TIMING]`). 그래서 티어끼리 BPM과 마디선이 같고, 두 번째 채보부터는 박자 패스를 건너뛰어 빠르다. 곡 목록의 BPM은 이 박자에서 나온다(가장 오래 이어진 템포). 첫 채보가 생기기 전에는 비어 있다.
@@ -65,7 +65,7 @@ Mapperatorinator가 사용자 PC에서 채보를 만든다. NVIDIA GPU가 없으
   - 다 만들어지면 칸이 실제 레벨과 노트 수로 바뀐다. 곡 선택 화면이 5초마다 다시 묻는다.
   - 한 번 만든 채보는 저장되어 다시 열면 바로 나온다.
   - 채보를 만드는 동안 다른 채보를 플레이하면 게임 화면과 GPU를 나눠 써서 끊김이 있을 수 있다.
-- **설정** (설정 → 고급 → AI 채보 (Mapperatorinator))
+- **설정** (설정 → 채보 생성)
   - 설정값은 실행 환경 폴더의 `settings.json`에 남는다. 앱을 새 빌드로 다시 설치해도 그대로다. 설치 파일 안의 `config/mapper.json`은 기본값이다.
   - 모델, 롱노트 비율, 다양성, 난이도 배율은 채보 ID에 들어간다. 바꾸면 이제부터 만드는 채보가 달라지고, 이미 만든 채보는 저장된 채 남는다. 곡 선택 화면의 티어 정보도 새로 받는다.
   - 모델이나 정밀도를 바꾸면 작업 프로세스가 먼저 올라 있던 모델을 GPU에서 내린다.
