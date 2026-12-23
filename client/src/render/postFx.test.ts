@@ -167,33 +167,24 @@ describe('GLSL 300 es split-pass shader invariants', () => {
     // Shockwave lives ONLY inside INTEGRATED_BACKDROP_FRAGMENT
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uShockRadius');
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uShockAmp');
-    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('mat2(cr, sr, -sr, cr)');
-    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uPicTurn');
-    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uHdrScale');
-    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uFlash');
-    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uSpeed');
-    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uProfile');
+    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('uFlashLight');
     // Both renderers share the jacket view and draw contours only around the lane.
     expect(INTEGRATED_BACKDROP_FRAGMENT).not.toContain('uArtworkTex');
     expect(INTEGRATED_BACKDROP_FRAGMENT).not.toContain('uArtworkMix');
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('fwidth(');
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('sdPolygon');
-    // Perspective log(rPoly) tunnel ribs across full wing span, restored develop wall LOD & reducedFlash LOD softeners
+    // Perspective log(rPoly) tunnel ribs across full wing span (the wall's LOD, its scroll and the ribs' pace: stageBackdropPass.test.ts)
     expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('-log(max(rPoly');
-    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('2.1 + 1.6 * log2(1.0 + depth) + 2.8 * hiBright');
-    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('1.2 * reduced');
-    expect(INTEGRATED_BACKDROP_FRAGMENT).not.toContain('t * calmScale');
+    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('+ 1.6 * log2(1.0 + depth)');
     expect(BACKDROP_FRAGMENT).toContain('fwidth(');
     expect(BACKDROP_FRAGMENT).toContain('sdPolygon');
     expect(BACKDROP_FRAGMENT).toContain('-log(max(rPoly');
     expect(BACKDROP_FRAGMENT).toContain('2.1 + 1.6 * log2(1.0 + depth) + 2.8 * hiBright');
-    // Tunnel picture scroll stays decoupled from uSpeed (uses constant 0.22 / 0.12 develop cadence; speed applies to rings only)
-    expect(INTEGRATED_BACKDROP_FRAGMENT).toContain('t * mix(0.22, 0.12, hiBright)');
     expect(BACKDROP_FRAGMENT).toContain('t * mix(0.22, 0.12, hiBright)');
     // Zero single-point radial spoke rays (Rising-Sun motif eliminated across both integrated & standalone shaders)
     for (const src of [INTEGRATED_BACKDROP_FRAGMENT, BACKDROP_FRAGMENT]) {
       expect(src).toContain('art = jacketDirectorView(glow)');
-      expect(src).toContain('uniform vec4 uPois[3]');
+      expect(src).toContain('uniform vec4 uPrint[9]');
       expect(src).not.toContain('jacketPrint(');
       expect(src).not.toContain('hand * pos.x');
       for (const decoration of ['sdHex', 'yRibbon', 'orbArc', 'wingGlass', 'diamondLine', 'slant1']) {

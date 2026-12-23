@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { jacketFeatures, jacketMotionRisk, materialOf, materials, packedPois, type JacketFeatures, type StageMaterial } from '../stage/jacketForm';
-import { JACKET_ART, packShots, SHOT_FLOATS } from '../stage/jacketArt';
-import { WING_ART } from './wingArt';
+import { clamp, gradeMatrix, mix, smoothstep, srgbToLinear, turnMatrix } from '../stage/frameMath';
+import { JACKET_ART, packPrint, packShots, PRINT_FLOATS, SHOT_FLOATS, type PrintView } from '../stage/jacketArt';
+import { packWings, WING_ART, type WingState } from './wingArt';
 import { backdropBrightness, backdropRoll } from '../stage/backdrop';
 import { filterSat } from '../stage/layers';
-import { cssColor, paletteOf, seededPalette, turnHue, type Palette } from '../stage/palette';
+import { cssColor, paletteOf, seededPalette, type Palette, type Rgb } from '../stage/palette';
 import type { StageState } from '../stage/sample';
 import { BACKDROPS } from '../stage/show';
 import { VISUAL_PROFILE_SPECS, type VisualProfile } from '../stage/visualProfile';
@@ -47,8 +48,112 @@ void main() {
   gl_Position = vec4(position.xy, 0.0, 1.0);
 }`;
 
+/** Four vec4s per scene (uScene): the one in view, then the one it is coming from. */
+export const SCENE_FLOATS = 16;
+
+/** What a scene's shapes depend on besides its variant. */
+export interface SceneView {
+  flow: number;
+  ribFlow: number;
+  pulse: number;
+  fever: number;
+  /** 배경 밝기 as the shader has it (backdropBrightness). */
+  bright: number;
+  /** The scroll speed's share in the ribs' pace. */
+  speed: number;
+  reduced: boolean;
+  /** jacketForm's materials, by index. */
+  material: number;
+  jacket: Readonly<JacketFeatures>;
+  colors: Readonly<Palette>;
+}
+
+const WHITE: Rgb = [1, 1, 1];
+// The drift's wells of light: what a colourless jacket's are drawn to, then those of Jazz (brass) and Classical (water).
+const SILVER: Rgb = [0.72, 0.78, 0.86];
+const SLATE: Rgb = [0.55, 0.62, 0.72];
+const AMBER: Rgb = [1, 0.70, 0.36];
+const EMBER: Rgb = [0.82, 0.42, 0.24];
+const WATER: Rgb = [0.78, 0.88, 1];
+/** `from` toward `to` by `share`, times `gain`, into three floats of `out`. */
+function tinted(out: Float32Array, at: number, from: Rgb, to: Rgb, share: number, gain: number): void {
+  for (let i = 0; i < 3; i++) out[at + i] = mix(from[i], to[i], share) * gain;
+}
+
+/** `from` toward `to` by `share` as light, times `gain`. */
+function lit(out: THREE.Vector3 | THREE.Vector4, from: Rgb, to: Rgb, share: number, gain: number): void {
+  out.x = srgbToLinear(mix(from[0], to[0], share)) * gain;
+  out.y = srgbToLinear(mix(from[1], to[1], share)) * gain;
+  out.z = srgbToLinear(mix(from[2], to[2], share)) * gain;
+}
+
+/** A tunnel's or a ring's pace: a faster scroll brings it on, a bright backdrop holds it back (WCAG 2.3.1). */
+const paced = (speed: number, most: number, high: number) => mix(mix(1, most, clamp((speed - 1) / 0.85, 0, 1)), 1, high);
+
+/** All of a scene (show.ts BACKDROPS, by index) that is the same at every pixel of a frame, into the four vec4s from `at`. */
+export function packScene(out: Float32Array, at: number, scene: number, variant: number, v: Readonly<SceneView>): void {
+  const { flow, jacket, colors, pulse, fever } = v;
+  const high = smoothstep(0.72, 1, v.bright);
+  const reduced = v.reduced ? 1 : 0;
+  const straight = jacket.anisotropy;
+  out.fill(0, at, at + SCENE_FLOATS);
+  if (scene === 1) {
+    // Contours around the lane: a corner's angle, the two turns, the two radii and their colour.
+    const n = (jacket.symmetry > 0.72 ? 8 : 6) + 2 * (variant % 2);
+    const spin = variant % 2 < 0.5 ? 1 : -1;
+    const breath = 0.010 * pulse * (1 - reduced) * (1 - high);
+    out[at] = 2 * Math.PI / n;
+    out[at + 1] = jacket.angle * 0.5 + flow * 0.06 * spin;
+    out[at + 2] = jacket.angle * 0.5 - flow * 0.045 * spin + Math.PI / n;
+    out[at + 3] = 0.34 + breath;
+    out[at + 7] = 0.47 - breath * 0.7;
+    tinted(out, at + 4, colors.accent, WHITE, 0.36,
+      0.20 * mix(0.78, 1.12, straight) * (1 - 0.62 * high) * (1 - 0.55 * reduced) * (0.58 + 0.42 * pulse + 0.25 * fever));
+  } else if (scene === 2) {
+    // Blend variant with jacket geometry: highly straight covers favor crisp octagon/diamond; curved favor circular/hex
+    const kind = variant % 3;
+    const sides = kind < 0.5 ? (straight > 0.68 ? 8 : 0) : kind < 1.5 ? (jacket.symmetry > 0.76 ? 8 : 6) : 4;
+    const seg = 2 * Math.PI / (sides || 6);
+    out[at] = seg;
+    out[at + 1] = jacket.angle * 0.35 + flow * 0.028;
+    out[at + 2] = sides ? Math.cos(seg * 0.5) : 0;
+    // WCAG 2.3.1 safety: the wall keeps a constant scroll (0.22 / 0.12) and its LOD floor, whatever the scroll speed
+    out[at + 3] = flow * mix(0.22, 0.12, high);
+    out[at + 7] = 2.1 + 2.8 * high + 1.1 * reduced;
+    out[at + 11] = v.ribFlow * mix(3.2, 1.6, high) * paced(v.speed, 1.22, high);
+    // Boosted low/default-brightness rib clarity (bright at b=0.35, safely damped as high -> 1.0 for WCAG)
+    const beat = Math.min(pulse, 0.85);
+    const clear = mix(1.22, 0.24, high) * (1 - 0.72 * reduced);
+    tinted(out, at + 4, colors.accent, WHITE, 0.36, 0.94 * clear * (0.72 + 0.45 * beat + 0.25 * fever));
+    tinted(out, at + 8, colors.main, WHITE, 0.55, (v.material === 6 ? 0.92 : 0.78) * clear * (0.75 + 0.40 * beat));
+    tinted(out, at + 12, colors.main, WHITE, 0.45, 0.42 + 0.52 * beat);
+  } else if (scene === 0) {
+    // The field tilted gently by the cover's dominant orientation, and two wells of its colours round its bright centroid.
+    // (the flow already has the profile's pace in it, so a profile that changes mid-track moves nothing)
+    out[at] = 0.16 * Math.sin(jacket.angle) * (0.4 + 0.6 * straight);
+    out[at + 1] = flow;
+    out[at + 2] = 4.6 + 0.8 * high + 0.8 * reduced;
+    // City Pop horizon glow along the lower skyline
+    out[at + 3] = v.material === 3 ? 0.24 : 0;
+    const x = (jacket.x - 0.5) * 0.55, y = (jacket.y - 0.5) * 0.30;
+    out[at + 4] = x + 0.75 * Math.sin(flow * 0.09 + 1);
+    out[at + 5] = y + 0.38 * Math.cos(flow * 0.11);
+    out[at + 6] = -0.6 * x + 0.75 * Math.sin(flow * 0.07 + 3);
+    out[at + 7] = -0.6 * y + 0.38 * Math.cos(flow * 0.06 + 2);
+    const grey = smoothstep(0.18, 0.06, jacket.chroma) * 0.55;
+    const brass = v.material === 1;
+    const near = brass ? AMBER : WATER;
+    const nearShare = brass ? 0.40 : v.material === 0 ? 0.24 : 0;
+    for (let i = 0; i < 3; i++) {
+      out[at + 8 + i] = mix(mix(colors.main[i], SILVER[i], grey), near[i], nearShare) * 0.20;
+      out[at + 12 + i] = mix(mix(colors.second[i], SLATE[i], grey), EMBER[i], brass ? 0.32 : 0) * 0.18;
+    }
+  }
+}
+
 /**
  * Linear-HDR integrated backdrop fragment shader (GLSL 300 es via RawShaderMaterial glslVersion: THREE.GLSL3).
+ * Whatever is the same at every pixel of a frame is worked out once in StageBackdropPass.render, not here.
  */
 export const INTEGRATED_BACKDROP_FRAGMENT = `precision highp float;
 in vec2 vUv;
@@ -56,38 +161,27 @@ out vec4 outColor;
 
 uniform sampler2D uTex;
 uniform vec3 uColA;
-uniform vec3 uColB;
 uniform vec3 uColC;
 uniform float uAspect;
-uniform float uFlow;
-uniform float uPulse;
-uniform float uGlow;
-uniform float uSat;
-uniform float uHue;
-uniform float uDim;
 uniform float uBright;
 uniform int uSceneA;
 uniform int uSceneB;
 uniform float uMix;
-uniform float uVariant;
-uniform float uVariantA;
+uniform vec4 uScene[8];    // packScene: the scene in view, then the one it is coming from
 uniform vec2 uCenter;
-uniform float uRoll;
-uniform float uZoom;
-uniform float uSeed;
-uniform float uFever;
-uniform float uBurst;
+uniform mat2 uTurn;        // the screen round uCenter onto the scenes: the lane's lean and the zoom
+uniform mat3 uGrade;       // saturation, hue turn and energy of the picture
+uniform mat3 uGlowGrade;   // hue turn and energy of what shines
+uniform float uGlowLight;
+uniform vec3 uFeverLight;
+uniform vec4 uRing;        // colour as light, phase
 uniform float uBurstLight;
-uniform float uPicTurn;
-uniform float uFlash;
-uniform float uFlashTone;
-uniform float uHdrScale;
+uniform vec3 uBurstColor;
+uniform vec2 uBurstFront;  // radius of the first and the second crest
+uniform vec3 uFlashLight;
 uniform float uShockRadius;
 uniform float uShockAmp;
-uniform float uSpeed;
-uniform float uReducedFlash;
-uniform float uProfile;
-uniform float uRibFlow;
+uniform float uWingBright;
 
 const float PI = 3.14159265;
 
@@ -99,9 +193,8 @@ float aaLine(float d, float halfWidth) {
 }
 
 // Analytical regular N-gon perimeter SDF (concentric geometric frames, zero radial center spokes)
-float sdPolygon(vec2 p, float sides, float radius, float rot) {
+float sdPolygon(vec2 p, float seg, float radius, float rot) {
   float a = atan(p.y, p.x) + rot;
-  float seg = 2.0 * PI / sides;
   float d = cos(floor(0.5 + a / seg) * seg - a) * length(p);
   return d - radius;
 }
@@ -113,153 +206,78 @@ vec3 srgbToLinear(vec3 c) {
   return mix(lo, hi, step(vec3(0.04045), c));
 }
 
-// Hue rotation in HSV (matches palette.ts turnHue & backdrop.ts turned())
-vec3 turned(vec3 c) {
-  if (uPicTurn == 0.0) return c;
-  vec4 k = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
-  vec4 p = mix(vec4(c.bg, k.wz), vec4(c.gb, k.xy), step(c.b, c.g));
-  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
-  float d = q.x - min(q.w, q.y);
-  float h = abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10));
-  float s = d / (q.x + 1e-10);
-  vec3 rgb = clamp(abs(fract(h + uPicTurn + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-  return q.x * mix(vec3(1.0), rgb, s);
-}
-
 vec3 pic(vec2 uv, float lod) {
-  return turned(textureLod(uTex, uv, lod).rgb);
+  return textureLod(uTex, uv, lod).rgb;
 }
 
 ${JACKET_ART}
 ${WING_ART}
 
 // ── Scene 0: DRIFT — Lyrical / Atmospheric MV shaped by jacket geometry & genre visual world
-vec3 drift(vec2 p, float t) {
-  float hiBright = smoothstep(0.72, 1.0, uBright);
-  float aniso = uForm2.x;
-  float mono = smoothstep(0.18, 0.06, uChroma);
-  // Note: flow speed is already integrated smoothly by StageBackdropPass (profSpec.flowMul),
-  // so using t directly guarantees zero position pop if uProfile updates mid-track.
-  float ts = t;
-
-  // Deep velvety album-cover atmospheric field tilted gently by cover dominant orientation
-  float coverTilt = 0.16 * sin(uForm.x) * (0.4 + 0.6 * aniso);
-  vec2 q = vec2(p.x + p.y * coverTilt, p.y) * 0.26;
-  q += 0.12 * vec2(sin(q.y * 2.1 + ts * 0.16), cos(q.x * 1.9 - ts * 0.13));
-  vec3 c = pic(q + 0.5 + vec2(ts * 0.005, 0.0), 4.6 + 0.8 * hiBright + 0.8 * uReducedFlash) * 0.84;
-
-  // Dual soft album-palette aurora wells anchored around the cover's bright centroid (uForm.zw)
-  vec2 wellAnchor = (uForm.zw - 0.5) * vec2(0.55, 0.30);
-  vec2 a = wellAnchor + vec2(0.75 * sin(ts * 0.09 + 1.0), 0.38 * cos(ts * 0.11));
-  vec2 b = -wellAnchor * 0.6 + vec2(0.75 * sin(ts * 0.07 + 3.0), 0.38 * cos(ts * 0.06 + 2.0));
-  vec3 colA = mix(uColA, vec3(0.72, 0.78, 0.86), mono * 0.55);
-  vec3 colB = mix(uColB, vec3(0.55, 0.62, 0.72), mono * 0.55);
-  // Warm amber film atmosphere for Jazz (brass); tranquil water-silver for Classical (water)
-  if (uMaterial == 1) {
-    colA = mix(colA, vec3(1.0, 0.70, 0.36), 0.40);
-    colB = mix(colB, vec3(0.82, 0.42, 0.24), 0.32);
-  } else if (uMaterial == 0) {
-    colA = mix(colA, vec3(0.78, 0.88, 1.0), 0.24);
-  } else if (uMaterial == 3) {
-    // City Pop horizon glow along the lower skyline
-    float cityHorizon = exp(-pow((p.y + 0.16) * 5.2, 2.0));
-    c += mix(uColC, vec3(1.0, 0.44, 0.80), 0.45) * cityHorizon * 0.24;
+vec3 drift(vec2 p, int at) {
+  vec4 field = uScene[at], wells = uScene[at + 1];
+  float t = field.y;
+  // Deep velvety album-cover atmospheric field
+  vec2 q = vec2(p.x + p.y * field.x, p.y) * 0.26;
+  q += 0.12 * vec2(sin(q.y * 2.1 + t * 0.16), cos(q.x * 1.9 - t * 0.13));
+  vec3 c = pic(q + 0.5 + vec2(t * 0.005, 0.0), field.z) * 0.84;
+  if (field.w > 0.0) {
+    float skyline = (p.y + 0.16) * 5.2;
+    c += mix(uColC, vec3(1.0, 0.44, 0.80), 0.45) * (field.w * exp(-skyline * skyline));
   }
-  c += colA * 0.20 * exp(-2.2 * dot(p - a, p - a));
-  c += colB * 0.18 * exp(-2.5 * dot(p - b, p - b));
-
+  vec2 a = p - wells.xy, b = p - wells.zw;
+  c += uScene[at + 2].rgb * exp(-2.2 * dot(a, a));
+  c += uScene[at + 3].rgb * exp(-2.5 * dot(b, b));
   return c;
 }
 
 // Only the complete polygons around the lane remain over the panorama.
-vec3 chorusOutline(vec2 p, float t, float v) {
-  float aniso = uForm2.x;
-  float n = (uForm2.y > 0.72 ? 8.0 : 6.0) + 2.0 * mod(v, 2.0);
-  float spinDir = mod(v, 2.0) < 0.5 ? 1.0 : -1.0;
-  float coverPhase = uForm.x * 0.5;
-  float hiBright = smoothstep(0.72, 1.0, uBright);
-
+vec3 chorusOutline(vec2 p, int at) {
+  vec4 shape = uScene[at], color = uScene[at + 1];
   // Crisp native-resolution concentric geometric polygons (perimeter outlines only; ZERO radial center spokes)
-  float beatBreath = 0.010 * uPulse * (1.0 - uReducedFlash) * (1.0 - hiBright);
-  float dPoly1 = sdPolygon(p, n, 0.34 + beatBreath, coverPhase + t * 0.06 * spinDir);
-  float dPoly2 = sdPolygon(p, n, 0.47 - beatBreath * 0.7, coverPhase - t * 0.045 * spinDir + PI / n);
-  float polyLine = aaLine(dPoly1, 0.0026) * 0.95 + aaLine(dPoly2, 0.0024) * 0.85;
-  float geoGain = (1.0 - 0.62 * hiBright) * (1.0 - 0.55 * uReducedFlash);
-  vec3 geoCol = mix(uColC, vec3(1.0), 0.36);
-  return 0.20 * geoCol * polyLine * mix(0.78, 1.12, aniso) * geoGain * (0.58 + 0.42 * uPulse + 0.25 * uFever);
+  float dPoly1 = sdPolygon(p, shape.x, shape.w, shape.y);
+  float dPoly2 = sdPolygon(p, shape.x, color.w, shape.z);
+  return color.rgb * (aaLine(dPoly1, 0.0026) * 0.95 + aaLine(dPoly2, 0.0024) * 0.85);
 }
 
 // ── Scene 2: TUNNEL — Flow.D Cybernetic Tunnel shaped by jacket anisotropy/symmetry & genre world
-vec3 tunnel(vec2 p, float t, float v, out vec3 emissive) {
-  float aniso = uForm2.x;
-  float sym = uForm2.y;
-  float kind = mod(v, 3.0);
-  // Blend variant with jacket geometry: highly straight covers favor crisp octagon/diamond; curved favor circular/hex
-  float sides = kind < 0.5
-    ? (aniso > 0.68 ? 8.0 : 0.0)
-    : (kind < 1.5 ? (sym > 0.76 ? 8.0 : 6.0) : 4.0);
+vec3 tunnel(vec2 p, int at, out vec3 emissive) {
+  vec4 wall = uScene[at], ribs = uScene[at + 1], nodes = uScene[at + 2];
   float a = atan(p.y, p.x);
   float rEuclid = max(length(p), 1e-3);
-  float rPoly = rEuclid;
-  float seg = 2.0 * PI / 6.0;
-  float rotOff = uForm.x * 0.35 + t * 0.028;
-  float k = mod(a + rotOff, seg) - seg * 0.5;
-  if (sides > 0.5) {
-    seg = 2.0 * PI / sides;
-    k = mod(a + rotOff, seg) - seg * 0.5;
-    rPoly = max(rEuclid * cos(k) / cos(seg * 0.5), 1e-3);
-  }
-  // WCAG 2.3.1 safety: base cover wall keeps exact safe LOD (2.1 + 1.6*log2(1+depth) + 2.8*hiBright) & constant scroll (0.22 / 0.12);
+  float seg = wall.x;
+  float k = mod(a + wall.y, seg) - seg * 0.5;
+  // (wall.z: 0 for a round tunnel)
+  float rPoly = wall.z > 0.0 ? max(rEuclid * cos(k) / wall.z, 1e-3) : rEuclid;
   // razor-sharp 1080p Flow.D circular/hexagonal/octagonal/diamond ribs use perspective log(rPoly) spacing spanning both outer wings.
   float depth = 0.3 / rEuclid;
-  float hiBright = smoothstep(0.72, 1.0, uBright);
-  vec2 uv = vec2(a / PI, depth * 0.35 + t * mix(0.22, 0.12, hiBright));
-  vec3 c = pic(uv, 2.1 + 1.6 * log2(1.0 + depth) + 2.8 * hiBright + 1.1 * uReducedFlash);
+  vec3 c = pic(vec2(a / PI, depth * 0.35 + wall.w), ribs.w + 1.6 * log2(1.0 + depth));
   float fog = smoothstep(0.04, 0.56, rEuclid);
   c *= fog;
 
   // Perspective log(rPoly) rib spacing: guarantees 4-6 crisp advancing wireframe ribs across BOTH left & right wings (rPoly 0.14..1.72)
-  float ringSpeed = mix(1.0, 1.22, clamp((uSpeed - 1.0) / 0.85, 0.0, 1.0));
   float logR = -log(max(rPoly, 0.04));
-  float ringPhase = logR * 12.6 - uRibFlow * mix(3.2, 1.6, hiBright) * mix(ringSpeed, 1.0, hiBright);
   float ringMask = smoothstep(0.08, 0.22, rPoly) * smoothstep(1.78, 1.08, rPoly);
-  float ribSin = sin(ringPhase * 0.5);
+  float ribSin = sin((logR * 12.6 - nodes.w) * 0.5);
   float ribAA = min(0.095, max(fwidth(ribSin) * 1.55, 0.026));
   float sharpRib = (1.0 - smoothstep(0.0, ribAA, abs(ribSin))) * ringMask;
 
   // Crisp corner/orbital node glints riding on each rib vertex (strictly clipped to rib intersections; zero spokes)
-  float cornerHit = exp(-pow(abs(abs(k) - seg * 0.5) * 24.0, 2.0));
-  float cornerGlint = sharpRib * cornerHit * (uMaterial == 6 ? 0.92 : 0.78);
-
-  // Boosted low/default-brightness rib clarity (bright at b=0.35, safely damped as hiBright -> 1.0 for WCAG)
-  float ribPulse = min(uPulse, 0.85);
-  float ribScale = mix(1.22, 0.24, hiBright) * (1.0 - 0.72 * uReducedFlash);
-  float portal = exp(-rEuclid * 8.5);
-  vec3 ribCol = mix(uColC, vec3(1.0), 0.36);
-  emissive =
-    ribCol * sharpRib * 0.94 * ribScale * fog * (0.72 + 0.45 * ribPulse + 0.25 * uFever) +
-    mix(uColA, vec3(1.0), 0.55) * cornerGlint * ribScale * fog * (0.75 + 0.40 * ribPulse) +
-    mix(uColA, vec3(1.0), 0.45) * portal * (0.42 + 0.52 * ribPulse);
+  float corner = (abs(k) - seg * 0.5) * 24.0;
+  emissive = (ribs.rgb + nodes.rgb * exp(-corner * corner)) * (sharpRib * fog) + uScene[at + 3].rgb * exp(-rEuclid * 8.5);
   return c;
 }
 
-vec3 sceneSample(int s, vec2 p, float t, float v, vec3 art, vec3 glow, out vec3 emissive) {
+vec3 sceneSample(int s, vec2 p, int at, vec3 art, vec3 glow, out vec3 emissive) {
   emissive = vec3(0.0);
   vec3 color;
   if (s == 1 || s == 3) {
     color = art;
     emissive = glow;
-    if (s == 1) emissive += chorusOutline(p, t, v);
-  } else if (s == 2) color = tunnel(p, t, v, emissive);
-  else color = drift(p, t);
+    if (s == 1) emissive += chorusOutline(p, at);
+  } else if (s == 2) color = tunnel(p, at, emissive);
+  else color = drift(p, at);
   return color;
-}
-
-vec3 hueTurn(vec3 c, float a) {
-  const vec3 k = vec3(0.57735027);
-  float ca = cos(a);
-  float sa = sin(a);
-  return c * ca + cross(k, c) * sa + k * dot(k, c) * (1.0 - ca);
 }
 
 void main() {
@@ -275,95 +293,63 @@ void main() {
     uv = clamp(uv, vec2(0.001), vec2(0.999));
     shockRing = band * smoothstep(0.04, 0.16, dist);
   }
-
-  vec2 p = (uv - uCenter) * vec2(uAspect, 1.0);
-  // Column-major mat2: rotates reading point CCW by uRoll -> shows backdrop rotated CW with the lane.
-  float cr = cos(uRoll);
-  float sr = sin(uRoll);
-  p = mat2(cr, sr, -sr, cr) * p;
-  p /= 1.0 + 0.5 * uZoom + 0.032 * min(uPulse, 1.0);
+  vec2 p = uTurn * (uv - uCenter);
 
   // Both sides of a scene change share the same full-screen camera.
-  int sceneB = uCuts[2].w > 0.5 ? 3 : uSceneB;
   vec3 art = vec3(0.0), glow = vec3(0.0);
-  if (sceneB == 1 || sceneB == 3 || (uMix < 0.999 && (uSceneA == 1 || uSceneA == 3))) {
+  if (uSceneB == 1 || uSceneB == 3 || (uMix < 0.999 && (uSceneA == 1 || uSceneA == 3))) {
     art = jacketDirectorView(glow);
   }
-  vec3 emB = vec3(0.0);
-  vec3 c = sceneSample(sceneB, p, uFlow, uVariant, art, glow, emB);
-  vec3 em = emB;
+  vec3 em = vec3(0.0);
+  vec3 c = sceneSample(uSceneB, p, 0, art, glow, em);
   if (uMix < 0.999) {
     vec3 emA = vec3(0.0);
-    vec3 cA = sceneSample(uSceneA, p, uFlow, uVariantA, art, glow, emA);
+    vec3 cA = sceneSample(uSceneA, p, 4, art, glow, emA);
     c = mix(cA, c, uMix);
-    em = mix(emA, emB, uMix);
+    em = mix(emA, em, uMix);
   }
-
-  // Monochrome jacket restraint: preserve crisp film-like luminance contrast with single accent hue
-  float monoCover = smoothstep(0.18, 0.06, uChroma);
-  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  c = mix(vec3(l), c, uSat * mix(1.0, 0.38, monoCover));
-  c = hueTurn(c, uHue);
-  em = max(hueTurn(em, uHue), vec3(0.0));
-
-  float pulseSafe = min(uPulse, 1.0);
-  float energy = (0.42 + 0.95 * uGlow) * (1.0 + 0.14 * pulseSafe) * (1.0 - uDim);
-  c *= energy;
-  em *= (0.45 + 0.72 * uGlow) * (1.0 - uDim);
+  c = uGrade * c;
 
   // Soft shoulder on the base picture so bright jackets never glare under falling notes
   c /= 1.0 + 0.70 * max(c.r, max(c.g, c.b));
 
   // Edge shade and lane-flank contrast channel (keeps center track readable >= 7:1, pushes detail to wings)
   vec2 e = vUv - 0.5;
-  float edgeShade = 1.0 - 0.85 * dot(e, e);
-  float sideLift = 0.55 + 0.45 * smoothstep(0.16, 0.46, abs(vUv.x - uCenter.x));
-  c *= edgeShade * sideLift;
-  em *= (0.65 + 0.35 * sideLift);
-
-  vec3 linear = srgbToLinear(max(c, vec3(0.0))) * uBright;
-  vec3 hdrEmissive = srgbToLinear(max(em, vec3(0.0))) * (0.45 + 0.55 * uBright) * uHdrScale;
-
-  // FEVER raises the side lighting without drawing vertical bars.
-  if (uFever > 0.001) {
-    float wing = smoothstep(0.14, 0.48, abs(vUv.x - uCenter.x));
-    float feverProf = mix(0.45, 1.0, smoothstep(0.0, 2.0, uProfile));
-    hdrEmissive += srgbToLinear(uColC) * (0.035 * uFever * wing * feverProf * uHdrScale);
+  float aside = abs(vUv.x - uCenter.x);
+  float sideLift = 0.55 + 0.45 * smoothstep(0.16, 0.46, aside);
+  vec3 linear = srgbToLinear(c * ((1.0 - 0.85 * dot(e, e)) * sideLift)) * uBright;
+  if (em.r + em.g + em.b > 0.0) {
+    linear += srgbToLinear(uGlowGrade * em * (0.65 + 0.35 * sideLift)) * uGlowLight;
   }
 
+  // FEVER raises the side lighting without drawing vertical bars.
+  linear += uFeverLight * smoothstep(0.14, 0.48, aside);
+
   // Ambient velocity-synced thin concentric rings across non-tunnel scenes (suppressed for serene classical/jazz)
-  float isTunnel = mix(uSceneA == 2 ? 1.0 : 0.0, uSceneB == 2 ? 1.0 : 0.0, uMix);
-  float profileRing = smoothstep(0.6, 2.1, uProfile);
-  if (isTunnel < 0.98 && profileRing > 0.01) {
+  if (uRing.r + uRing.g + uRing.b > 0.0) {
     float rAmb = max(length(p), 0.06);
-    float hiBrightAmb = smoothstep(0.72, 1.0, uBright);
-    float ambRingSpeed = mix(1.0, 1.30, clamp((uSpeed - 1.0) / 0.85, 0.0, 1.0));
-    float ambDepth = 0.32 / rAmb;
-    float ambSin = sin((ambDepth * 6.4 - uRibFlow * mix(3.6, 2.0, hiBrightAmb) * mix(ambRingSpeed, 1.0, hiBrightAmb)) * 0.5);
+    float ambSin = sin((0.32 / rAmb * 6.4 - uRing.w) * 0.5);
     float ambRing = 1.0 - smoothstep(0.0, max(fwidth(ambSin) * 1.7, 0.055), abs(ambSin));
-    float ambMask = smoothstep(0.14, 0.32, rAmb) * smoothstep(0.88, 0.38, rAmb) * (1.0 - isTunnel);
-    float ambGain = (0.20 + 0.24 * uPulse + 0.22 * uFever) * (1.0 - uDim) * (1.0 - hiBrightAmb) * (1.0 - uReducedFlash) * profileRing;
-    hdrEmissive += srgbToLinear(mix(uColC, uColA, 0.35)) * (ambRing * ambMask * ambGain * 0.58 * uHdrScale);
+    float ambMask = smoothstep(0.14, 0.32, rAmb) * smoothstep(0.88, 0.38, rAmb);
+    linear += uRing.rgb * (ambRing * ambMask);
   }
 
   // Drop burst: crisp concentric expanding shockwave ring crest (zero radial sunburst/spoke rays)
   if (uBurstLight > 0.001) {
     float r = length(p);
-    float front = 0.14 + 1.65 * uBurst;
-    float crest = exp(-pow((r - front) * 11.0, 2.0)) * smoothstep(0.08, 0.26, r);
-    float secondCrest = exp(-pow((r - max(0.08, front - 0.26)) * 13.0, 2.0)) * smoothstep(0.08, 0.24, r) * 0.44;
-    vec3 burstCol = srgbToLinear(mix(uColC, vec3(1.0), 0.48));
-    hdrEmissive += burstCol * uBurstLight * ((crest + secondCrest) * 0.92 + 0.48 * shockRing) * uHdrScale;
+    float first = (r - uBurstFront.x) * 11.0, second = (r - uBurstFront.y) * 13.0;
+    float crest = exp(-first * first) * smoothstep(0.08, 0.26, r);
+    float secondCrest = exp(-second * second) * smoothstep(0.08, 0.24, r) * 0.44;
+    linear += uBurstColor * (uBurstLight * ((crest + secondCrest) * 0.92 + 0.48 * shockRing));
   }
 
   // Behind-lane drop flash: lights up the entire stage behind the track and blooms softly around rails
-  if (uFlash > 0.001) {
-    vec3 flashCol = uFlashTone > 0.5 ? srgbToLinear(mix(vec3(1.0), uColC, 0.55)) : vec3(1.0);
-    hdrEmissive += flashCol * (uFlash * 1.15 * uHdrScale);
-  }
+  linear += uFlashLight;
 
-  linear += srgbToLinear(wingLight(vUv)) * uBright * (1.0 - uDim);
-  outColor = vec4(max(linear + hdrEmissive, vec3(0.0)), 1.0);
+  // The side lighting begins 0.16 from the screen's middle.
+  float wing = smoothstep(0.16, 0.45, abs(e.x));
+  if (wing > 0.0) linear += srgbToLinear(wingLight(vUv) * wing) * uWingBright;
+  outColor = vec4(max(linear, vec3(0.0)), 1.0);
 }`;
 
 function paintFallbackColors(picture: PaintCanvas, palette: Palette, seed: number): void {
@@ -420,10 +406,15 @@ export class StageBackdropPass {
     chroma: 0.6,
   };
   private readonly blankMarks = new Float32Array(16);
+  private readonly cuts = new Float32Array(SHOT_FLOATS);
+  private readonly print: PrintView;
+  private readonly sceneView: SceneView;
+  private readonly wings: WingState = {
+    material: 0, openL: 1, openR: 1, closing: 0, hand: 0, attack: 0, voice: 0, active: 0, stem: 0, bright: 1, reduced: false,
+  };
   private lastPerf = NaN;
   private centerX = 0.5;
   private centerY = 0.9;
-  private pictureTurn = 0;
   private pictureName = 'colors';
   private visualProfile: VisualProfile;
   private disposed = false;
@@ -454,56 +445,46 @@ export class StageBackdropPass {
     this.texture.needsUpdate = true;
 
     this.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
-    const { main, second, accent } = this.palette;
+    const { main, accent } = this.palette;
+    const bright = backdropBrightness(options.brightness);
+    const { reducedFlash: reduced } = options;
+    this.print = { aspect: 16 / 9, roll: 0, pulse: 0, bright, pois: packedPois(), angle: 0, risk: 0, reduced, still: !!options.still };
+    this.sceneView = {
+      flow: this.flow, ribFlow: this.ribFlow, pulse: 0, fever: 0, bright, speed: 1, reduced, material: 0, jacket: this.jacketFeat, colors: this.palette,
+    };
     this.material = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
       vertexShader: BACKDROP_VERTEX,
       fragmentShader: INTEGRATED_BACKDROP_FRAGMENT,
       uniforms: {
         uTex: { value: this.texture },
-        uPois: { value: packedPois() },
-        uCuts: { value: new Float32Array(SHOT_FLOATS) },
-        uLens: { value: new THREE.Vector4(0, options.reducedFlash ? 1 : 0, options.still ? 1 : 0, 0) },
+        uPrint: { value: new Float32Array(PRINT_FLOATS) },
+        uScene: { value: new Float32Array(2 * SCENE_FLOATS) },
         uColA: { value: new THREE.Vector3(main[0], main[1], main[2]) },
-        uColB: { value: new THREE.Vector3(second[0], second[1], second[2]) },
         uColC: { value: new THREE.Vector3(accent[0], accent[1], accent[2]) },
         uAspect: { value: 16 / 9 },
-        uFlow: { value: this.flow },
-        uPulse: { value: 0 },
-        uGlow: { value: 0.3 },
-        uSat: { value: 1 },
-        uHue: { value: 0 },
-        uDim: { value: 0 },
-        uBright: { value: backdropBrightness(options.brightness) },
+        uBright: { value: bright },
         uSceneA: { value: 0 },
         uSceneB: { value: 0 },
         uMix: { value: 1 },
-        uVariant: { value: 0 },
-        uVariantA: { value: 0 },
         uCenter: { value: new THREE.Vector2(this.centerX, this.centerY) },
-        uRoll: { value: 0 },
-        uZoom: { value: 0 },
-        uSeed: { value: (options.seed % 997) / 997 },
-        uFever: { value: 0 },
-        uBurst: { value: 0 },
+        uTurn: { value: new Float32Array(4) },
+        uGrade: { value: new Float32Array(9) },
+        uGlowGrade: { value: new Float32Array(9) },
+        uGlowLight: { value: 1 },
+        uFeverLight: { value: new THREE.Vector3() },
+        uRing: { value: new THREE.Vector4() },
         uBurstLight: { value: 0 },
-        uPicTurn: { value: 0 },
-        uFlash: { value: 0 },
-        uFlashTone: { value: 0 },
-        uHdrScale: { value: options.reducedFlash ? 0.55 : 1.0 },
+        uBurstColor: { value: new THREE.Vector3() },
+        uBurstFront: { value: new THREE.Vector2() },
+        uFlashLight: { value: new THREE.Vector3() },
         uShockRadius: { value: 0 },
         uShockAmp: { value: 0 },
-        uSpeed: { value: 1.0 },
-        uReducedFlash: { value: options.reducedFlash ? 1 : 0 },
-        uProfile: { value: VISUAL_PROFILE_SPECS[this.visualProfile].shaderIndex },
-        uForm: { value: new THREE.Vector4(0, 0.5, 0.5, 0.5) },
-        uForm2: { value: new THREE.Vector4(0.35, 0.5, 0.5, 0.4) },
-        uChroma: { value: 0.6 },
-        uMaterial: { value: 0 },
-        uRibFlow: { value: this.ribFlow },
-        uPerformance: { value: new THREE.Vector4() },
-        uPhrase: { value: new THREE.Vector4(0, 1, 1, 0) },
-        uPhraseMeta: { value: new THREE.Vector4() },
+        uWingBright: { value: 1 },
+        uWingLight: { value: new Float32Array(4) },
+        uWingA: { value: new Float32Array(3) },
+        uWingB: { value: new Float32Array(3) },
+        uPhrase: { value: new THREE.Vector2() },
         uMarks: { value: this.blankMarks },
         uEchoes: { value: this.blankMarks },
       },
@@ -516,7 +497,7 @@ export class StageBackdropPass {
     this.scene.add(mesh);
 
     this.pictured = new Promise((done) => {
-      if (options.coverUrl) this.loadPicture(options.coverUrl, 0, 'jacket', done);
+      if (options.coverUrl) this.loadPicture(options.coverUrl, 'jacket', done);
       else done();
     });
   }
@@ -591,12 +572,8 @@ export class StageBackdropPass {
     const u = this.material.uniforms;
     const { main, second, accent } = this.palette;
     u.uColA.value.set(main[0], main[1], main[2]);
-    u.uColB.value.set(second[0], second[1], second[2]);
     u.uColC.value.set(accent[0], accent[1], accent[2]);
     u.uAspect.value = Math.max(0.1, aspect);
-    u.uFlow.value = this.flow;
-    u.uRibFlow.value = this.ribFlow;
-    u.uMaterial.value = this.materialIndex;
     const trace = this.options.still ? undefined : s.phrase;
     // The ending uses the same performance history as the result card.
     const finale = this.options.still ? undefined : s.finale;
@@ -640,54 +617,88 @@ export class StageBackdropPass {
       this.repriseMix += (targetReprise - this.repriseMix) * (1 - Math.exp(-dt / 320));
     }
 
-    u.uPhrase.value.set(
-      ((finale?.seed ?? trace?.seed ?? this.options.seed) % 997) * 0.0063,
-      this.openL,
-      this.openR,
-      this.closing,
-    );
+    const reduced = this.options.reducedFlash;
+    const pulse = this.options.still ? 0 : s.pulse;
+    const bright = backdropBrightness(this.options.brightness);
+    const dim = clamp(s.dim, 0, 1);
+    const high = smoothstep(0.72, 1, bright);
     const stem = finale?.dominantStem;
-    u.uPhraseMeta.value.set(
-      trace?.lastHand ?? 0,
-      this.repriseMix,
-      activeSlots / 16,
-      stem === 'bass' ? -1 : stem === 'drums' ? -0.5 : stem === 'vocals' ? 1 : stem === 'other' ? 0.5 : 0,
-    );
-    u.uPerformance.value.set(
-      trace?.lastStem === 'drums' || trace?.lastStem === 'other' ? attack : 0,
-      trace?.lastStem === 'bass' ? attack : 0,
-      trace?.lastStem === 'vocals' ? attack : 0,
-      trace && trace.holdUntil > (s.songMs ?? 0) ? 1 : 0,
-    );
-    packShots(u.uCuts.value, s.shot, !!this.options.still, this.options.reducedFlash);
-    u.uPulse.value = this.options.still ? 0 : s.pulse;
-    u.uGlow.value = s.glow;
-    // Composite pass applies filterSat(s.sat); backdrop handles the inner quiet-scene share so both compose to s.sat
-    u.uSat.value = Math.min(2, s.sat / Math.max(0.05, filterSat(s.sat)));
-    u.uHue.value = (s.hue * Math.PI) / 180;
-    u.uDim.value = Math.min(1, Math.max(0, s.dim));
-    u.uBright.value = backdropBrightness(this.options.brightness);
-    u.uSceneA.value = BACKDROPS.indexOf(s.backdropFrom);
-    u.uSceneB.value = BACKDROPS.indexOf(s.backdrop);
-    u.uMix.value = s.backdropMix;
-    u.uVariant.value = s.backdropVariant;
-    u.uVariantA.value = s.backdropFromVariant;
+    const struck = trace?.lastStem;
+    const wings = this.wings;
+    wings.material = this.materialIndex;
+    wings.openL = this.openL;
+    wings.openR = this.openR;
+    wings.closing = this.closing;
+    wings.hand = trace?.lastHand ?? 0;
+    wings.attack = struck === 'drums' || struck === 'other' || struck === 'bass' ? attack : 0;
+    wings.voice = (struck === 'vocals' ? attack : 0) + (trace && trace.holdUntil > (s.songMs ?? 0) ? 0.5 : 0);
+    wings.active = activeSlots / 16;
+    wings.stem = stem === 'bass' ? -1 : stem === 'drums' ? -0.5 : stem === 'vocals' ? 1 : stem === 'other' ? 0.5 : 0;
+    wings.bright = bright;
+    wings.reduced = reduced;
+    packWings(u.uWingLight.value, u.uWingA.value, u.uWingB.value, main, second, wings);
+    u.uWingBright.value = bright * (1 - dim);
+    u.uPhrase.value.set(((finale?.seed ?? trace?.seed ?? this.options.seed) % 997) * 0.0063, this.repriseMix);
+
+    const roll = backdropRoll(s.roll, s.spin);
+    packShots(this.cuts, s.shot, !!this.options.still, reduced);
+    this.print.aspect = u.uAspect.value;
+    this.print.roll = roll;
+    this.print.pulse = pulse;
+    this.print.bright = bright;
+    packPrint(u.uPrint.value, this.cuts, this.print);
     u.uCenter.value.set(this.centerX, this.centerY);
-    u.uRoll.value = backdropRoll(s.roll, s.spin);
-    u.uZoom.value = s.zoom;
-    u.uFever.value = s.fever;
-    u.uBurst.value = s.burst;
+    // (the point read is turned by +roll, which shows the backdrop leaning with the lane)
+    turnMatrix(u.uTurn.value, 0, roll, u.uAspect.value, 1 / (1 + 0.5 * s.zoom + 0.032 * Math.min(pulse, 1)));
+
+    const from = BACKDROPS.indexOf(s.backdropFrom);
+    const to = BACKDROPS.indexOf(s.backdrop);
+    const speed = this.options.still ? 1 : reduced ? Math.min(clampedSpeed, 1) : clampedSpeed;
+    const view = this.sceneView;
+    view.flow = this.flow;
+    view.ribFlow = this.ribFlow;
+    view.pulse = pulse;
+    view.fever = s.fever;
+    view.bright = bright;
+    view.speed = speed;
+    view.material = wings.material;
+    view.jacket = this.jacketFeat;
+    view.colors = this.palette;
+    // (a wide outro shot takes the whole stage)
+    u.uSceneB.value = this.cuts[11] > 0.5 ? 3 : to;
+    u.uSceneA.value = from;
+    u.uMix.value = s.backdropMix;
+    packScene(u.uScene.value, 0, u.uSceneB.value, s.backdropVariant, view);
+    if (s.backdropMix < 0.999) packScene(u.uScene.value, SCENE_FLOATS, from, s.backdropFromVariant, view);
+
+    // Monochrome jacket restraint: preserve crisp film-like luminance contrast with single accent hue.
+    // Composite pass applies filterSat(s.sat); backdrop handles the inner quiet-scene share so both compose to s.sat
+    const mono = smoothstep(0.18, 0.06, this.jacketFeat.chroma);
+    const sat = Math.min(2, s.sat / Math.max(0.05, filterSat(s.sat))) * mix(1, 0.38, mono);
+    const hue = (s.hue * Math.PI) / 180;
+    gradeMatrix(u.uGrade.value, sat, hue, (0.42 + 0.95 * s.glow) * (1 + 0.14 * Math.min(pulse, 1)) * (1 - dim));
+    gradeMatrix(u.uGlowGrade.value, 1, hue, (0.45 + 0.72 * s.glow) * (1 - dim));
+
+    const hdr = Math.max(0.4, emissiveScale) * (reduced ? 0.5 : 1.0);
+    u.uBright.value = bright;
+    u.uGlowLight.value = (0.45 + 0.55 * bright) * hdr;
+    const profile = profSpec.shaderIndex;
+    lit(u.uFeverLight.value, accent, accent, 0, s.fever > 0.001 ? 0.035 * s.fever * mix(0.45, 1, smoothstep(0, 2, profile)) * hdr : 0);
+    // The rings between the scenes' own light: none in a tunnel, nor for serene classical / jazz.
+    const isTunnel = mix(from === 2 ? 1 : 0, to === 2 ? 1 : 0, s.backdropMix);
+    const ringed = smoothstep(0.6, 2.1, profile);
+    lit(u.uRing.value, accent, main, 0.35, isTunnel < 0.98 && ringed > 0.01
+      ? (0.20 + 0.24 * pulse + 0.22 * s.fever) * (1 - dim) * (1 - high) * (reduced ? 0 : 1) * ringed * (1 - isTunnel) * 0.58 * hdr : 0);
+    u.uRing.value.w = this.ribFlow * mix(3.6, 2.0, high) * paced(speed, 1.30, high);
+    const front = 0.14 + 1.65 * s.burst;
     u.uBurstLight.value = s.burstLight;
-    u.uPicTurn.value = this.pictureTurn;
-    u.uFlash.value = Math.min(1, Math.max(0, s.flash));
-    u.uFlashTone.value = s.flashTone;
-    u.uHdrScale.value = Math.max(0.4, emissiveScale) * (this.options.reducedFlash ? 0.5 : 1.0);
-    const shock = shockwaveParams(s, this.options.reducedFlash, this.options.still ?? false);
+    u.uBurstFront.value.set(front, Math.max(0.08, front - 0.26));
+    lit(u.uBurstColor.value, accent, WHITE, 0.48, hdr);
+    const flash = clamp(s.flash, 0, 1);
+    lit(u.uFlashLight.value, WHITE, accent, s.flashTone > 0.5 ? 0.55 : 0, flash > 0.001 ? flash * 1.15 * hdr : 0);
+    const shock = shockwaveParams(s, reduced, this.options.still ?? false);
     u.uShockRadius.value = shock.radius;
     u.uShockAmp.value = shock.amp;
-    u.uSpeed.value = this.options.still ? 1.0 : this.options.reducedFlash ? Math.min(clampedSpeed, 1.0) : clampedSpeed;
-    u.uReducedFlash.value = this.options.reducedFlash ? 1 : 0;
-    u.uProfile.value = profSpec.shaderIndex;
 
     const prevClip = renderer.localClippingEnabled;
     renderer.localClippingEnabled = false;
@@ -695,7 +706,7 @@ export class StageBackdropPass {
     renderer.localClippingEnabled = prevClip;
   }
 
-  private loadPicture(url: string, turn: number, name: string, done: () => void): void {
+  private loadPicture(url: string, name: string, done: () => void): void {
     if (typeof Image === 'undefined') return done();
     const image = new Image();
     image.decoding = 'async';
@@ -723,16 +734,11 @@ export class StageBackdropPass {
       const g = context2d(this.picture);
       g.globalAlpha = 1;
       g.drawImage(image, sx, sy, side, side, 0, 0, PICTURE_PX, PICTURE_PX);
-      this.pictureTurn = (((turn % 360) + 360) % 360) / 360;
-      turnHue(colors, turn);
       const feat = jacketFeatures(colors, SWATCH_PX);
       this.jacketFeat = feat;
-      this.material.uniforms.uPois.value = packedPois(colors, SWATCH_PX);
-      this.material.uniforms.uLens.value.x = feat.angle;
-      this.material.uniforms.uLens.value.w = jacketMotionRisk(feat);
-      this.material.uniforms.uForm.value.set(feat.angle, feat.space, feat.x, feat.y);
-      this.material.uniforms.uForm2.value.set(feat.anisotropy, feat.symmetry, feat.contrast, feat.complexity);
-      this.material.uniforms.uChroma.value = feat.chroma;
+      this.print.pois = packedPois(colors, SWATCH_PX);
+      this.print.angle = feat.angle;
+      this.print.risk = jacketMotionRisk(feat);
       this.palette = paletteOf(colors, this.options.seed);
       this.texture.needsUpdate = true;
       this.options.onPalette?.(this.palette);
@@ -755,9 +761,6 @@ export class StageBackdropPass {
     this.lastPerf = NaN;
     const u = this.material.uniforms;
     u.uMarks.value = u.uEchoes.value = this.blankMarks;
-    u.uPerformance.value.set(0, 0, 0, 0);
-    u.uPhrase.value.set(0, 1, 1, 0);
-    u.uPhraseMeta.value.set(0, 0, 0, 0);
   }
 
   dispose(): void {
