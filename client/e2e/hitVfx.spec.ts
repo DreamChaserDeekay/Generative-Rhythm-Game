@@ -130,6 +130,18 @@ test('Phase 2 GPU pixel probe: 3D hit VFX grades, 3K chord amplification, 1024+ 
   expect(res.safety.reducedActiveFlares).toBe(0);
 });
 
+for (const reducedFlash of [false, true]) test(`A held key lights its lane up to the next note in it, in a white lane and a blue one${reducedFlash ? ' (reducedFlash)' : ''}`, async ({ page }) => {
+  await page.goto('/');
+  const rows = await page.evaluate(async (reduced) => {
+    const mod = (await import('/e2e/hitVfxProbe.ts' as string)) as typeof import('./hitVfxProbe');
+    await mod.loadVfxImages();
+    return mod.runHeldBeamProbe(reduced);
+  }, reducedFlash);
+  console.log('held beam lift', JSON.stringify(rows));
+  // all of the beam once went out while a note was near: a lift of 1 to 2, and 10 to 17 with none coming
+  for (const row of rows) expect(row.lift, JSON.stringify(row)).toBeGreaterThan(reducedFlash ? 30 : 50);
+});
+
 for (const [keyMode, visibleMs, action] of [
   ['4K', 1250, 'held'], ['6K+FX', 1250, 'held'], ['6K+FX', 500, 'held'], ['6K+FX', 1250, 'release'],
 ] as const) {
@@ -195,6 +207,13 @@ test('Phase 2 same-lane oncoming note WCAG contrast (>= 4.5:1 @40ms, >= 7.0:1 @6
   for (const r of chord4Rf) {
     expect(r.win341, `chord4 rf @${r.after}ms win341=${r.win341}`).toBeLessThanOrEqual(11_000);
     expect(r.win427, `chord4 rf @${r.after}ms win427=${r.win427}`).toBeLessThanOrEqual(13_500);
+  }
+  // with the keys down as well: the beams add next to nothing (CALM_LIGHT), and the whole stays under the WCAG limit
+  console.log('reducedFlash window', JSON.stringify(flashRows));
+  const heldRf = flashRows.filter((r) => r.label === 'chord4 rf held');
+  expect(heldRf.length).toBe(4);
+  for (const r of heldRf) {
+    expect(r.win341, `chord4 rf held @${r.after}ms win341=${r.win341}`).toBeLessThanOrEqual(17_000);
   }
 
   // Cover preservation: HIDDEN+ 20% and SUDDEN+ 30% preserve >= 95% of 3D hit VFX pixels at/below the judge line (y >= 486)

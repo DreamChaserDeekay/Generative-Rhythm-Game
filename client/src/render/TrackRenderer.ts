@@ -15,7 +15,7 @@ import { CyberStage3D, type CyberStageOptions, type CyberStageStats } from './cy
 import { FxRibbon3D, type FxVisualStats } from './fxRibbon3d';
 import { CinematicFx3D, feverTierOf, type CinematicFxStats, type EndingCinematicState } from './cinematicFx';
 import { createEmblemTextures, type EmblemTextureSet } from './emblemTextures';
-import { createKeyBeamMaterial } from './keyBeamFx';
+import { beamGaps, createKeyBeamMaterial, tintKeyBeam } from './keyBeamFx';
 import { createNoteShaderUniforms, updateNoteShaderUniforms } from './noteShaderFx';
 import { createVfxTextures, type VfxTextureSet } from './vfxTextures';
 import type { AudioReactorFrame } from '../audio/audioReactor';
@@ -956,6 +956,8 @@ export class TrackRenderer {
   private readonly emblemTextures: EmblemTextureSet;
   private readonly cinematicFx: CinematicFx3D;
   private readonly beamMats: THREE.RawShaderMaterial[] = [];
+  /** Per beam, the lanes whose notes come down over it: its own, and with half-width side notes those it shares its floor with. */
+  private readonly beamUnder: boolean[][] = [];
   private clipFarWorldZ = -1e4;
   private clipNearWorldZ = 1e4;
   private readonly defaultWash: readonly [number, number, number] = [0.22, 0.89, 1];
@@ -1806,7 +1808,8 @@ export class TrackRenderer {
     });
     this.beams.forEach((beam, lane) => {
       if (!beam.visible) return;
-      const level = (this.beamLevels[lane] ?? 0) * (1 - 0.8 * this.mask.beam[lane]);
+      // the glow is too wide to leave room around a note as the beam does, so all of it holds back near one
+      const level = (this.beamLevels[lane] ?? 0) * this.beamMats[lane].uniforms.uGain.value * (1 - 0.8 * this.mask.beam[lane]);
       if (level <= 0.01) return;
       this.emitStripBloom(
         beam.position.x,
@@ -1815,7 +1818,7 @@ export class TrackRenderer {
         beam.scale.x * 1.05,
         beam.scale.z,
         this.laneColors[lane],
-        0.048 * level * scale,
+        0.1 * level * scale,
       );
     });
 
@@ -2855,7 +2858,7 @@ export class TrackRenderer {
     this.laneColors = [...colors];
     this.laneLights = this.lightsOf(colors);
     for (const { lane, material } of this.floorTints) material.color.setHex(this.laneColors[lane]);
-    this.beamMats.forEach((mat, lane) => (mat.uniforms.uColor.value as THREE.Color).setHex(this.laneColors[lane]));
+    this.beamMats.forEach((mat, lane) => tintKeyBeam(mat, this.laneColors[lane]));
     this.holdVfx.setLaneColors(this.laneLights);
     // the cached materials are made again in the new colours; the old ones go once a frame has
     // drawn with the new (their shaders stay compiled in between)
@@ -3426,6 +3429,7 @@ export class TrackRenderer {
     const decay = Math.exp(-dt / 70);
     const peak = this.reducedFlash ? 0.3 : 0.56;
     const nowSec = this.stillMotion ? 0 : perfNow / 1000;
+    const z = (t: number) => frame.scroll.z(t, frame.timeMs);
     this.beams.forEach((beam, lane) => {
       const down = frame.keyDown(lane);
       const level = down ? (this.geometry.lanes[lane].over ? peak * SIDE_BEAM : peak) : this.beamLevels[lane] * decay;
@@ -3434,10 +3438,11 @@ export class TrackRenderer {
       beam.visible = visible;
       if (visible) {
         const u = this.beamMats[lane].uniforms;
-        u.uLevel.value = level * (1 - 0.8 * this.mask.beam[lane]);
+        u.uLevel.value = level;
         u.uTime.value = nowSec;
         u.uClipFarZ.value = this.clipFarWorldZ;
         u.uClipNearZ.value = this.clipNearWorldZ;
+        beamGaps(frame.notes, this.firstLive, this.beamUnder[lane], z, this.judgeZ - this.beamLength, u.uGaps.value);
       }
     });
   }
@@ -4236,6 +4241,7 @@ export class TrackRenderer {
       beam.visible = false;
       this.scene.add(beam);
       this.beams.push(beam);
+      this.beamUnder.push(this.geometry.lanes.map((other) => Math.abs(other.x - lane.x) < (other.width + lane.width) / 2 - 1e-5));
       this.beamLevels.push(0);
       // what a held long note shows: the hit's hold flipbook over a glow, or the start of its hit
       // effect (a side lane over the keys: as large as its half, over a band across it), and the
