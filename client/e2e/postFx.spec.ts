@@ -239,7 +239,7 @@ test('Phase 1 GPU pixel proof: 6 SDR swatches (<= 1/255), drop shockwave judge-l
   expect(result.backdropResMedium).toBe('1280x720');
 });
 
-test('Phase 1 settings UI shows 이펙트 품질 preset under 연출·배경 tab', async ({ page }) => {
+test('Phase 1 settings UI shows 이펙트 품질 preset under 화면·연출 tab', async ({ page }) => {
   mkdirSync(SHOTS, { recursive: true });
   await page.goto('/');
   await page.getByTestId('open-settings').click();

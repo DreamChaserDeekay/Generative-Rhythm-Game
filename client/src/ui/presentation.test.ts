@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, sanitizeSettings } from '../settings/settings';
 import type { PlayRequest } from './App';
-import { presentationFor } from './presentation';
+import { focusSettings, presentationFor } from './presentation';
 
 const request = { chart: { meta: { keyMode: '4K' } }, autoPlay: false } as PlayRequest;
 
@@ -13,6 +13,12 @@ it('stores valid modes independently and keeps the persisted values separate fro
   });
   expect(s.cameraFx).toBe(DEFAULT_SETTINGS.cameraFx);
   expect(s.pacemaker).toBe('OFF');
+});
+
+it('tells the settings what a 집중 play runs with, which is what it runs with', () => {
+  const s = sanitizeSettings({ presentation: { '4K': 'focus' }, bgBrightness: 0.6, keyBeamLength: 1, stageFx: 'high', hitEffectSize: 'large' });
+  expect(focusSettings(s)).toMatchObject({ bgBrightness: 0.18, keyBeamLength: 0.5, stageFx: 'low', hitEffectSize: 'small', cameraFx: 0, errorBar: true, pacemaker: 'BEST' });
+  expect(presentationFor(s, request).settings).toEqual(focusSettings(s));
 });
 
 it('limits enhanced movement to requested spectator plays, respecting stage and flash options', () => {

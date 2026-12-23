@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { addFromMenu, songInfo } from './songSelect';
+import { addFromMenu, openFold, songInfo } from './songSelect';
 
 function trackErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -15,6 +15,7 @@ test('song sections: analysed by group and shown with the chart', async ({ page 
   await expect(page.getByTestId('chart-level')).toBeVisible({ timeout: 30_000 });
   await songInfo(page);
   await expect(page.getByTestId('chart-preview')).toBeVisible();
+  await openFold(page, 'chart-details');
   await expect(page.getByTestId('loop-consistency')).toBeVisible();
 
   // other specs share the library: find the selected song by its title

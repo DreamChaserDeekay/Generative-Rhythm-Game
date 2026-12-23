@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ScoreRecord, Song } from '../api/client';
-import { bestByTier, inFolder, nextSongSort, otherBest, otherLabel, recordHeadline, recordOf, recordScore, recordsOn, sameMark, savedMark, savedRecordsOn, sortSaid, sortSongs, tierMark } from './songRecords';
+import { bestByTier, FILTER_GROUPS, inFolder, nextSongSort, olderGenerator, otherBest, recordHeadline, recordOf, recordScore, recordsOn, sameMark, savedMark, savedRecordsOn, SONG_FILTERS, sortSaid, sortSongs, tierMark } from './songRecords';
 
 const record = (difficulty: string, score: number, lamp: string, extra: Partial<ScoreRecord> = {}): ScoreRecord => ({
   chartId: `${difficulty}${score}`,
@@ -25,6 +25,11 @@ describe('which songs the song select lists', () => {
     expect(inFolder(song('a', 'A'), 'all', new Set())).toBe(true);
     expect(inFolder(song('a', 'A'), 'favorites', new Set(['a']))).toBe(true);
     expect(inFolder(song('b', 'B'), 'favorites', new Set(['a']))).toBe(false);
+  });
+
+  it('has each filter once in the bar, what the list shows before its order', () => {
+    expect(FILTER_GROUPS.map(([name]) => name)).toEqual(['보기', '정렬']);
+    expect(FILTER_GROUPS.flatMap(([, filters]) => filters).sort()).toEqual([...SONG_FILTERS].sort());
   });
 
   it('keeps the bests of this key mode and the five tiers apart from the rest', () => {
@@ -77,16 +82,14 @@ describe('song list marks and record headlines', () => {
     expect(sameMark(null, { level: null, lamp: null })).toBe(false);
   });
 
-  it("a plate whose chart was never played names the tier's best on another chart, and what that chart is", () => {
+  it("a plate whose chart was never played has the tier's best on another chart, and an earlier generator's chart is told by its version", () => {
     expect(otherBest(records, 'HARD', 'new')?.chartId).toBe('old');
     expect(otherBest(records, 'HARD', 'old')?.chartId).toBe('other');
     expect(otherBest(records, 'MASTER', 'new')).toBeNull();
-    // the default pattern as an earlier generator made it, or another pattern
     const older = record('HARD', 900_000, 'CLEAR', { defaultSeed: true, generatorVersion: '0.9.5' });
-    expect(otherLabel(older, '0.9.7')).toBe('이전 생성기');
-    expect(otherLabel({ ...older, defaultSeed: false }, '0.9.7')).toBe('다른 패턴');
-    expect(otherLabel({ ...older, generatorVersion: '0.9.7' }, '0.9.7')).toBe('다른 패턴');
-    expect(otherLabel(older, null)).toBe('다른 패턴');
+    expect(olderGenerator(older, '0.9.7')).toBe(true);
+    expect(olderGenerator({ ...older, generatorVersion: '0.9.7' }, '0.9.7')).toBe(false);
+    expect(olderGenerator(older, null)).toBe(false);
   });
 
   it('the saved charts show their best lamp, at the level the file gives', () => {

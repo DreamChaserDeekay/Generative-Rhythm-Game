@@ -82,9 +82,9 @@ export async function escWhenLoaded(page: Page) {
   });
 }
 
-export type InfoTab = 'chart' | 'records' | 'tools' | 'song';
+export type InfoTab = 'chart' | 'records' | 'manage';
 
-/** Opens the song info and tools (I), on a page of it when one is given: the chart, its records, the tools, the song's settings. */
+/** Opens the song info (I), on a page of it when one is given: the chart, its records, what is done with the chart and the song. */
 export async function songInfo(page: Page, tab?: InfoTab) {
   const panel = page.getByTestId('song-info');
   if (!(await panel.isVisible())) await page.getByTestId('hint-info').click();
@@ -94,10 +94,20 @@ export async function songInfo(page: Page, tab?: InfoTab) {
   await expect(page.getByTestId(`info-tab-${tab}`)).toHaveAttribute('aria-selected', 'true');
 }
 
-/** Presses a tool of the song info's 도구 page: the sync test (on autoplay, by hand) or a step of the calibration. */
-export async function tool(page: Page, testId: 'sync-auto' | 'sync-play' | 'open-calibration' | 'open-visual-calibration') {
-  await songInfo(page, 'tools');
-  await page.getByTestId(testId).click();
+const SYNC_TOOLS = {
+  'sync-auto': 'settings-sync-auto',
+  'sync-play': 'settings-sync-play',
+  calibration: 'open-calibration-settings',
+  'visual-calibration': 'open-visual-calibration-settings',
+} as const;
+
+/**
+ * Starts one of the settings' sync tools (싱크): the sync test (on autoplay, by hand) or a step of
+ * the calibration. Leaving it comes back to the settings (leaveSettings goes on to the songs).
+ */
+export async function tool(page: Page, name: keyof typeof SYNC_TOOLS) {
+  await openSettings(page, 'sync');
+  await page.getByTestId(SYNC_TOOLS[name]).click();
 }
 
 /** Opens one of the song select's sheets from the list: the menu (Esc), or what the menu and a key open (+ adds a song, C the cover, V the background video). */
@@ -127,15 +137,84 @@ export async function addFromMenu(page: Page, testId: 'demo-button' | 'upload-bu
   await expect(page.getByTestId('busy')).toHaveCount(0, { timeout: 30_000 });
 }
 
+export type SettingsTab = 'play' | 'sync' | 'gear' | 'fx' | 'sound' | 'keys' | 'mapper';
+
 /** Opens a tab of the settings (the settings are open). */
-export async function settingsTab(page: Page, tab: 'play' | 'judge' | 'speed' | 'gear' | 'notes' | 'fx' | 'sound' | 'keys' | 'pad' | 'mapper') {
+export async function settingsTab(page: Page, tab: SettingsTab) {
   await page.getByTestId(`settings-tab-${tab}`).click();
   await expect(page.getByTestId(`settings-tab-${tab}`)).toHaveAttribute('aria-selected', 'true');
 }
 
+/** Opens the settings from the song select (unless they are open), on a tab when one is given. */
+export async function openSettings(page: Page, tab?: SettingsTab) {
+  const screen = page.getByTestId('settings-screen');
+  if (!(await screen.isVisible())) await page.getByTestId('open-settings').click();
+  await expect(screen).toBeVisible();
+  if (tab) await settingsTab(page, tab);
+}
+
+/** The settings' 조작 tab with a device's controls: the keyboard's keys, or a pad's lanes and buttons. */
+export async function bindDevice(page: Page, device: 'keyboard' | 'pad') {
+  await openSettings(page, 'keys');
+  await page.getByTestId(`bind-device-${device}`).click();
+  await expect(page.getByTestId(`bind-device-${device}`)).toHaveAttribute('aria-selected', 'true');
+}
+
+/** Leaves the settings for the song select (Esc). */
+export async function leaveSettings(page: Page) {
+  await expect(page.getByTestId('settings-screen')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('song-list')).toBeVisible();
+}
+
+/** Leaves the play of a sync test for the song select: the pause menu (Esc while it loads has none), the settings it came from, and out of them. */
+export async function leaveSyncTest(page: Page) {
+  await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 60_000 });
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('pause-menu')).toBeVisible();
+  await page.keyboard.press('KeyQ');
+  await leaveSettings(page);
+}
+
+/** Opens a fold of the settings or of the song info (더 보기, 글자와 표시, 자세히 …) unless it is open. */
+export async function openFold(page: Page, testId: string) {
+  const fold = page.getByTestId(testId);
+  if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+}
+
+/** The settings' rows by their tab and by the fold they are in (null: in sight). */
+const PLACES: [SettingsTab, string | null, string[]][] = [
+  ['play', null, ['opt-hi-speed', 'opt-sudden', 'opt-hidden', 'opt-lift', 'opt-gauge', 'opt-pacemaker', 'reset-all']],
+  ['play', 'more-play', ['opt-covers-on', 'opt-keep-green', 'opt-scroll', 'opt-pause-on-blur']],
+  ['sync', null, ['opt-input-offset', 'opt-visual-offset', ...Object.values(SYNC_TOOLS)]],
+  ['gear', null, ['opt-deck-style', 'opt-note-style', 'opt-side-style', 'opt-hit-style', 'opt-camera', 'opt-lane-width']],
+  ['gear', 'more-colors', ['opt-color-preset', 'opt-color-mode', 'opt-color-hue', 'opt-color-saturation', 'opt-color-value', 'color-hex', 'color-picker', 'color-preset-new', 'color-preset-name', 'color-preset-delete']],
+  ['gear', 'more-marks', ['opt-hit-effect', 'opt-key-beam', 'opt-hud-type', 'opt-judge-position', 'opt-judge-opacity', 'opt-error-ms', 'opt-error-bar', 'opt-judge-counter', 'bar-lines']],
+  ['gear', 'more-assets', ['open-skins-folder', 'reload-skins', 'prompt-language', 'copy-prompt-panel', 'save-template-panel', 'save-template-note']],
+  ['fx', null, ['opt-display-mode', 'opt-presentation', 'opt-stage-backdrop', 'opt-bg-brightness', 'opt-fx-quality', 'opt-reduced-flash']],
+  ['fx', 'more-fx', ['opt-stage-fx', 'camera-fx', 'opt-bga', 'opt-bga-quality', 'opt-graphics-mode']],
+  ['sound', null, ['opt-muted', 'opt-music-volume', 'opt-sfx-volume', 'opt-ui-sound', 'opt-hit-sound', 'keysound-toggle']],
+  ['sound', 'more-sound', ['opt-hit-sound-pack', 'opt-stem-attack', 'opt-announcer-voice', 'opt-fx-sound']],
+  ['mapper', null, ['mapper-model', 'mapper-stars', 'mapper-holds']],
+  ['mapper', 'more-mapper', ['mapper-precision', 'mapper-temperature', 'mapper-accelerate', 'mapper-pattern-weights', 'mapper-audio-follow', 'mapper-hitsounds', 'mapper-lookback', 'mapper-lookahead', 'mapper-parallel']],
+];
+
+/** A row of the settings, its tab and fold opened unless it is on the page already (as the play options' rows are). */
+export async function settingsRow(page: Page, testId: string) {
+  const row = page.getByTestId(testId);
+  const place = PLACES.find(([, , rows]) => rows.includes(testId));
+  if (place && (await row.count()) === 0 && (await page.getByTestId('settings-screen').isVisible())) {
+    const [tab, fold] = place;
+    await settingsTab(page, tab);
+    if (fold) await openFold(page, fold);
+  }
+  return row;
+}
+
 /** Steps a settings row with → until it holds `value`. */
 export async function chooseSetting(page: Page, testId: string, value: string) {
-  const row = page.getByTestId(testId);
+  const row = await settingsRow(page, testId);
   await row.focus();
   for (let i = 0; i < 24 && (await row.getAttribute('data-value')) !== value; i++) await page.keyboard.press('ArrowRight');
   await expect(row).toHaveAttribute('data-value', value);

@@ -36,7 +36,7 @@ import type { CalibrationStep } from './CalibrationScreen';
 import { aiMakingLabel, analysisStamp, chartKey, chartStore, GENERATION_PARAMS, requestOf, savedChartKey, tierAbsent, useChartStore, type ChartBrief, type ChartSpec } from './chartCache';
 import { desktopShell } from './displayMode';
 import { CHART_FILE, entryFiles, sortDrop, type DroppedFile } from './dropFiles';
-import { pointText, speedText } from './format';
+import { pointText, signedMs, speedText } from './format';
 import { ArrowIcon, DropIcon, FilmIcon, PencilIcon, SearchIcon, StarIcon } from './icons';
 import { namedPictures } from './importPictures';
 import { useMakingSongs, type SongMaking } from './makingSongs';
@@ -45,7 +45,7 @@ import { FEVER_SHORT, PlayOptionsPanel } from './PlayOptions';
 import { clampBgaOffset, describeBgaOffset } from './PlayBackground';
 import { buildPlayRequest } from './playRequest';
 import { judgementChip } from './playRules';
-import { alongLine, cursorStep, edgeLine, lineStep, panelLines, panelStops, pressesOnEnter, randomIndex, wheelPlace, wheelReach } from './selectNav';
+import { alongLine, cursorStep, edgeLine, lineStep, movesAlong, panelLines, panelStops, pressesOnEnter, randomIndex, takesArrows, wheelPlace, wheelReach } from './selectNav';
 import { Sheet, type SheetItem } from './Sheet';
 import { HintBar, SoundIcon, TopBar, type KeyHint } from './shell';
 import { useWindowListeners } from './windowListeners';
@@ -54,11 +54,11 @@ import { setJacketOrigin } from './jacketFlight';
 import { Backdrop, bpmLabel, SongArt } from './songArt';
 import {
   bestByTier,
+  FILTER_GROUPS,
   FILTER_LABELS,
   inFolder,
   nextSongSort,
   otherBest,
-  otherLabel,
   recordHeadline,
   recordOf,
   recordsOn,
@@ -155,7 +155,6 @@ function titleSize(title: string): 'l' | 'm' | 's' {
   return width <= 8 ? 'l' : width <= 15 ? 'm' : 's';
 }
 
-const signedMs = (ms: number) => `${ms > 0 ? '+' : ''}${ms}ms`;
 /** A typed shift: "+13000", "-1500", "−200 ms" (null: not a number). */
 function parseShift(text: string): number | null {
   const t = text.replace(/[\s,]|ms$/gi, '').replace(/[−–]/g, '-');
@@ -979,9 +978,9 @@ export function SongSelectScreen(props: Props) {
    * info's page; ↑↓ go from line to line (the pages' names are the line above a page's first row,
    * so the menu buttons of any controller reach every page), ←→ change the focused row, pick the
    * neighbour of a chosen choice (a page, on the pages' names) or move along a line of buttons,
-   * Home / End go to the first or the last line, and Enter presses a focused button or box. On a
-   * page with nothing to press (a chart's numbers, its records) ←→ are the difficulty's. The rest
-   * is the screen's (Enter plays). True when the key was the panel's.
+   * Home / End go to the first or the last line, and Enter presses a focused button or box. In the
+   * song info ←→ are the difficulty's wherever the focused line has no use for them. The rest is
+   * the screen's (Enter plays). True when the key was the panel's.
    */
   const panelKey = (e: KeyboardEvent): boolean => {
     const root = screen.current?.querySelector<HTMLElement>('.select-panel');
@@ -1019,17 +1018,22 @@ export function SongSelectScreen(props: Props) {
     const stops = [...(tabs ? panelStops(tabs) : []), ...rows];
     const lines = panelLines(stops);
     const from = at ? stops.indexOf(at) : -1;
-    if (rows.length === 0 && from < 0) {
-      // nothing to press on this page: ←→ go through the difficulties (its numbers follow)
-      if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') stepEntry(e.code === 'ArrowRight' ? 1 : -1);
+    const upDown = e.code === 'ArrowUp' || e.code === 'ArrowDown';
+    const dir = e.code === 'ArrowDown' || e.code === 'ArrowRight' ? 1 : -1;
+    if (!upDown && panel === 'info' && (from < 0 || !movesAlong(lines, from))) {
+      // the line has no use for ←→: they go through the difficulties (the page follows)
+      stepEntry(dir);
     } else if (from < 0) {
       // from nowhere (the panel's body) the arrows start on its first row
       go(rows[edgeLine(panelLines(rows), false)]);
-    } else if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
-      go(stops[lineStep(lines, from, e.code === 'ArrowDown' ? 1 : -1)]);
+    } else if (upDown) {
+      const next = stops[lineStep(lines, from, dir)];
+      go(next);
+      // above the first row, on the pages' names: the page is seen from its top again
+      if (next && tabs?.contains(next)) body.scrollTo(0, 0);
     } else {
       // ←→: a choice takes the neighbour of its chosen one, a line of buttons moves the focus along it
-      const next = stops[alongLine(lines, from, e.code === 'ArrowRight' ? 1 : -1)];
+      const next = stops[alongLine(lines, from, dir)];
       if (next?.closest('.segmented, [role="tablist"]')) next.click();
       next?.focus();
     }
@@ -1185,12 +1189,15 @@ export function SongSelectScreen(props: Props) {
   // render can take the focused control away (a panel closing, a tab changing), so it is read
   // after every render as well as on every move of the focus.
   const [enterPresses, setEnterPresses] = useState(false);
-  // whether the open panel has anything to press (a page of the song info may have nothing: its ←→ are the difficulty's)
+  // whether the open panel has anything to press (↑↓), and whether ←→ are its focused line's (in the song info they are the difficulty's otherwise)
   const [panelPresses, setPanelPresses] = useState(false);
+  const [arrowsTaken, setArrowsTaken] = useState(false);
   const readFocus = useCallback(() => {
     const at = document.activeElement;
-    const body = screen.current?.querySelector<HTMLElement>('.select-panel .select-panel-body');
+    const root = screen.current?.querySelector<HTMLElement>('.select-panel');
+    const body = root?.querySelector<HTMLElement>('.select-panel-body');
     setPanelPresses(Boolean(body && panelStops(body).length > 0));
+    setArrowsTaken(Boolean(root && takesArrows(at, panelStops(root))));
     setEnterPresses(Boolean(at && [...(screen.current?.querySelectorAll('.select-panel, .first-run') ?? [])].some((el) => el.contains(at))) && pressesOnEnter(at));
   }, []);
   useEffect(readFocus);
@@ -1285,13 +1292,12 @@ export function SongSelectScreen(props: Props) {
 
   // the keys of the list, or of the open panel; a pad's buttons while the pad is used (the minor
   // ones give way on a narrow window, so the bar keeps what Enter does). With no server, the
-  // offline panel's; with no songs, 곡 추가 and what needs no song (the play options, and the
-  // song info's tools: the sync test, the calibration).
+  // offline panel's; with no songs, 곡 추가 and what needs no song (the play options).
   const padOnly = (pad: string[], label: string, testId?: string): KeyHint => ({ keys: [], pad, label, testId });
   // (a panel opened over the offline one has its own keys)
   const offlineKeys = offline && panel === 'none';
   const optionsHint: KeyHint = { keys: ['Space'], pad: ['X'], label: '플레이 옵션', onClick: () => togglePanel('options'), testId: 'hint-options' };
-  const infoHint: KeyHint = { keys: ['I'], pad: ['LT'], label: '곡 정보·도구', onClick: () => togglePanel('info'), testId: 'hint-info' };
+  const infoHint: KeyHint = { keys: ['I'], pad: ['LT'], label: '곡 정보', onClick: () => togglePanel('info'), testId: 'hint-info' };
   const modeHint: KeyHint = { keys: ['Tab'], pad: ['Y'], label: '키 모드' };
   const hints: KeyHint[] = offlineKeys
     ? [{ keys: ['←', '→'], pad: ['←', '→'], label: '버튼' }, padOnly(['RT'], '설정')]
@@ -1304,8 +1310,8 @@ export function SongSelectScreen(props: Props) {
       : panel === 'info'
         ? [
             { keys: ['Q', 'E'], pad: ['LB', 'RB'], label: '탭' },
-            // a page with nothing to press: its ←→ go through the difficulties
-            ...(panelPresses ? [{ keys: ['↑', '↓'], pad: ['↑', '↓'], label: '항목' }, { keys: ['←', '→'], pad: ['←', '→'], label: '값' }] : selected ? [{ keys: ['←', '→'], pad: ['←', '→'], label: '난이도' }] : []),
+            ...(panelPresses ? [{ keys: ['↑', '↓'], pad: ['↑', '↓'], label: '항목' }] : []),
+            ...(arrowsTaken || selected ? [{ keys: ['←', '→'], pad: ['←', '→'], label: arrowsTaken ? '값' : '난이도' }] : []),
           ]
         : songs.length === 0
           ? [
@@ -1313,7 +1319,6 @@ export function SongSelectScreen(props: Props) {
               { keys: ['+'], label: '곡 추가', onClick: () => openSheet('add'), testId: 'hint-add' },
               modeHint,
               optionsHint,
-              infoHint,
               padOnly(['RT'], '설정'),
             ]
           : filtered.length === 0
@@ -1323,7 +1328,6 @@ export function SongSelectScreen(props: Props) {
                 { keys: ['/'], label: '검색', onClick: () => searchBox.current?.focus(), testId: 'hint-search' },
                 modeHint,
                 optionsHint,
-                infoHint,
                 padOnly(['RT'], '설정'),
               ]
             : [
@@ -1429,10 +1433,12 @@ export function SongSelectScreen(props: Props) {
     }
     const patternable = Boolean(selected && ready && !savedEntry && busy === null);
     return [
-      { id: 'add', label: '곡 추가', cap: '+', testId: 'menu-add', disabled: offline, onPress: () => openSheet('add') },
+      { id: 'add', group: '목록', label: '곡 추가', cap: '+', testId: 'menu-add', disabled: offline, onPress: () => openSheet('add') },
       { id: 'random', label: '무작위 선곡', cap: 'F2', testId: 'menu-random', disabled: filtered.length < 2, onPress: () => closeSheet(randomSong) },
+      { id: 'filter', label: '필터 · 정렬', cap: '1–5', testId: 'menu-filter', disabled: songs.length === 0, onPress: () => openSheet('filter') },
       {
         id: 'favorite',
+        group: '이 곡',
         label: selected && favorites.has(selected.id) ? '즐겨찾기에서 빼기' : '즐겨찾기에 넣기',
         cap: 'F3',
         testId: 'menu-favorite',
@@ -1442,8 +1448,7 @@ export function SongSelectScreen(props: Props) {
       { id: 'pattern', label: '새 패턴 만들기', sub: selected && !savedEntry ? `${keyMode} ${selectedTier.label}` : undefined, cap: 'F5', testId: 'menu-pattern', disabled: !patternable, onPress: () => closeSheet(() => void newPattern()) },
       ...(pattern !== null ? [{ id: 'default-pattern', label: '기본 패턴으로', sub: '처음의 패턴과 그 기록', cap: 'Shift+F5', testId: 'menu-default-pattern', disabled: !patternable, onPress: () => closeSheet(defaultPattern) }] : []),
       { id: 'autoplay', label: '오토 플레이로 보기', sub: '기록은 남지 않습니다', cap: 'Shift+Enter', testId: 'menu-autoplay', disabled: !selected || !ready || busy !== null || entryLoading, onPress: () => closeSheet(() => void play({ auto: true })) },
-      { id: 'filter', label: '필터 · 정렬', cap: '1–5', testId: 'menu-filter', disabled: songs.length === 0, apart: true, onPress: () => openSheet('filter') },
-      { id: 'settings', label: '설정', cap: 'F10', testId: 'menu-settings', onPress: () => closeSheet(props.onOpenSettings) },
+      { id: 'settings', label: '설정', cap: 'F10', testId: 'menu-settings', apart: true, onPress: () => closeSheet(props.onOpenSettings) },
     ];
   };
 
@@ -1462,7 +1467,6 @@ export function SongSelectScreen(props: Props) {
               ? '이 채보는 지금 만들고 있는 채보 다음에 만듭니다.'
               : 'Enter로 채보를 만듭니다. 준비되면 다시 Enter로 플레이합니다.'
           : '채보를 계산하는 중…';
-  const other = selected && entryBrief && !entryRecord ? otherBest(recordsOn(selected, keyMode), difficulty, entryBrief.chartId) : null;
   // an error, or what is being done: said by whichever part of the screen is in front (the song's
   // column, the play options' foot, the song info's foot)
   const status = error ? (
@@ -1719,25 +1723,6 @@ export function SongSelectScreen(props: Props) {
                         </button>
                       </>
                     )}
-                    {other && (
-                      <span className="mark-chip other-best" title={`${otherLabel(other, generator)}의 기록: ${other.lamp} ${headlineText(other, settings.ruleset)} (곡 정보에서 고를 수 있습니다)`}>
-                        {otherLabel(other, generator)}
-                        <span className={`lamp-text lamp-${lampClass(other.lamp)}`}>
-                          <LampMark />
-                          <span className="lamp-name">{other.lamp}</span>
-                        </span>
-                      </span>
-                    )}
-                    {retiredRecords > 0 && (
-                      <span className="mark-chip other-best" data-testid="retired-records" title={`난이도 체계가 EASY 1–5 · NORMAL 6–10 · HARD 11–14 · EXPERT 15–18 · ELITE 19–20으로 바뀌어, 이전 체계로 만든 AI 채보 ${retiredRecords}개의 기록은 목록에 나오지 않습니다. 채보 파일과 기록은 보관함에 그대로 있습니다.`}>
-                        이전 난이도 기록 {retiredRecords}개 · 숨김
-                      </span>
-                    )}
-                    {retiredCharts.map((r) => (
-                      <span key={r.keyMode} className="mark-chip other-best" data-testid="retired-charts" title={`${r.keyMode} 모드는 없어져서 이 곡의 ${r.keyMode} 채보 ${r.count}개는 플레이할 수 없습니다. 파일과 기록은 보관함에 그대로 있습니다.`}>
-                        {r.keyMode} 채보 {r.count}개 · 플레이 불가
-                      </span>
-                    ))}
                     {/* a judgement or score rule that is not the default (the records are kept by it) */}
                     {judgementChip(settings.judgementMode) && (
                       <span className="mark-chip" data-testid="chip-judgement">
@@ -1875,17 +1860,21 @@ export function SongSelectScreen(props: Props) {
 
         <section className="song-list-panel" aria-label="곡 목록">
           <div className="filters">
-            {SONG_FILTERS.map((f, i) => {
-              const on = f === 'all' || f === 'favorites' ? folder === f : sort?.key === f;
-              const dir = f !== 'all' && f !== 'favorites' && sort?.key === f ? sort.dir : undefined;
-              return (
-                <button key={f} className={`filter ${on ? 'active' : ''}`} aria-pressed={on} data-dir={dir} data-testid={`filter-${f}`} onClick={() => pressFilter(f)} title={dir ? SORT_DIR_LABELS[dir] : undefined}>
-                  <kbd>{i + 1}</kbd>
-                  <span>{FILTER_LABELS[f]}</span>
-                  {dir && <ArrowIcon dir={dir === 'desc' ? 'down' : 'up'} />}
-                </button>
-              );
-            })}
+            {FILTER_GROUPS.map(([group, filters]) => (
+              <div key={group} className="filter-group" role="group" aria-label={group}>
+                {filters.map((f) => {
+                  const on = f === 'all' || f === 'favorites' ? folder === f : sort?.key === f;
+                  const dir = f !== 'all' && f !== 'favorites' && sort?.key === f ? sort.dir : undefined;
+                  return (
+                    <button key={f} className={`filter ${on ? 'active' : ''}`} aria-pressed={on} data-dir={dir} data-testid={`filter-${f}`} onClick={() => pressFilter(f)} title={dir ? SORT_DIR_LABELS[dir] : undefined}>
+                      <kbd>{SONG_FILTERS.indexOf(f) + 1}</kbd>
+                      <span>{FILTER_LABELS[f]}</span>
+                      {dir && <ArrowIcon dir={dir === 'desc' ? 'down' : 'up'} />}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
             <label className={`find ${query ? 'has' : ''}`} title="제목 · 아티스트 검색">
               <SearchIcon />
               <input
@@ -2008,6 +1997,8 @@ export function SongSelectScreen(props: Props) {
           onWatchBest={(id) => void watchBest(id)}
           records={selected ? (savedEntry ? savedRecordsOn(selected, keyMode) : recordsOn(selected, keyMode).filter((r) => r.difficulty === difficulty)) : []}
           recordFor={savedEntry ? savedLabel(savedEntry) : `${keyMode} ${selectedTier.label}`}
+          retiredRecords={retiredRecords}
+          retiredCharts={retiredCharts}
           currentChartId={savedEntry ? savedEntry.chartId : selected ? (briefOn(selected, difficulty)?.chartId ?? null) : null}
           ruleset={settings.ruleset}
           onPattern={savedEntry ? undefined : pickPattern}
@@ -2021,8 +2012,6 @@ export function SongSelectScreen(props: Props) {
           songOffsetKeys={offsetKeysText(playKeysOf(settings))}
           onReanalyze={() => void reanalyze()}
           onRemoveSong={() => void remove()}
-          onSyncTest={(byHand) => onPlay(syncTestRequest(keyMode, !byHand))}
-          onCalibrate={props.onCalibrate}
           status={status}
         />
       )}
@@ -2169,12 +2158,6 @@ function savedLabel(c: SavedChart): string {
 function savedLevels(c: SavedChart): string {
   if (c.kind !== 'imported') return `Lv.${c.level}`;
   return c.sourceLevel ? `원본 ${c.sourceLevel} · 추정 ${c.level}` : `추정 ${c.level}`;
-}
-
-/** A record's number under the score rule: 94.81%, S+ 931,900, EX 1,234. */
-function headlineText(r: ScoreRecord, ruleset: RulesetId): string {
-  const head = recordHeadline(r, ruleset);
-  return head.label === 'RATE' ? head.value : `${head.label} ${head.value}`;
 }
 
 /** How long the dot by the BPM stays lit after a beat. */

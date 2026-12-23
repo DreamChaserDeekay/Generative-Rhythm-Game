@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { keysoundBusGain } from './audio';
-import { addFromMenu, autoplay, chooseSetting, fakeSongs, openSheet, playOptions, settingsTab, songInfo, tool } from './songSelect';
+import { addFromMenu, autoplay, chooseSetting, fakeSongs, leaveSyncTest, openFold, openSheet, playOptions, settingsTab, songInfo, tool } from './songSelect';
 
 const venvPython = process.platform === 'win32' ? '../server/.venv/Scripts/python.exe' : '../server/.venv/bin/python';
 const python = process.env.GRG_PYTHON ?? (existsSync(venvPython) ? venvPython : 'python');
@@ -107,14 +107,17 @@ test('stem keysound, background video and camera effects on a generated chart', 
   await page.getByTestId('file-input').setInputFiles(wav);
   await expect(page.getByTestId('song-title')).toHaveText('e2e-phase3', { timeout: 30_000 });
   await expect(page.getByTestId('analysis-status')).toHaveCount(0, { timeout: 60_000 });
-  await songInfo(page);
+  await songInfo(page, 'manage');
+  await openFold(page, 'toggle-analysis');
   await expect(page.getByTestId('analysis-backends')).toContainText('스템 기본');
 
   await page.getByTestId('bga-input').setInputFiles(video);
   await expect(page.getByTestId('bga-status')).toHaveText('등록됨', { timeout: 30_000 });
 
   await page.getByRole('button', { name: /NORMAL/ }).first().click();
+  await songInfo(page, 'chart');
   await expect(page.getByTestId('chart-preview')).toBeVisible({ timeout: 30_000 });
+  await openFold(page, 'chart-details');
   await expect(page.getByTestId('stem-mix')).toBeVisible();
 
   await autoplay(page);
@@ -247,7 +250,7 @@ test('a YouTube link as the background video', async ({ page }) => {
   for (const s of songs) await page.request.delete(`/api/songs/${s.id}/bga`);
 });
 
-test('no skins to pick: no track skin, no user skins, and no row that picks a gear with its notes and hit together (the 기어 tab starts with the gear)', async ({ page }) => {
+test('no skins to pick: no track skin, no user skins, and no row that picks a gear with its notes and hit together (the 기어·노트 tab starts with the gear)', async ({ page }) => {
   const errors = trackErrors(page);
   await page.goto('/');
   await page.getByTestId('open-settings').click();
@@ -271,8 +274,8 @@ test('the plane camera and smaller or no hit effects, in the settings and in a p
   await expect(page.getByTestId('opt-camera')).toContainText('평면');
   await expect(page.getByTestId('settings-help')).toContainText('레일이 나란하고');
   await expect(page.getByTestId('settings-help')).toContainText('같은 빠르기');
-  // the hit effects' size sits with the other effects, and the gear beside it shows them
-  await settingsTab(page, 'fx');
+  // the hit effects' size sits with the other marks on the track, and the gear beside it shows them
+  await openFold(page, 'more-marks');
   await expect(page.getByTestId('gear-preview')).toBeVisible();
   await expect(page.getByTestId('opt-hit-effect')).toContainText('타격 효과 크기');
   await expect(page.getByTestId('opt-hit-effect')).toHaveAttribute('data-value', 'normal');
@@ -309,10 +312,8 @@ test('side notes always over half the keys (반쪽 덮기): no row to lay them i
   });
   await page.goto('/');
   await page.getByTestId('open-settings').click();
+  // the side notes' look is picked with the notes, and no row lays them in lanes
   await settingsTab(page, 'gear');
-  await expect(page.getByTestId('opt-side-notes')).toHaveCount(0);
-  // the side notes' look is picked in the 노트 tab, with the notes
-  await settingsTab(page, 'notes');
   await expect(page.getByTestId('opt-side-notes')).toHaveCount(0);
   const row = page.getByTestId('opt-side-style');
   const head = page.locator('.settings-side-head');
@@ -346,10 +347,7 @@ test('side notes always over half the keys (반쪽 덮기): no row to lay them i
   let bar = { width: 0, middle: 0 };
   await expect.poll(async () => (bar = await sideBar(page)).width, { timeout: 30_000, intervals: [250] }).toBeGreaterThan(0.1);
   expect(bar.middle).toBeLessThan(0.5);
-  await page.keyboard.press('Escape');
-  await expect(page.getByTestId('pause-menu')).toBeVisible();
-  await page.keyboard.press('KeyQ');
-  await expect(page.getByTestId('song-list')).toBeVisible();
+  await leaveSyncTest(page);
   expect(errors).toEqual([]);
 });
 
@@ -397,7 +395,8 @@ test('note colours: a preset, a lane set by hue, typed in or dragged in a copy o
   await page.evaluate(() => localStorage.setItem('grg.settings.v1', JSON.stringify({ lastKeyMode: '6K+FX' })));
   await page.reload();
   await page.getByTestId('open-settings').click();
-  await settingsTab(page, 'notes');
+  await settingsTab(page, 'gear');
+  await openFold(page, 'more-colors');
   const preview = page.getByTestId('gear-preview');
   const shown = async () => (await preview.getAttribute('data-lane-colors'))!.split(' ');
   await expect(page.getByTestId('opt-color-preset')).toHaveAttribute('data-value', 'skin');
@@ -471,14 +470,10 @@ test('note colours: a preset, a lane set by hue, typed in or dragged in a copy o
   await tool(page, 'sync-auto');
   await expect(page.getByTestId('play-screen')).toBeVisible();
   await expect(page.locator('.play-canvas')).toHaveAttribute('data-lane-colors', played.join(' '));
-  await page.keyboard.press('Escape');
-  await expect(page.getByTestId('pause-menu')).toBeVisible();
-  await page.keyboard.press('KeyQ');
-  await expect(page.getByTestId('song-list')).toBeVisible();
+  await leaveSyncTest(page);
 
   // a new preset from a built-in one; a reset keeps the player's presets; one deleted on a second press
   await page.getByTestId('open-settings').click();
-  await settingsTab(page, 'notes');
   await chooseSetting(page, 'opt-color-preset', 'hands');
   await page.getByTestId('color-preset-new').click();
   await expect(page.getByTestId('opt-color-preset')).toHaveAttribute('data-value', 'user-2');
@@ -492,7 +487,8 @@ test('note colours: a preset, a lane set by hue, typed in or dragged in a copy o
   await page.getByTestId('reset-all').click();
   await page.getByTestId('reset-all').click();
   await expect(page.getByTestId('reset-done')).toBeVisible();
-  await settingsTab(page, 'notes');
+  await settingsTab(page, 'gear');
+  await openFold(page, 'more-colors');
   await expect(page.getByTestId('opt-color-preset')).toHaveAttribute('data-value', 'skin');
   expect((await stored()).colorPresets).toHaveLength(2);
   await chooseSetting(page, 'opt-color-preset', 'user-1');
@@ -506,20 +502,21 @@ test('note colours: a preset, a lane set by hue, typed in or dragged in a copy o
   expect(errors).toEqual([]);
 });
 
-test('notes and side notes picked in the 노트 tab, gear and hit effect in the 기어 tab: plain names, kept, and played; long notes go with the note', async ({ page }) => {
+test('gear, notes, side notes and hit effect picked in the 기어·노트 tab: plain names, kept, and played; long notes go with the note', async ({ page }) => {
   const errors = trackErrors(page);
   const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('grg.settings.v1') ?? '{}') as Record<string, unknown>);
   await page.goto('/');
   await page.getByTestId('open-settings').click();
-  // the 노트 tab: the note and side note rows first, then the note colours
-  await settingsTab(page, 'notes');
-  await expect(page.getByTestId('settings-tab-notes')).toHaveText('노트');
-  await expect(page.locator('.settings-rows .opt-name').first()).toHaveText('노트');
+  // one tab for what the gear and the notes look like: a row for each part, the note colours in a fold under them
+  await settingsTab(page, 'gear');
+  await expect(page.getByTestId('settings-tab-gear')).toHaveText('기어·노트');
+  await expect(page.locator('.settings-rows .opt-name').first()).toHaveText('기어');
   // (the row of the colour presets is named for what it sets)
+  await openFold(page, 'more-colors');
   await expect(page.getByTestId('opt-color-preset').locator('.opt-name')).toHaveText('노트 색상');
   // the notes to pick: the plain bar (what a player starts with) and the note of each of the twelve gears that has
   // one; the notes no gear went with (the bar's six finishes, the plate, the coin, the two stars) and the piano note
-  // are gone (their hits are the 기어 tab's still)
+  // are gone (their hits are there still)
   await expect(page.getByTestId('opt-note-style')).toHaveAttribute('data-value', 'flat');
   const notes = page.getByTestId('opt-note-style');
   await notes.focus();
@@ -547,9 +544,8 @@ test('notes and side notes picked in the 노트 tab, gear and hit effect in the 
   await page.getByTestId('opt-side-style').press('ArrowRight');
   await expect(page.getByTestId('opt-side-style')).toHaveAttribute('data-value', 'dots');
   await expect(page.getByTestId('gear-preview')).toBeVisible();
-  // the 기어 tab: the gear and the hit, no skin of any kind, no colour palette, no note rows
-  await settingsTab(page, 'gear');
-  for (const gone of ['opt-skin', 'opt-skin-set', 'opt-palette', 'opt-note-style', 'opt-side-style']) await expect(page.getByTestId(gone)).toHaveCount(0);
+  // the gear and the hit: no skin of any kind, no colour palette
+  for (const gone of ['opt-skin', 'opt-skin-set', 'opt-palette']) await expect(page.getByTestId(gone)).toHaveCount(0);
   for (const [id, value, name] of [
     ['opt-deck-style', 'standard', '기본'],
     ['opt-hit-style', 'flash', '플래시'],
@@ -573,17 +569,13 @@ test('notes and side notes picked in the 노트 tab, gear and hit effect in the 
   await expect(page.locator('.play-overlay')).toHaveCount(0, { timeout: 30_000 });
   await page.waitForTimeout(2500);
   await page.screenshot({ path: 'test-results/play-parts.png' });
-  await page.keyboard.press('Escape');
-  await expect(page.getByTestId('pause-menu')).toBeVisible();
-  await page.keyboard.press('KeyQ');
-  await expect(page.getByTestId('song-list')).toBeVisible();
+  await leaveSyncTest(page);
 
   // back to the defaults
   await page.getByTestId('open-settings').click();
-  await settingsTab(page, 'notes');
+  await settingsTab(page, 'gear');
   await chooseSetting(page, 'opt-note-style', 'flat');
   await chooseSetting(page, 'opt-side-style', 'bar');
-  await settingsTab(page, 'gear');
   await chooseSetting(page, 'opt-deck-style', 'standard');
   await chooseSetting(page, 'opt-hit-style', 'flash');
   await page.getByRole('button', { name: /완료/ }).click();
@@ -592,15 +584,11 @@ test('notes and side notes picked in the 노트 tab, gear and hit effect in the 
   await expect(page.locator('.play-canvas')).toHaveAttribute('data-style', 'flat solid bar standard flash');
   await expect(page.locator('.play-canvas')).toHaveAttribute('data-art', 'notes long gear hit');
   // and the crystal gear with its notes and its hit (saved as 'prism'), picked part by part: its notes and long note from their pictures too, its hit from its pictures
-  await page.keyboard.press('Escape');
-  await expect(page.getByTestId('pause-menu')).toBeVisible();
-  await page.keyboard.press('KeyQ');
-  await expect(page.getByTestId('song-list')).toBeVisible();
+  await leaveSyncTest(page);
   await page.getByTestId('open-settings').click();
-  await settingsTab(page, 'notes');
+  await settingsTab(page, 'gear');
   await chooseSetting(page, 'opt-note-style', 'prism');
   await expect(page.getByTestId('opt-note-style')).toContainText('크리스털');
-  await settingsTab(page, 'gear');
   await chooseSetting(page, 'opt-deck-style', 'prism');
   await expect(page.getByTestId('opt-deck-style')).toContainText('크리스털');
   await chooseSetting(page, 'opt-hit-style', 'prism');
@@ -640,7 +628,7 @@ test('a gear with the notes and the hit that go with it, picked part by part: na
   const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('grg.settings.v1') ?? '{}') as { parts?: Record<string, string>; hudType?: string });
   await page.goto('/');
   await page.getByTestId('open-settings').click();
-  await settingsTab(page, 'notes');
+  await settingsTab(page, 'gear');
   await chooseSetting(page, 'opt-side-style', 'dots');
   // every value of a row with the name it shows, stepped once round (the row is left as it was)
   const names = async (testId: string) => {
@@ -657,7 +645,6 @@ test('a gear with the notes and the hit that go with it, picked part by part: na
     return seen;
   };
   const noteNames = await names('opt-note-style');
-  await settingsTab(page, 'gear');
   const gearNames = await names('opt-deck-style');
   const hitNames = await names('opt-hit-style');
   // what a player starts with, and the piano (a gear with no note of its own)
@@ -688,8 +675,8 @@ test('a gear with the notes and the hit that go with it, picked part by part: na
   await chooseSetting(page, 'opt-deck-style', 'aqua');
   await expect.poll(async () => (await stored()).parts).toEqual({ note: 'flat', side: 'dots', deck: 'aqua', hit: 'flash' });
   await chooseSetting(page, 'opt-hit-style', 'aqua');
+  await openFold(page, 'more-marks');
   await expect(page.getByTestId('opt-hud-type')).toHaveAttribute('data-value', 'gear');
-  await settingsTab(page, 'notes');
   await chooseSetting(page, 'opt-note-style', 'aqua');
   await expect(page.getByTestId('opt-side-style')).toHaveAttribute('data-value', 'dots');
   await expect.poll(async () => (await stored()).parts).toEqual({ note: 'aqua', side: 'dots', deck: 'aqua', hit: 'aqua' });
@@ -715,7 +702,6 @@ test('the sky gear with its notes and its hit in play: drawn from their pictures
   await expect(page.getByTestId('opt-deck-style')).toContainText('하늘');
   await expect(page.getByTestId('opt-hit-style')).toHaveAttribute('data-value', 'sky');
   await expect(page.getByTestId('opt-hit-style')).toContainText('구름 깃털');
-  await settingsTab(page, 'notes');
   await expect(page.getByTestId('opt-note-style')).toHaveAttribute('data-value', 'sky');
   await expect(page.getByTestId('opt-note-style')).toContainText('하늘');
   await page.getByRole('button', { name: /완료/ }).click();
@@ -845,10 +831,9 @@ test('the mecha hit on the piano picked part by part: a note and a gear taken ou
   });
   await page.goto('/');
   await page.getByTestId('open-settings').click();
-  await settingsTab(page, 'notes');
+  await settingsTab(page, 'gear');
   await expect(page.getByTestId('opt-note-style')).toHaveAttribute('data-value', 'flat');
   await expect(page.getByTestId('opt-note-style')).toContainText('기본');
-  await settingsTab(page, 'gear');
   // no gear colour to pick: each gear has one look
   await expect(page.getByTestId('opt-deck-style')).toHaveAttribute('data-value', 'standard');
   await expect(page.getByTestId('opt-deck-colour')).toHaveCount(0);
@@ -858,6 +843,7 @@ test('the mecha hit on the piano picked part by part: a note and a gear taken ou
   await chooseSetting(page, 'opt-hit-style', 'mecha');
   await expect(page.getByTestId('opt-hit-style')).toContainText('메카 섬광');
   // the judgement and combo follow the gear unless the track's own (기본) are kept
+  await openFold(page, 'more-marks');
   await expect(page.getByTestId('opt-hud-type')).toHaveAttribute('data-value', 'gear');
   expect((await stored()).parts).toEqual({ note: 'flat', side: 'bar', deck: 'piano', hit: 'mecha' });
   await page.getByRole('button', { name: /완료/ }).click();
@@ -878,10 +864,7 @@ test('the mecha hit on the piano picked part by part: a note and a gear taken ou
     expect(await page.locator('.hud-combo-num').evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(comboType);
     await page.waitForTimeout(2500);
     await page.screenshot({ path: 'test-results/play-mecha.png' });
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('pause-menu')).toBeVisible();
-    await page.keyboard.press('KeyQ');
-    await expect(page.getByTestId('song-list')).toBeVisible();
+    await leaveSyncTest(page);
   };
   await play(/Bodoni Moda/);
   // the track's own type for the judgement and combo (기본), the gear's HUD otherwise as it was
@@ -907,9 +890,8 @@ test('the club, crystal, neon and piano hits picked part by part, each with one 
   ] as const) {
     await page.goto('/');
     await page.getByTestId('open-settings').click();
-    await settingsTab(page, 'notes');
-    await chooseSetting(page, 'opt-note-style', note);
     await settingsTab(page, 'gear');
+    await chooseSetting(page, 'opt-note-style', note);
     await chooseSetting(page, 'opt-deck-style', deck);
     await chooseSetting(page, 'opt-hit-style', hit);
     await expect(page.getByTestId('opt-hit-style')).toContainText(hitName);
@@ -929,10 +911,7 @@ test('the club, crystal, neon and piano hits picked part by part, each with one 
     await expect(page.locator('.hud-gauge-name')).toHaveCount(deck === 'piano' ? 1 : 0);
     await page.waitForTimeout(1500);
     await page.screenshot({ path: `test-results/play-${hit}.png` });
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('pause-menu')).toBeVisible();
-    await page.keyboard.press('KeyQ');
-    await expect(page.getByTestId('song-list')).toBeVisible();
+    await leaveSyncTest(page);
   }
   expect(errors).toEqual([]);
 });
@@ -962,9 +941,6 @@ test('the piano picked by name: drawn from its pictures in play, the HUD dressed
   expect(await page.locator('.hud').evaluate((el) => getComputedStyle(el).getPropertyValue('--hud-font'))).toMatch(/Bodoni Moda/);
   await page.waitForTimeout(1500);
   await page.screenshot({ path: 'test-results/play-gear-piano.png' });
-  await page.keyboard.press('Escape');
-  await expect(page.getByTestId('pause-menu')).toBeVisible();
-  await page.keyboard.press('KeyQ');
-  await expect(page.getByTestId('song-list')).toBeVisible();
+  await leaveSyncTest(page);
   expect(errors).toEqual([]);
 });

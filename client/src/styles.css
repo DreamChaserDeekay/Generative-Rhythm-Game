@@ -4879,8 +4879,9 @@ p.hint {
 /* ---------- settings ---------- */
 
 /* the tabs | the picked tab's rows over the help of the row under the cursor | the gear as it will
-   be played. In a window narrower than the menus are drawn for the gear's column gives way first:
-   the rows keep their width, as the longest help is measured for it */
+   be played, on the tabs that change it (the others leave its column empty: the rows stay where they
+   are as the tab changes). In a window narrower than the menus are drawn for the gear's column gives
+   way first: the rows keep their width, as the longest help is measured for it */
 .settings-body {
   flex: 1;
   min-height: 0;
@@ -5054,12 +5055,13 @@ p.hint {
   border-radius: 0;
 }
 
+/* (a row of caps and buttons is no plate: the one under the cursor is, and the others stay in sight) */
 .opt:focus,
-.opt:focus-within,
+.opt:not(.opt-block):focus-within,
 :root[data-input='pad'] .opt:focus,
-:root[data-input='pad'] .opt:focus-within,
+:root[data-input='pad'] .opt:not(.opt-block):focus-within,
 :root[data-input='controller'] .opt:focus,
-:root[data-input='controller'] .opt:focus-within {
+:root[data-input='controller'] .opt:not(.opt-block):focus-within {
   color: var(--on-accent);
   background: var(--accent);
   outline: none;
@@ -5067,6 +5069,14 @@ p.hint {
 
 .opt-name {
   font-weight: 600;
+}
+
+/* after the name, what a play uses where it is not the value shown (집중 plays with its own) */
+.opt-note {
+  margin-left: 0.625rem;
+  font-size: var(--fs-label);
+  font-weight: 600;
+  opacity: 0.8;
 }
 
 .opt-value {
@@ -5246,6 +5256,75 @@ button.opt:active:not(:disabled) {
   border-color: currentColor;
 }
 
+/* rows changed less often, under one that names them: how many of them are not at their default, and
+   a mark that turns over as it opens. Opened, they hang from it on a line */
+.opt.opt-fold {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+
+.opt-fold-names {
+  overflow: hidden;
+  font-size: var(--fs-label);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+
+.opt-fold-changed {
+  font-size: var(--fs-label);
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.opt-fold:focus .opt-fold-changed {
+  color: inherit;
+}
+
+.opt-fold-mark {
+  width: 0.5rem;
+  height: 0.5rem;
+  margin: -0.25rem 0.375rem 0 0;
+  border: solid currentColor;
+  border-width: 0 0.125rem 0.125rem 0;
+  transform: rotate(45deg);
+}
+
+.opt-fold[aria-expanded='true'] .opt-fold-mark {
+  margin-top: 0.25rem;
+  transform: rotate(-135deg);
+}
+
+.opt-fold-rows {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  margin: 0 0 var(--sp-2) 0.875rem;
+  border-left: 1px solid var(--line-strong);
+}
+
+/* a setting with a tool of its own: its button at the end of the row, outside the plate */
+.opt-with-tool {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5rem;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-shrink: 0;
+}
+
+/* tools alone: their name, and their buttons in line with the ones over them */
+.opt-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  flex-shrink: 0;
+  min-height: 2.625rem;
+  padding-left: 0.875rem;
+  font-size: 1.0625rem;
+  color: var(--text-dim);
+}
+
 /* a row of more than a value (a mode's keys, a pad's controls, the lanes' colours): its name, and
    beside it its caps and buttons, each of them a stop of the cursor */
 .opt.opt-block {
@@ -5286,8 +5365,8 @@ button.opt:active:not(:disabled) {
   margin-top: 0;
 }
 
-/* the key modes as tabs over one mode's keys or pad controls (설정 → 키 설정, 게임패드) */
-.key-mode-tabs {
+/* tabs in a tab's rows (설정 → 조작: 키보드 / 게임패드, and the key modes over one mode's keys) */
+.pick-tabs {
   flex: none;
   align-self: flex-start;
   margin: var(--sp-2) 0 var(--sp-2) 0.875rem;
@@ -5526,7 +5605,7 @@ button.key-cap.active:hover:not(:disabled) {
   color: var(--text-dim);
 }
 
-/* note colours (설정 → 노트 색): a swatch per lane, the colour box and the hue bar, the presets' buttons */
+/* note colours (설정 → 기어·노트 → 노트 색): a swatch per lane, the colour box and the hue bar, the presets' buttons */
 .lane-swatches {
   display: grid;
   grid-template-columns: repeat(var(--lanes), minmax(2.5rem, 1fr));
@@ -5670,8 +5749,8 @@ button.key-cap.clash:hover:not(:disabled) {
   color: var(--g-low);
 }
 
-/* (under a group's own table, in line with it) */
-.settings-group > .key-note {
+/* (inside a fold, in line with its rows) */
+.opt-fold-rows > .key-note {
   padding: 0 0.875rem;
 }
 
@@ -6025,7 +6104,7 @@ button.key-cap.clash:hover:not(:disabled) {
 
 /* The song is its jacket: the picked one stands large on the left with what there is to decide
    about it (its difficulty, how it will be played), and the library is the wheel on the right.
-   Everything else about a song is a key away (곡 정보·도구), not on this screen. */
+   Everything else about a song is a key away (곡 정보), not on this screen. */
 .select-screen {
   position: relative;
   isolation: isolate;
@@ -6752,10 +6831,6 @@ button.key-cap.clash:hover:not(:disabled) {
   border: 1px solid var(--line-strong);
 }
 
-.mark-chip.other-best {
-  color: var(--text-dim);
-}
-
 /* ── how it will be played: three values on the screen, the rest a key away ── */
 
 .quick {
@@ -7009,6 +7084,29 @@ button.key-cap.clash:hover:not(:disabled) {
   gap: 1.125rem;
   height: 2.25rem;
   margin-right: var(--gutter);
+}
+
+/* what the list shows, then the order it is in: two groups, a line between them */
+.filter-group {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  height: 100%;
+}
+
+.filter-group + .filter-group {
+  position: relative;
+  padding-left: 1.125rem;
+}
+
+.filter-group + .filter-group::before {
+  content: '';
+  position: absolute;
+  top: 0.5rem;
+  bottom: 0.5rem;
+  left: 0;
+  width: 1px;
+  background: var(--line-strong);
 }
 
 .filter {
@@ -7747,7 +7845,7 @@ button.key-cap.clash:hover:not(:disabled) {
   opacity: 0.75;
 }
 
-/* 곡 정보·도구: everything else about the song, over the whole screen under the top bar */
+/* 곡 정보: everything else about the song, over the whole screen under the top bar */
 .song-info {
   position: absolute;
   top: var(--topbar-h);
@@ -7917,6 +8015,11 @@ button.key-cap.clash:hover:not(:disabled) {
 }
 
 /* a page's groups of rows */
+.panel-group {
+  display: flex;
+  flex-direction: column;
+}
+
 .panel-group + .panel-group {
   margin-top: 1.125rem;
 }
@@ -7936,14 +8039,69 @@ button.key-cap.clash:hover:not(:disabled) {
   font-size: 0.9375rem;
 }
 
-/* a row of links (a chart's files): the row lights with the link under the cursor */
-.opt-links:focus-within {
+/* (in line with the rows' names) */
+.panel-group > .hint,
+.panel-group > .raw-error {
+  padding: 0 0.875rem;
+}
+
+.panel-group > .raw-error {
+  flex: none;
+}
+
+.song-info .hint.error {
+  color: var(--g-break);
+}
+
+/* a row of several controls (a chart's files, the stems): each is a stop, a plate of its own under the
+   cursor. They end where the other rows' values and buttons do (before the ›) */
+.opt.opt-links:focus-within {
   color: var(--text);
-  background: var(--raised);
+  background: transparent;
 }
 
 .opt-links .opt-value {
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: var(--sp-2);
+  padding: var(--sp-1) calc(1.5rem + var(--sp-2)) var(--sp-1) 0;
+}
+
+.opt-links a.button.small:only-child {
+  min-width: 6.5rem;
+}
+
+.opt-links button.small:focus,
+.opt-links a.button.small:focus,
+.record-table button.small:focus-visible,
+:root[data-input] .record-table button.small:focus {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+  outline: none;
+}
+
+/* the stems: what is being done or needed, how far it is, and the one that is on */
+.stem-hint {
+  font-size: var(--fs-label);
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.stem-hint.error {
+  color: var(--g-break);
+  overflow-wrap: anywhere;
+}
+
+.stem-progress {
+  width: 7rem;
+  accent-color: var(--accent);
+}
+
+.opt-links .stem-choice[aria-pressed='true']:not(:focus) {
+  color: var(--accent);
+  border-color: var(--accent);
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 .opt.danger .opt-button {
@@ -7954,76 +8112,6 @@ button.key-cap.clash:hover:not(:disabled) {
 .opt.danger:focus .opt-button {
   color: inherit;
   border-color: currentColor;
-}
-
-/* 곡 설정: a line each, its name before its controls */
-.song-tools .row {
-  flex-wrap: wrap;
-  gap: var(--sp-2);
-  min-height: 2.875rem;
-  margin: 0;
-  padding: 0.375rem 0;
-  border-bottom: 1px solid var(--line);
-}
-
-.song-tools .row .label {
-  flex: none;
-  width: 6.5rem;
-  min-width: 0;
-  font-size: 0.9375rem;
-  font-weight: 600;
-  letter-spacing: 0;
-  color: var(--text-dim);
-}
-
-.song-tools .row:focus-within .label {
-  color: var(--text);
-}
-
-.song-tools .value {
-  min-width: 3.5rem;
-  font-size: 1.0625rem;
-}
-
-.song-tools .value.error {
-  color: var(--g-break);
-}
-
-.song-tools .stem-hint {
-  color: var(--text-dim);
-  font-size: 0.875rem;
-}
-
-.song-tools .stem-hint.error {
-  color: var(--g-break);
-  overflow-wrap: anywhere;
-}
-
-.song-tools .stem-progress {
-  width: 7rem;
-  accent-color: var(--accent);
-}
-
-.song-tools .stem-choice[aria-pressed='true'] {
-  border-color: var(--accent);
-  color: var(--accent);
-  box-shadow: inset 0 -2px 0 var(--accent);
-}
-
-.song-tools .stem-save {
-  font-size: 0.875rem;
-  color: var(--accent);
-  text-underline-offset: 0.2em;
-}
-
-.song-tools button.small:focus-visible,
-:root[data-input] .song-tools button.small:focus,
-.record-table button.small:focus-visible,
-:root[data-input] .record-table button.small:focus {
-  color: var(--on-accent);
-  background: var(--accent);
-  border-color: var(--accent);
-  outline: none;
 }
 
 /* 채보: the chart along the song, its density, and what it is made of */
@@ -8107,11 +8195,53 @@ button.key-cap.clash:hover:not(:disabled) {
   font-variant-numeric: tabular-nums;
 }
 
+/* the patterns, three across under the numbers */
+.pattern-mix {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.125rem 2rem;
+  margin: 0.75rem 0;
+}
+
+.pattern-mix .cap {
+  grid-column: 1 / -1;
+}
+
+/* 자세히: the instruments beside the skills, then the numbers fewer look for */
+.chart-preview .opt-fold {
+  width: 100%;
+}
+
+.chart-preview .opt-fold-rows {
+  padding-left: 0.875rem;
+}
+
+.chart-preview .opt-fold-rows .preview-stats {
+  border-bottom: 0;
+}
+
+.chart-making strong {
+  font-size: 1rem;
+  line-height: 1.625;
+}
+
 .chart-shares {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 2rem;
-  margin-top: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.chart-shares > .skills {
+  display: grid;
+  grid-column: span 2;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 0.125rem 2rem;
+}
+
+.skills .cap {
+  grid-column: 1 / -1;
 }
 
 .chart-shares > div {
@@ -8363,6 +8493,20 @@ button.key-cap.clash:hover:not(:disabled) {
   border: 0;
 }
 
+/* the name of a group of rows, over it; a line parts it from the group before */
+.menu-group {
+  padding: 0 0.875rem 0.25rem;
+  font-size: var(--fs-label);
+  font-weight: 700;
+  color: var(--text-dim);
+}
+
+.menu-group:not(:first-child) {
+  margin-top: 0.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
 .menu-item:hover:not(:disabled) {
   background: color-mix(in srgb, var(--text) 8%, transparent);
 }
@@ -8491,6 +8635,14 @@ button.key-cap.clash:hover:not(:disabled) {
   .filters {
     gap: 0.625rem;
     margin-right: 1.5rem;
+  }
+
+  .filter-group {
+    gap: 0.625rem;
+  }
+
+  .filter-group + .filter-group {
+    padding-left: 0.625rem;
   }
 
   .song-info {

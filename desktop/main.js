@@ -591,7 +591,7 @@ function watchGraphicsMode(win) {
       title: 'Generative Rhythm',
       buttons: ['확인'],
       message: '그래픽 호환 모드를 기본으로 되돌렸습니다',
-      detail: `"${MODE_LABELS[launch.note.from]}" 모드로는 앱이 두 번 이어서 끝까지 뜨지 못해, 이번에는 기본 모드로 열었습니다. 다른 모드는 설정 → 연출·배경 → 그래픽 호환 모드에서 고를 수 있습니다.`,
+      detail: `"${MODE_LABELS[launch.note.from]}" 모드로는 앱이 두 번 이어서 끝까지 뜨지 못해, 이번에는 기본 모드로 열었습니다. 다른 모드는 설정 → 화면·연출 → 더 보기의 그래픽 호환 모드에서 고를 수 있습니다.`,
     });
   }
   if (launch.forced || launch.mode === 'default') return;

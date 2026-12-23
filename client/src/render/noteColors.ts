@@ -4,7 +4,7 @@ import { LANE_COLORS } from './palette';
 import { laneColorsFor, type Skin } from './skins';
 
 /**
- * Note colours by lane (설정 → 노트). A preset gives every lane of every key mode its colour;
+ * Note colours by lane (설정 → 기어·노트 → 노트 색). A preset gives every lane of every key mode its colour;
  * 기본 (SKIN_COLORS) leaves them to the track's own (laneColorsFor). The built-in presets
  * stay as they are: a colour changed on one goes to a copy of it, a preset of the player's own.
  */

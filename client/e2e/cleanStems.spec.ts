@@ -81,7 +81,7 @@ test('song settings: separate once, audition one instrument, restore the mix and
   });
   await page.goto('/');
   await expect(page.getByTestId('song-item')).toHaveCount(1);
-  await songInfo(page, 'song');
+  await songInfo(page, 'manage');
   await page.getByTestId('separation-retry').click();
   const start = page.getByTestId('separation-start');
   await start.click();

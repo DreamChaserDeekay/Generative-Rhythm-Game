@@ -578,7 +578,7 @@ class Packs:
                 readme.write_text(
                     "이 폴더에 에셋 팩 폴더를 넣으세요. 예: skins\\내 팩\\note.png\n"
                     "이름 규칙: note · long · panel · hit · hit_sheet · hold (.png .webp .jpg), 선택: pack.json\n"
-                    "게임의 설정 → 기어 · 노트에서 '프롬프트 복사'로 그림을 만들 프롬프트를 받을 수 있습니다.\n",
+                    "게임의 설정 → 기어·노트 → 내 에셋에서 '프롬프트 복사'로 그림을 만들 프롬프트를 받을 수 있습니다.\n",
                     encoding="utf-8",
                 )
         except OSError:

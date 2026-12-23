@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openSheet, settingsTab, tool } from './songSelect';
+import { leaveSyncTest, openSettings, openSheet, tool } from './songSelect';
 
 function trackErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -9,16 +9,15 @@ function trackErrors(page: Page): string[] {
 
 const stored = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('grg.settings.v1') ?? '{}') as Record<string, unknown>);
 
-/** The settings' 판정·싱크 tab. */
-async function judgeTab(page: Page) {
+/** The settings' 싱크 tab. */
+async function syncTab(page: Page) {
   await page.goto('/');
-  await page.getByTestId('open-settings').click();
-  await settingsTab(page, 'judge');
+  await openSettings(page, 'sync');
 }
 
 test('the display offset is set by eye: notes on the clicks, ←→ move them at once, Enter keeps it, Esc goes back to the tab', async ({ page }) => {
   const errors = trackErrors(page);
-  await judgeTab(page);
+  await syncTab(page);
   await page.getByTestId('open-visual-calibration-settings').click();
   const screen = page.getByTestId('calibration-screen');
   await expect(screen).toHaveAttribute('data-step', 'visual');
@@ -67,7 +66,7 @@ test('the display offset is set by eye: notes on the clicks, ←→ move them at
   await expect(screen).toHaveAttribute('data-step', 'visual');
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('settings-screen')).toBeVisible();
-  await expect(page.getByTestId('settings-tab-judge')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('settings-tab-sync')).toHaveAttribute('aria-selected', 'true');
   // back on the row it was opened from
   await expect(page.getByTestId('open-visual-calibration-settings')).toBeFocused();
   expect(errors).toEqual([]);
@@ -75,7 +74,7 @@ test('the display offset is set by eye: notes on the clicks, ←→ move them at
 
 test('the judgement offset by ear: Esc stops a run and stays, the ring counts unlit, and 다음 goes to the display step', async ({ page }) => {
   const errors = trackErrors(page);
-  await judgeTab(page);
+  await syncTab(page);
   await page.getByTestId('open-calibration-settings').click();
   const ring = page.locator('.beat-ring');
   await expect(page.getByTestId('calib-start')).toBeFocused();
@@ -91,7 +90,7 @@ test('the judgement offset by ear: Esc stops a run and stays, the ring counts un
   await page.getByTestId('calib-next').click();
   await expect(page.getByTestId('calibration-screen')).toHaveAttribute('data-step', 'visual');
   await page.keyboard.press('Escape');
-  await expect(page.getByTestId('settings-tab-judge')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('settings-tab-sync')).toHaveAttribute('aria-selected', 'true');
   expect(errors).toEqual([]);
 });
 
@@ -101,7 +100,7 @@ test('the judgement offset by ear: the ring counts with no beat number, and scat
   await page.addInitScript(() => {
     if (!localStorage.getItem('grg.settings.v1')) localStorage.setItem('grg.settings.v1', JSON.stringify({ inputOffsetMs: 200 }));
   });
-  await judgeTab(page);
+  await syncTab(page);
   await page.getByTestId('open-calibration-settings').click();
   const ring = page.locator('.beat-ring');
   await page.keyboard.press('Enter');
@@ -138,7 +137,7 @@ test('on MAX JUDGEMENT an even run is not called scattered: the measure is NORMA
   await page.addInitScript(() => {
     if (!localStorage.getItem('grg.settings.v1')) localStorage.setItem('grg.settings.v1', JSON.stringify({ judgementMode: 'MAX' }));
   });
-  await judgeTab(page);
+  await syncTab(page);
   await page.getByTestId('open-calibration-settings').click();
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('calib-start')).toBeDisabled();
@@ -174,7 +173,7 @@ test('on MAX JUDGEMENT an even run is not called scattered: the measure is NORMA
 
 test('the sync test played by hand from the settings: ←→ the display offset, Shift+←→ the judgement offset, shown as they move; leaving it goes back to the tab', async ({ page }) => {
   const errors = trackErrors(page);
-  await judgeTab(page);
+  await syncTab(page);
   await page.getByTestId('settings-sync-play').click();
   await expect(page.getByTestId('play-screen')).toBeVisible();
   await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 60_000 });
@@ -199,7 +198,7 @@ test('the sync test played by hand from the settings: ←→ the display offset,
   await expect(visual).toHaveText('+2ms');
   await page.keyboard.press('KeyQ');
   await expect(page.getByTestId('settings-screen')).toBeVisible();
-  await expect(page.getByTestId('settings-tab-judge')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('settings-tab-sync')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('settings-sync-play')).toBeFocused();
   expect(errors).toEqual([]);
 });
@@ -209,7 +208,7 @@ test('the sync test by hand in 6K+FX leaves Shift to the side lanes: the judgeme
   await page.addInitScript(() => {
     if (!localStorage.getItem('grg.settings.v1')) localStorage.setItem('grg.settings.v1', JSON.stringify({ lastKeyMode: '6K+FX' }));
   });
-  await judgeTab(page);
+  await syncTab(page);
   const row = page.getByTestId('settings-sync-play');
   await row.focus();
   await expect(page.getByTestId('settings-help')).toContainText('←→로 표시 오프셋, [ ]로 판정 오프셋');
@@ -231,13 +230,13 @@ test('the sync test by hand in 6K+FX leaves Shift to the side lanes: the judgeme
   expect(errors).toEqual([]);
 });
 
-test('the song info has the sync test on autoplay (←→ the display offset only) and by hand, and both calibration steps; a replay file is opened from the + menu', async ({ page }) => {
+test('one sync tool after another from the settings: the display offset by eye, the sync test on autoplay (←→ the display offset only); a replay file is opened from the + menu', async ({ page }) => {
   const errors = trackErrors(page);
   await page.goto('/');
-  await tool(page, 'open-visual-calibration');
+  await tool(page, 'visual-calibration');
   await expect(page.getByTestId('calibration-screen')).toHaveAttribute('data-step', 'visual');
   await page.keyboard.press('Escape');
-  await expect(page.getByTestId('song-list')).toBeVisible();
+  await expect(page.getByTestId('settings-screen')).toBeVisible();
 
   await tool(page, 'sync-auto');
   await expect(page.getByTestId('play-loading')).toHaveCount(0, { timeout: 60_000 });
@@ -247,9 +246,7 @@ test('the song info has the sync test on autoplay (←→ the display offset onl
   await page.keyboard.press('Shift+ArrowLeft');
   await expect.poll(async () => (await stored(page)).visualOffsetMs).toBe(-1);
   expect((await stored(page)).inputOffsetMs ?? 0).toBe(0);
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('KeyQ');
-  await expect(page.getByTestId('song-list')).toBeVisible();
+  await leaveSyncTest(page);
 
   // 리플레이 파일 보기 is in the 곡 추가 sheet: a file that is no replay says so
   await openSheet(page, 'add');

@@ -1,6 +1,6 @@
 import type { LaneColor } from '../engine/config';
 
-/** Lane colours by the lane's colour in its key mode's layout (기본 of 설정 → 노트). */
+/** Lane colours by the lane's colour in its key mode's layout (기본 of 설정 → 기어·노트 → 노트 색). */
 export const LANE_COLORS: Record<LaneColor, number> = {
   white: 0xeaf6ff,
   blue: 0x4fc3ff,

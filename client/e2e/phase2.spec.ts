@@ -61,7 +61,7 @@ test('generation styles, practice at 0.75x, and a HAZARD failure', async ({ page
   await expect(level).toBeVisible({ timeout: 30_000 });
   const balanced = await level.getAttribute('data-chart-id');
   await songInfo(page);
-  const holds = async () => Number(((await page.getByTestId('chart-preview').locator('.preview-stats div').nth(1).textContent()) ?? '').replace(/\D/g, ''));
+  const holds = async () => Number(await page.getByTestId('chart-holds').textContent());
   const balancedHolds = await holds();
   await playOptions(page);
   await page.getByTestId('style-longnote').click();

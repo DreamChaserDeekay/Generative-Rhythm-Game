@@ -26,7 +26,7 @@ describe('a row that may be 자동', () => {
   });
 });
 
-describe('the parts’ rows (설정 → 기어, 노트)', () => {
+describe('the parts’ rows (설정 → 기어·노트)', () => {
   it('offers the notes by name, 기본 first and then each skin’s: the ten with no gear of their own are not among them', () => {
     expect(PART_CHOICES.note).toEqual([
       ['flat', '기본'],

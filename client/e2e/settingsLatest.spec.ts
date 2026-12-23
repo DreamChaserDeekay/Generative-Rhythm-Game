@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { chooseSetting, fakeSongs, settingsTab, tool } from './songSelect';
+import { chooseSetting, fakeSongs, leaveSettings, settingsTab, tool } from './songSelect';
 
 const stored = (page: Page) =>
   page.evaluate(() => JSON.parse(localStorage.getItem('grg.settings.v1') ?? '{}') as { parts?: { deck?: string }; patterns?: Record<string, unknown> });
@@ -165,11 +165,11 @@ test('a chart being made still says so on its plate after the settings and after
   await expect(normal.locator('.diff-state')).toHaveText('생성 중');
   await expect(elapsed).toBeVisible();
   expect(await readTime()).toBeGreaterThanOrEqual(before);
-  // a play (the sync test on autoplay), its result, and back
+  // a play (the sync test on autoplay), its result, and back through the settings it was started from
   await tool(page, 'sync-auto');
   await expect(page.getByTestId('result-screen')).toHaveAttribute('data-settled', 'true', { timeout: 90_000 });
   await page.getByTestId('result-back').click();
-  await expect(page.getByTestId('song-list')).toBeVisible();
+  await leaveSettings(page);
   await expect(normal.locator('.diff-state')).toHaveText('생성 중');
 
   // made: the plate shows its level and says nothing more

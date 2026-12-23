@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { pickDemoSong, serveChart } from './servedChart';
-import { autoplay, chooseSetting, playOptions, settingsTab, songInfo } from './songSelect';
+import { autoplay, bindDevice, chooseSetting, openFold, openSettings, playOptions, songInfo } from './songSelect';
 
 function trackErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -383,8 +383,7 @@ test('key settings: lanes bound in a run, a second key and its clearing, the rol
   const errors = trackErrors(page);
   await startWith(page, { lastKeyMode: '4K' });
   await page.goto('/');
-  await page.getByTestId('open-settings').click();
-  await settingsTab(page, 'keys');
+  await openSettings(page, 'keys');
 
   // 차례로 지정: one key a lane from the first, then it stops by itself
   await page.getByTestId('keys-run-4K').click();
@@ -462,6 +461,7 @@ test('key settings: lanes bound in a run, a second key and its clearing, the rol
   await page.getByTestId('key-4K-3').click();
   await page.keyboard.press('Enter');
   await expect(page.getByTestId('keys-clash-4K')).toContainText('Enter');
+  await openFold(page, 'more-play-keys');
   await expect(page.getByTestId('play-key-fever')).toHaveClass(/clash/);
   await expect(page.getByTestId('play-key-clash-fever')).toContainText('4K');
   await page.getByTestId('keys-mode-6K+FX').click();
@@ -501,10 +501,10 @@ test('gamepad settings: the turntable, lanes bound in a run, the play buttons wi
   const pad = await plugPad(page, 'standard');
   await startWith(page, { lastKeyMode: '4K' });
   await page.goto('/');
-  await page.getByTestId('open-settings').click();
-  await settingsTab(page, 'play');
+  await openSettings(page);
   await chooseSetting(page, 'opt-pause-on-blur', 'false');
-  await settingsTab(page, 'pad');
+  await bindDevice(page, 'pad');
+  await openFold(page, 'more-turntable');
   await chooseSetting(page, 'opt-tt-steps', '2');
   await chooseSetting(page, 'opt-tt-release', '150');
 
@@ -515,6 +515,7 @@ test('gamepad settings: the turntable, lanes bound in a run, the play buttons wi
   }
   await expect(page.getByTestId('pad-run-4K')).toHaveText('차례로 지정');
   // Start on a lane's button: marked, the lane takes it
+  await openFold(page, 'more-pad-play');
   await page.getByTestId('pad-play-start').click();
   await pad.button(PAD.B2, true);
   await pad.button(PAD.B2, false);
@@ -524,6 +525,7 @@ test('gamepad settings: the turntable, lanes bound in a run, the play buttons wi
   await pad.button(5, false);
   await expect(page.getByTestId('pad-play-fever')).toHaveText('버튼 5');
   // a menu direction from a turn of an axis one way, or a push of a d-pad that comes as an axis
+  await openFold(page, 'more-pad-menu');
   await page.getByTestId('pad-menu-up').click();
   await pad.axis(2, -0.05);
   await expect(page.getByTestId('pad-menu-up')).toHaveText('턴테이블 2 −');
@@ -549,8 +551,8 @@ test('a controller in the gamepad settings: a run whose turntable keeps turning 
   const pad = await plugPad(page, '', [0.4, 0, 0, 0]);
   await startWith(page, { lastKeyMode: '6K+FX' });
   await page.goto('/');
-  await page.getByTestId('open-settings').click();
-  await settingsTab(page, 'pad');
+  await openSettings(page);
+  await bindDevice(page, 'pad');
 
   // 차례로 지정: a quarter turn of the turntable spread over about 200 ms, one 8-bit step at a time
   // (past the middle of its axis on the way), then keys 1 to 7
@@ -572,6 +574,7 @@ test('a controller in the gamepad settings: a run whose turntable keeps turning 
   expect((await stored(page)).padBindings).toEqual({ '6K+FX': ['Pad:TT0', 'Pad:B0', 'Pad:B1', 'Pad:B2', 'Pad:B3', 'Pad:B4', 'Pad:B5', 'Pad:B6'] });
 
   // a d-pad that comes as an axis (a generic controller): its push is the direction, and a push is one step
+  await openFold(page, 'more-pad-menu');
   await page.getByTestId('pad-menu-up').click();
   await pad.axis(3, -1);
   await expect(page.getByTestId('pad-menu-up')).toHaveText('축 3-');
@@ -593,22 +596,21 @@ test('a controller in the gamepad settings: a run whose turntable keeps turning 
   expect(errors).toEqual([]);
 });
 
-test('the song info sets the song offset, and resets it', async ({ page }) => {
+test('the song info sets the song offset, by steps and by typing it', async ({ page }) => {
   const errors = trackErrors(page);
   await startWith(page, { lastKeyMode: '4K' });
   const id = await demoSong(page);
-  await songInfo(page);
-  await page.getByTestId('song-offset-plus5').click();
-  await page.getByTestId('song-offset-plus1').click();
-  await page.getByTestId('song-offset-minus1').click();
-  await page.getByTestId('song-offset-plus1').click();
-  await expect(page.getByTestId('song-offset')).toHaveText('+6ms');
+  await songInfo(page, 'manage');
+  const offset = page.getByTestId('song-offset');
+  await offset.focus();
+  for (const key of ['Shift+ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowRight']) await page.keyboard.press(key);
+  await expect(offset).toContainText('+6ms');
   expect((await stored(page)).songOffsets).toEqual({ [id]: 6 });
   // the keys that change it in play are named
-  await expect(page.getByTestId('song-offset-row').locator('xpath=following-sibling::p[1]')).toContainText('- / =');
-  await page.getByTestId('song-offset-reset').click();
-  await expect(page.getByTestId('song-offset')).toHaveText('0ms');
-  await expect(page.getByTestId('song-offset-reset')).toBeDisabled();
+  await expect(page.getByTestId('song-info-help')).toContainText('- / =');
+  // typed: a digit opens the row's entry, Enter keeps it
+  for (const key of ['Digit0', 'Enter']) await page.keyboard.press(key);
+  await expect(offset).toHaveAttribute('data-value', '0');
   expect((await stored(page)).songOffsets).toEqual({});
   expect(errors).toEqual([]);
 });

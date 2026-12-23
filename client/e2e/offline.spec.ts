@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { fakeSongs, songInfo } from './songSelect';
+import { fakeSongs, leaveSettings, openSettings, songInfo } from './songSelect';
 
 function trackErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -73,13 +73,11 @@ test('with no server a panel opened over the offline one has its own hints, and 
   const hints = page.locator('.hintbar');
   await page.keyboard.press('KeyI');
   await expect(page.getByTestId('song-info')).toBeVisible();
-  // (the sync test is on the song info's 도구 page)
-  await songInfo(page, 'tools');
-  await expect(page.getByTestId('sync-auto')).toBeVisible();
+  await songInfo(page, 'records');
   await expect(hints).toContainText('닫기');
   await expect(hints).not.toContainText('버튼');
   await page.keyboard.press('Escape');
-  await expect(page.getByTestId('sync-auto')).toHaveCount(0);
+  await expect(page.getByTestId('song-info')).toHaveCount(0);
   await expect(page.getByTestId('reconnect')).toBeFocused();
   await expect(hints).toContainText('버튼');
   // the arrows work the offline panel again
@@ -88,7 +86,7 @@ test('with no server a panel opened over the offline one has its own hints, and 
   expect(errors).toEqual([]);
 });
 
-test('an empty library: the hints name 곡 추가 and the song tools, nothing to play', async ({ page }) => {
+test('an empty library: the hints name 곡 추가, nothing to play and no song info', async ({ page }) => {
   const errors = trackErrors(page);
   await page.route(
     (url) => url.pathname === '/api/songs',
@@ -103,13 +101,11 @@ test('an empty library: the hints name 곡 추가 and the song tools, nothing to
   await expect(page.getByTestId('hint-enter')).toContainText('누르기');
   await expect(hints).not.toContainText('난이도');
   await expect(hints).not.toContainText('랜덤');
-  // the sync test and the calibration need no song: the song info's tools are a key away
-  await expect(page.getByTestId('hint-info')).toBeVisible();
-  await page.keyboard.press('KeyI');
-  await expect(page.getByTestId('song-info')).toBeVisible();
-  await songInfo(page, 'tools');
-  await expect(page.getByTestId('sync-auto')).toBeVisible();
-  await page.keyboard.press('KeyI');
+  await expect(page.getByTestId('hint-info')).toHaveCount(0);
+  // the sync test and the calibration need no song: the settings have them
+  await openSettings(page, 'sync');
+  await expect(page.getByTestId('settings-sync-auto')).toBeVisible();
+  await leaveSettings(page);
   await page.getByTestId('hint-add').click();
   await expect(page.getByTestId('upload-button')).toBeFocused();
   // (the sheet names its own keys at its foot)

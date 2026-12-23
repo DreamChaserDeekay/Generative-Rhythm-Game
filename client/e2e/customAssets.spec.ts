@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { chooseSetting, settingsTab, tool } from './songSelect';
+import { chooseSetting, leaveSyncTest, openFold, openSettings, tool } from './songSelect';
 
 /**
  * The player's own asset packs (docs/CUSTOM_ASSETS.md): packs drawn in code (scripts/assets/make_test_pack.py) put in
@@ -31,12 +31,10 @@ test('a pack in the skins folder is picked part by part, shows in the preview an
   await expect(page.locator('.play-canvas')).toHaveAttribute('data-custom', '');
   await page.waitForTimeout(2500);
   await page.screenshot({ path: 'test-results/custom-assets-before.png' });
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('KeyQ');
-  await expect(page.getByTestId('song-list')).toBeVisible();
+  await leaveSyncTest(page);
 
-  await page.getByTestId('open-settings').click();
-  await settingsTab(page, 'gear');
+  await openSettings(page, 'gear');
+  await openFold(page, 'more-assets');
   // the packs' rows, and each pack with what of it can be used and why not
   await expect(page.getByTestId('custom-assets')).toBeVisible();
   await expect(page.getByTestId('pack-broken-deck')).toHaveAttribute('data-status', 'error');
@@ -59,7 +57,6 @@ test('a pack in the skins folder is picked part by part, shows in the preview an
   expect(template.ok()).toBe(true);
   expect(template.headers()['content-type']).toBe('image/png');
   await page.screenshot({ path: 'test-results/custom-assets-gear.png' });
-  await settingsTab(page, 'notes');
   await chooseSetting(page, 'opt-note-style', 'pack:시험 팩');
   await page.waitForTimeout(1500);
   await page.screenshot({ path: 'test-results/custom-assets-notes.png' });
@@ -76,14 +73,12 @@ test('a pack in the skins folder is picked part by part, shows in the preview an
   await expect(page.locator('.play-overlay')).toHaveCount(0, { timeout: 30_000 });
   await page.waitForTimeout(2500);
   await page.screenshot({ path: 'test-results/custom-assets-after.png' });
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('KeyQ');
-  await expect(page.getByTestId('song-list')).toBeVisible();
+  await leaveSyncTest(page);
 
   // the pack taken away: its rows say so, and the play draws the default parts, with no error
   rmSync(`${SKINS}/시험 팩`, { recursive: true, force: true });
-  await page.getByTestId('open-settings').click();
-  await settingsTab(page, 'gear');
+  await openSettings(page, 'gear');
+  await openFold(page, 'more-assets');
   // (a click on a row first puts the cursor on it, scrolling it into view: the cursor is put there first)
   await page.getByTestId('reload-skins').focus();
   await page.getByTestId('reload-skins').click();

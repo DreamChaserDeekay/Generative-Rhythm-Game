@@ -8,6 +8,11 @@ import type { ChartBrief } from './chartCache';
 /** The song select's filters, in the order of their keys (1 to 5): which songs, and the names that order them. */
 export const SONG_FILTERS = ['all', 'title', 'artist', 'album', 'favorites'] as const;
 export type SongFilter = (typeof SONG_FILTERS)[number];
+/** The filter bar's two groups: what the list shows, and the order it is in (their keys are SONG_FILTERS' order, 1 to 5). */
+export const FILTER_GROUPS: [string, SongFilter[]][] = [
+  ['보기', ['all', 'favorites']],
+  ['정렬', ['title', 'artist', 'album']],
+];
 export const FILTER_LABELS: Record<SongFilter, string> = { all: '전체', title: '곡명', artist: '아티스트명', album: '앨범명', favorites: '즐겨찾기' };
 export const SORT_DIR_LABELS: Record<SongSort['dir'], string> = { desc: '내림차순', asc: '오름차순' };
 
@@ -114,11 +119,6 @@ export function otherBest(records: ScoreRecord[], tier: string, chartId: string 
 /** A generated chart made by another generator than the one of the moment (it is played as it was, never made again). */
 export function olderGenerator(r: Pick<ScoreRecord, 'generatorVersion'>, generator: string | null): boolean {
   return Boolean(generator && r.generatorVersion && r.generatorVersion !== generator);
-}
-
-/** What another chart of a tier is to the one Enter plays: the default pattern as an earlier generator made it, or another pattern. */
-export function otherLabel(r: ScoreRecord, generator: string | null): string {
-  return r.defaultSeed && olderGenerator(r, generator) ? '이전 생성기' : '다른 패턴';
 }
 
 /** The saved charts' cell on the song list: the best lamp among them, with that chart's level as its file gives it. */

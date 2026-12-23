@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { GEAR_STYLES, type GearStyle } from '../render/deckArt';
 import type { HudTypeSource } from '../render/gearHud';
 import type { SkinParts } from '../render/skins';
@@ -9,7 +9,7 @@ import { entryScale, entryText, gaugeValue, numberIn, startsEntry, typedValue } 
 
 export const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-/** The parts by name (설정 → 노트 and 기어). */
+/** The parts by name (설정 → 기어·노트). */
 export const NOTE_NAMES: Record<NoteStyle, string> = {
   prism: '크리스털',
   sky: '하늘',
@@ -66,7 +66,7 @@ export const HIT_NAMES: Record<HitStyle, string> = {
   piano: '피아노 음표',
 };
 
-/** Whose type writes the judgement and the combo (설정 → 기어 → 판정·콤보 글꼴): the gear's, or the track's own (기본). */
+/** Whose type writes the judgement and the combo (설정 → 기어·노트 → 판정·콤보 글꼴): the gear's, or the track's own (기본). */
 export const HUD_TYPE_CHOICES: [HudTypeSource, string][] = [
   ['gear', '기어'],
   ['skin', '기본'],
@@ -85,6 +85,8 @@ export interface RowProps {
   help: string;
   onHelp: (help: string) => void;
   testId?: string;
+  /** A few words after the name, where the value is not what a play uses (집중 plays with its own: presentation.ts). */
+  note?: string;
   /** Enter is the screen's, not the row's (the song select's panels: Enter plays). */
   passEnter?: boolean;
   /**
@@ -251,7 +253,10 @@ export function OptionRow(
       onKeyDown={onKeyDown}
       onFocus={tell}
     >
-      <span className="opt-name">{props.label}</span>
+      <span className="opt-name">
+        {props.label}
+        {props.note && <small className="opt-note">{props.note}</small>}
+      </span>
       <span className="opt-value">
         {props.pips && props.pips.count > 2 && props.pips.count <= PIPS_MOST && (
           <span className="opt-pips" aria-hidden="true">
@@ -425,6 +430,65 @@ export function Toggle(props: RowProps & { value: boolean; onChange: (v: boolean
   const shown = (v: boolean) => (v ? '켬' : '끔');
   const defaultText = defaultShown(typeof props.defaultValue === 'boolean' ? shown(props.defaultValue) : null, shown(props.value));
   return <OptionRow {...props} text={shown(props.value)} value={String(props.value)} checked={props.value} onStep={flip} onPress={flip} defaultText={defaultText} />;
+}
+
+/**
+ * Rows few players change, behind one row that names them: they are found without opening it, and it
+ * says how many of them are not at their default. Enter, a click or → opens it; ←, or the same again,
+ * closes it. With `pressOnly` ←→ are the screen's (the song info's: the difficulty).
+ */
+export function FoldRows(
+  props: Pick<RowProps, 'label' | 'help' | 'onHelp' | 'testId'> & {
+    /** What is in it, as its row lists it. */
+    names: string;
+    /** How many of its settings are not at their default. */
+    changed?: number;
+    pressOnly?: boolean;
+    open: boolean;
+    onOpen: (open: boolean) => void;
+    children: ReactNode;
+  },
+) {
+  const { open, onOpen, changed = 0 } = props;
+  const button = useRef<HTMLButtonElement>(null);
+  const rows = useRef<HTMLDivElement>(null);
+  // opened at the foot of a list nothing would seem to happen: what it opens on comes into sight, its own row kept there
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (open && !wasOpen.current) {
+      rows.current?.scrollIntoView({ block: 'nearest' });
+      button.current?.scrollIntoView({ block: 'nearest' });
+    }
+    wasOpen.current = open;
+  }, [open]);
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className="opt opt-fold"
+        aria-expanded={open}
+        data-testid={props.testId}
+        onFocus={() => props.onHelp(props.help)}
+        onClick={() => onOpen(!open)}
+        onKeyDown={(e) => {
+          if (props.pressOnly || e.code !== (open ? 'ArrowLeft' : 'ArrowRight')) return;
+          e.preventDefault();
+          onOpen(!open);
+        }}
+      >
+        <span className="opt-name">{props.label}</span>
+        <span className="opt-fold-names">{props.names}</span>
+        {changed > 0 && <b className="opt-fold-changed">{changed}개 바꿈</b>}
+        <i className="opt-fold-mark" aria-hidden="true" />
+      </button>
+      {open && (
+        <div ref={rows} className="opt-fold-rows">
+          {props.children}
+        </div>
+      )}
+    </>
+  );
 }
 
 /** A row that does something (Enter or a click). */

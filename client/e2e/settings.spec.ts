@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { playOptions, settingsTab } from './songSelect';
+import { bindDevice, chooseSetting, openFold, playOptions, settingsTab } from './songSelect';
 
 function trackErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -16,13 +16,36 @@ async function startWith(page: Page, settings: Record<string, unknown>) {
   }, settings);
 }
 
+/** The elements of `selector` whose letters are close to what is behind them (a contrast under 3 : 1), by their text. */
+const unreadable = (page: Page, selector: string) =>
+  page.evaluate((s) => {
+    const parts = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
+    const light = ([r, g, b]: number[]) => {
+      const [x, y, z] = [r, g, b].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * x + 0.7152 * y + 0.0722 * z;
+    };
+    const behind = (el: Element | null): number[] => {
+      for (let at = el; at; at = at.parentElement) {
+        const c = parts(getComputedStyle(at).backgroundColor);
+        if ((c[3] ?? 1) > 0.5) return c;
+      }
+      return [0, 0, 0];
+    };
+    return [...document.querySelectorAll(s)]
+      .filter((el) => {
+        const [a, b] = [light(parts(getComputedStyle(el).color)), light(behind(el))].sort((x, y) => y - x);
+        return el.textContent !== '' && (a + 0.05) / (b + 0.05) < 3;
+      })
+      .map((el) => el.textContent);
+  }, selector);
+
 async function openSettings(page: Page) {
   await page.goto('/');
   await page.getByTestId('open-settings').click();
   await expect(page.getByTestId('settings-screen')).toBeVisible();
 }
 
-test('three columns: the tabs, the rows over the help of the row under the cursor, and the gear with the visible time on every tab', async ({ page }) => {
+test('three columns: the tabs, the rows over the help of the row under the cursor, and the gear with the visible time beside the tabs that change it', async ({ page }) => {
   const errors = trackErrors(page);
   await startWith(page, { lastKeyMode: '5K' });
   await openSettings(page);
@@ -31,8 +54,8 @@ test('three columns: the tabs, the rows over the help of the row under the curso
   expect(tabs.x + tabs.width).toBeLessThanOrEqual(main.x);
   expect(main.x + main.width).toBeLessThanOrEqual(side.x);
   // the tab's name and what its rows are about over the rows, the help under them, all in the middle column
-  await expect(page.locator('.settings-head h2')).toHaveText('속도·커버');
-  await expect(page.locator('.settings-head span')).toHaveText('움직이는 미리보기에 바로 보입니다');
+  await expect(page.locator('.settings-head h2')).toHaveText('플레이');
+  await expect(page.locator('.settings-head span')).toHaveText('노트가 내려오는 모습과 게이지');
   await expect(page.getByTestId('opt-hi-speed')).toBeFocused();
   const [rows, help] = [await box('.settings-rows'), await box('[data-testid="settings-help"]')];
   expect(help.y).toBeGreaterThanOrEqual(rows.y + rows.height);
@@ -41,19 +64,24 @@ test('three columns: the tabs, the rows over the help of the row under the curso
   // nothing of the screen is cut off by the window
   expect(help.y + help.height).toBeLessThanOrEqual(side.y + side.height + 1);
   expect(side.y + side.height).toBeLessThanOrEqual((await box('.hintbar')).y);
-  // the gear on the tabs that had none before, under the line with its key mode and the green number
+  // the gear beside the two tabs that change it or how the notes come down, under the line with its key mode and the
+  // green number; it is not drawn on the others
   const head = page.locator('.settings-side-head');
-  for (const tab of ['judge', 'keys', 'pad', 'mapper', 'sound'] as const) {
+  for (const tab of ['gear', 'play'] as const) {
     await settingsTab(page, tab);
     await expect(page.getByTestId('gear-preview')).toBeVisible();
     await expect(head).toContainText('미리보기');
     await expect(head).toContainText('5K');
     await expect(head).toContainText('보이는 시간');
   }
+  for (const tab of ['sync', 'fx', 'sound', 'keys', 'mapper'] as const) {
+    await settingsTab(page, tab);
+    await expect(page.getByTestId('gear-preview')).toHaveCount(0);
+  }
+  await settingsTab(page, 'play');
   // one green number, in that line: it follows the note speed
   const green = page.getByTestId('green-number');
   await expect(green).toHaveText('1250ms');
-  await settingsTab(page, 'speed');
   await page.getByTestId('opt-hi-speed').focus();
   await page.keyboard.press('Shift+ArrowRight');
   await expect(page.getByTestId('opt-hi-speed')).toHaveAttribute('data-value', '4.5');
@@ -69,11 +97,11 @@ test('a row’s help says what the row is, not what each of its values is, and n
   const help = page.getByTestId('settings-help');
   const was = help.locator('.help-default');
   const gear = page.getByTestId('opt-deck-style');
-  // the gear tab starts with the gear: no row picks a gear, its notes and its hit together any more
+  // the tab starts with the gear: no row picks a gear, its notes and its hit together any more
   await expect(page.locator('.settings-rows .opt-name').first()).toHaveText('기어');
   await expect(page.getByTestId('opt-skin-set')).toHaveCount(0);
   // the gear's help is the same two sentences whichever gear is picked (it went through every gear before)
-  const GEAR = '트랙을 담는 기어입니다. 판정선 아래 받침, 트랙 양옆 테두리, 게이지·점수판의 모양과 숫자 글꼴이 함께 바뀝니다. 내 에셋은 기본 기어에 내 받침 그림을 깝니다.';
+  const GEAR = '트랙을 담는 기어입니다. 판정선 아래 받침과 트랙 양옆 테두리, 게이지·점수판의 모양이 함께 바뀝니다.';
   await gear.focus();
   await expect(help.locator('p')).toHaveText(GEAR);
   await expect(help.locator('.help-picked')).toHaveCount(0);
@@ -85,34 +113,34 @@ test('a row’s help says what the row is, not what each of its values is, and n
     await expect(help.locator('p')).toHaveText(GEAR);
     await expect(was).toHaveText('기본값 기본');
   }
-  // the judgement and combo type's help too (the row's own default is 기어)
-  await page.keyboard.press('ArrowDown');
-  await expect(page.getByTestId('opt-hud-type')).toBeFocused();
-  await expect(help.locator('p')).toHaveText('판정과 콤보를 쓰는 글꼴과 색입니다. 기어의 것을 따를지, 기어와 상관없이 기본 글꼴로 쓸지 고릅니다.');
+  // the note's, the side notes' and the hit effect's: a sentence or two each, no list of their values
+  for (const [id, text] of [
+    ['opt-note-style', '노트 모양입니다. 롱노트도 어울리는 모양으로 함께 바뀝니다.'],
+    ['opt-side-style', '4K+FX·6K+FX 사이드 노트의 모양입니다. 사이드 노트는 건반 레인의 왼쪽·오른쪽 절반을 덮습니다.'],
+    ['opt-hit-style', "노트를 치거나 롱노트를 누르고 있을 때의 효과 모양입니다. 크기는 아래 '글자와 표시'에 있습니다."],
+  ]) {
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByTestId(id)).toBeFocused();
+    await expect(help.locator('p')).toHaveText(text);
+    await expect(was).toHaveCount(0);
+  }
+  // the marks on the track in their fold: the judgement and combo type (its own default is 기어) and the hit effect size
+  await openFold(page, 'more-marks');
+  await page.getByTestId('opt-hud-type').focus();
+  await expect(help.locator('p')).toHaveText('판정과 콤보를 쓰는 글꼴과 색입니다. 기어에 맞출지, 기어와 상관없이 기본 글꼴로 쓸지 고릅니다.');
   await expect(was).toHaveCount(0);
   await page.keyboard.press('ArrowRight');
   await expect(was).toHaveText('기본값 기어');
   await page.keyboard.press('ArrowRight');
   await expect(was).toHaveCount(0);
-  // the hit effect's, the note's, the side notes' and the hit effect size's: a sentence or two each, no list of their values
-  await page.keyboard.press('ArrowDown');
-  await expect(page.getByTestId('opt-hit-style')).toBeFocused();
-  await expect(help.locator('p')).toHaveText('노트를 치거나 롱노트를 누르고 있을 때의 효과 모양입니다. 크기는 연출·배경 탭의 타격 효과 크기에서 정합니다.');
-  await settingsTab(page, 'notes');
-  await page.getByTestId('opt-note-style').focus();
-  await expect(help.locator('p')).toHaveText('노트 모양입니다. 롱노트도 고른 노트에 맞는 모양으로 함께 바뀝니다. 내 에셋의 노트는 레인 색으로 칠해집니다.');
-  await page.getByTestId('opt-side-style').focus();
-  await expect(help.locator('p')).toHaveText('4K+FX·6K+FX 사이드 노트의 모양입니다. 사이드 노트는 건반 레인의 왼쪽·오른쪽 절반을 덮습니다.');
-  // (the row of the note colours is named for what it picks: it was 프리셋)
-  await expect(page.locator('.settings-rows .opt-name').nth(2)).toHaveText('노트 색상');
-  await expect(page.getByTestId('opt-color-preset').locator('.opt-name')).toHaveText('노트 색상');
-  await settingsTab(page, 'fx');
   await page.getByTestId('opt-hit-effect').focus();
   await expect(help.locator('p')).toHaveText('노트를 치거나 롱노트를 누르고 있을 때 판정선에 번지는 빛의 크기입니다.');
-  await settingsTab(page, 'gear');
+  // (the row of the note colours is named for what it picks: it was 프리셋)
+  await openFold(page, 'more-colors');
+  await expect(page.getByTestId('opt-color-preset').locator('.opt-name')).toHaveText('노트 색상');
   // a number and a switch name theirs as they show it; a row back on its default names none
   await page.getByTestId('opt-lane-width').focus();
-  await expect(help).toHaveText('트랙의 폭입니다.');
+  await expect(help).toHaveText('트랙과 노트의 폭입니다.');
   await page.keyboard.press('ArrowRight');
   await expect(was).toHaveText('기본값 100%');
   await page.keyboard.press('ArrowLeft');
@@ -123,14 +151,14 @@ test('a row’s help says what the row is, not what each of its values is, and n
   // a row that only does something has none, whatever the row before it showed
   await page.getByTestId('opt-deck-style').focus();
   await expect(was).toHaveText('기본값 기본');
-  await settingsTab(page, 'judge');
+  await settingsTab(page, 'sync');
   await page.getByTestId('open-calibration-settings').focus();
   await expect(help).toContainText('메트로놈 소리에 맞춰');
   await expect(was).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
-test('채보 생성기 is the last tab: its setup on its name line by the preview, its rows, the cursor on the first once the server has answered', async ({ page }) => {
+test('채보 생성 is the last tab: its setup on its name line, its rows, the cursor on the first once the server has answered', async ({ page }) => {
   const errors = trackErrors(page);
   // a PC with the generator set up, as the server would report it (this one has no NVIDIA GPU)
   const settings: Record<string, unknown> = { enabled: true, model: 'v32', precision: 'auto', starsScale: 1, holdNoteRatio: null, temperature: null, useAppTiming: true, hitsounds: true, lookback: 0.5, lookahead: 0.4, parallel: false };
@@ -163,24 +191,25 @@ test('채보 생성기 is the last tab: its setup on its name line by the previe
     },
   );
   await openSettings(page);
-  await expect(page.locator('.settings-nav button')).toHaveText(['플레이', '판정·싱크', '속도·커버', '기어', '노트', '연출·배경', '소리', '키 설정', '게임패드', '채보 생성기']);
-  // E from 게임패드 (its tab clicked: the focus on it): the tab, and its first control once it is there
-  await settingsTab(page, 'pad');
+  await expect(page.locator('.settings-nav button')).toHaveText(['플레이', '싱크', '기어·노트', '화면·연출', '소리', '조작', '채보 생성']);
+  // E from 조작 (its tab clicked: the focus on it): the tab, and its first control once it is there
+  await settingsTab(page, 'keys');
   await page.keyboard.press('KeyE');
   await expect(page.getByTestId('settings-tab-mapper')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('.settings-head h2')).toHaveText('채보 생성기');
+  await expect(page.locator('.settings-head h2')).toHaveText('채보 생성');
   // no state line (it is always in use), the GPU and the model
   await expect(page.getByTestId('mapper-status')).not.toContainText('사용 중');
   await expect(page.getByTestId('mapper-status')).toContainText('E2E GPU');
-  // the rows take the cursor; 다시 설치 is on the tab's name line, at its end beside the preview, ↑ from the first row
+  // the rows take the cursor, what few change behind 더 보기; 다시 설치 is at the end of the tab's name line, ↑ from the first row
   await expect(page.getByTestId('mapper-model')).toBeFocused();
-  await expect(page.locator('[data-testid="mapper-settings"] .opt-name')).toHaveText(['모델', '연산 정밀도', '난이도 배율', '롱노트 비율', '다양성', '히트사운드 생성', '이전 문맥', '앞 미리보기', '병렬 생성']);
+  const names = page.locator('[data-testid="mapper-settings"] .opt-name');
+  await expect(names).toHaveText(['모델', '난이도 배율', '롱노트 비율', '더 보기']);
   const install = page.getByTestId('mapper-install');
   await expect(install).toHaveText('다시 설치');
   await expect(page.locator('.settings-head [data-testid="mapper-install"]')).toBeVisible();
-  const [installBox, mainBox, sideBox] = [await install.boundingBox(), await page.locator('.settings-main').boundingBox(), await page.locator('.settings-side').boundingBox()];
+  const [installBox, mainBox] = [await install.boundingBox(), await page.locator('.settings-main').boundingBox()];
   expect(installBox!.x + installBox!.width).toBeGreaterThan(mainBox!.x + mainBox!.width - 24);
-  expect(installBox!.x + installBox!.width).toBeLessThanOrEqual(sideBox!.x);
+  expect(installBox!.x + installBox!.width).toBeLessThanOrEqual(mainBox!.x + mainBox!.width + 1);
   await page.keyboard.press('ArrowUp');
   await expect(install).toBeFocused();
   await expect(page.getByTestId('settings-help')).toContainText('PyTorch CUDA');
@@ -188,10 +217,9 @@ test('채보 생성기 is the last tab: its setup on its name line by the previe
   await page.keyboard.press('ArrowDown');
   await expect(page.getByTestId('mapper-model')).toBeFocused();
   // ←→ change a row and the server keeps it
-  await expect(page.getByTestId('mapper-precision')).toContainText('자동 (bf16)');
   const stars = page.getByTestId('mapper-stars');
   await stars.focus();
-  await expect(page.getByTestId('settings-help')).toContainText('osu! 별점에 곱합니다');
+  await expect(page.getByTestId('settings-help')).toContainText('별점(osu! 기준)에 곱하는 값입니다');
   await expect(page.locator('.help-default')).toHaveCount(0);
   await page.keyboard.press('ArrowRight');
   await expect(stars).toHaveAttribute('data-value', '1.05');
@@ -201,8 +229,11 @@ test('채보 생성기 is the last tab: its setup on its name line by the previe
   await page.keyboard.press('ArrowRight');
   await expect(page.getByTestId('mapper-holds')).toHaveAttribute('data-value', '0.2');
   await expect(page.locator('.help-default')).toHaveText('기본값 자동');
-  // the gear plays on beside it, and E goes round to 플레이 (no 고급 any more), Q back
-  await expect(page.getByTestId('gear-preview')).toBeVisible();
+  // the rows behind 더 보기
+  await openFold(page, 'more-mapper');
+  await expect(names).toHaveText(['모델', '난이도 배율', '롱노트 비율', '더 보기', '연산 정밀도', '다양성', '히트사운드 생성', '이전 문맥', '앞 미리보기', '병렬 생성']);
+  await expect(page.getByTestId('mapper-precision')).toContainText('자동 (bf16)');
+  // E goes round to 플레이 (no 고급 any more), Q back
   await page.keyboard.press('KeyE');
   await expect(page.getByTestId('settings-tab-play')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('mapper-status')).toHaveCount(0);
@@ -212,7 +243,7 @@ test('채보 생성기 is the last tab: its setup on its name line by the previe
   expect(errors).toEqual([]);
 });
 
-test('채보 생성기 on a PC without an NVIDIA GPU says so and has no rows; Q / E pass through it', async ({ page }) => {
+test('채보 생성 on a PC without an NVIDIA GPU says so, offers the CPU and has no rows; Q / E pass through it', async ({ page }) => {
   const errors = trackErrors(page);
   // as the server answers there: the built-in generator makes the charts, whatever the settings kept
   const status = {
@@ -223,21 +254,21 @@ test('채보 생성기 on a PC without an NVIDIA GPU says so and has no rows; Q 
     home: '/tmp/e2e-mapper',
     reason: 'NVIDIA GPU가 없어 Mapperatorinator를 쓸 수 없습니다.',
     lastError: null,
-    settings: { enabled: true, model: 'v32', precision: 'auto', starsScale: 1, holdNoteRatio: null, temperature: null, useAppTiming: true, hitsounds: true, lookback: 0.5, lookahead: 0.4, parallel: false },
+    settings: { enabled: true, allowCpu: false, model: 'v32', precision: 'auto', starsScale: 1, holdNoteRatio: null, temperature: null, useAppTiming: true, hitsounds: true, lookback: 0.5, lookahead: 0.4, parallel: false },
   };
   await page.route((url) => url.pathname === '/api/mapper', (route) => route.fulfill({ json: status }));
   await openSettings(page);
   await settingsTab(page, 'play');
-  await page.getByTestId('opt-ruleset').focus();
+  await page.getByTestId('opt-hi-speed').focus();
   await page.keyboard.press('KeyQ');
   await expect(page.getByTestId('settings-tab-mapper')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByTestId('mapper-status')).toContainText('찾지 못함');
+  await expect(page.getByTestId('mapper-enable-cpu')).toBeVisible();
   await expect(page.getByTestId('mapper-status')).toContainText('NVIDIA GPU가 없어');
   await expect(page.getByTestId('mapper-settings')).toHaveCount(0);
   await expect(page.getByTestId('mapper-install')).toHaveCount(0);
   await page.keyboard.press('KeyQ');
-  await expect(page.getByTestId('settings-tab-pad')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByTestId('opt-tt-steps')).toBeFocused();
+  await expect(page.getByTestId('settings-tab-keys')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('bind-device-keyboard')).toBeFocused();
   expect(errors).toEqual([]);
 });
 
@@ -265,9 +296,10 @@ test('CPU mapper opt-in selects mini without installing, and fast mode can be ro
   await settingsTab(page, 'mapper');
   await page.getByTestId('mapper-enable-cpu').click();
   await expect(page.getByTestId('mapper-install')).toHaveText('CPU용 설치');
-  await expect(page.getByTestId('mapper-status').getByRole('cell', { name: 'CPU', exact: true })).toBeVisible();
+  await expect(page.getByTestId('mapper-status')).toContainText('CPU로 채보를 만듭니다');
   expect(settings.model).toBe('v32-mini');
   expect(settings.allowCpu).toBe(true);
+  await openFold(page, 'more-mapper');
   await page.getByTestId('mapper-accelerate-flip').click();
   await expect.poll(() => settings.accelerate).toBe(false);
   await settingsTab(page, 'play');
@@ -299,6 +331,8 @@ test('installed lane weights switch separately from acceleration and survive reo
   });
   await openSettings(page);
   await settingsTab(page, 'mapper');
+  // (더 보기, once open, stays open from tab to tab)
+  await openFold(page, 'more-mapper');
   const flip = page.getByTestId('mapper-pattern-weights-flip');
   await flip.click();
   await expect.poll(() => settings.patternWeights).toBe(false);
@@ -393,7 +427,7 @@ test('a reset can be undone after leaving the settings, until its time is up', a
   expect(errors).toEqual([]);
 });
 
-test('the key settings: the key modes as tabs with one mode’s keys under them; ←→ on the tabs pick the mode and along the lanes the lane, ↑↓ go from the tabs to a key, its second key and the buttons, and hints that say so', async ({ page }) => {
+test('조작, the keyboard: the key modes as tabs with one mode’s keys under them; ←→ on the tabs pick the mode and along the lanes the lane, ↑↓ go from the tabs to a key, its second key and the buttons, and hints that say so', async ({ page }) => {
   const errors = trackErrors(page);
   await openSettings(page);
   await settingsTab(page, 'keys');
@@ -402,15 +436,17 @@ test('the key settings: the key modes as tabs with one mode’s keys under them;
   await expect(hints).toContainText('모드 · 레인');
   await expect(hints).toContainText('바꾸기');
   // a tab per key mode, the one last played picked: its keys alone are on the screen
-  const tabs = page.getByTestId('keys-modes').getByRole('tab');
+  const tabs = page.getByTestId('keys-mode').getByRole('tab');
   await expect(tabs).toHaveText(['4K', '4K+FX', '5K', '6K', '6K+FX', '8K']);
   await expect(page.getByTestId('keys-mode-4K')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('keys-4K')).toBeVisible();
   await expect(page.locator('[data-testid^="keys-"].opt-block')).toHaveCount(1);
   await expect(page.getByTestId('key-4K+FX-0')).toHaveCount(0);
-  // the tab opens with the cursor on the picked mode's tab; ←→ there pick the mode next to it (none past the ends)
+  // the tab opens with the cursor on the device, ↓ on the picked mode's tab; ←→ there pick the mode next to it (none past the ends)
   await page.keyboard.press('KeyE');
   await page.keyboard.press('KeyQ');
+  await expect(page.getByTestId('bind-device-keyboard')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
   await expect(page.getByTestId('keys-mode-4K')).toBeFocused();
   await expect(page.getByTestId('settings-help')).toContainText('키를 지정할 키 모드입니다.');
   await page.keyboard.press('ArrowLeft');
@@ -421,22 +457,22 @@ test('the key settings: the key modes as tabs with one mode’s keys under them;
   await expect(page.getByTestId('keys-4K+FX')).toBeVisible();
   await expect(page.getByTestId('keys-4K')).toHaveCount(0);
   await expect(page.getByTestId('key-4K+FX-0')).toHaveText('L-Shift');
-  // a click picks any; the play keys under the modes stay whichever is picked
+  // a click picks any; the play keys behind their row under the modes are the same whichever is picked
   await page.getByTestId('keys-mode-8K').click();
   await expect(page.getByTestId('keys-8K')).toBeVisible();
   await expect(page.locator('[data-testid^="keys-"].opt-block')).toHaveCount(1);
-  await expect(page.getByTestId('play-keys')).toBeVisible();
-  // the mode picked here is the one the 게임패드 tab shows too
-  await settingsTab(page, 'pad');
+  await expect(page.getByTestId('more-play-keys')).toBeVisible();
+  // the mode picked here is the one the pad's controls show too
+  await bindDevice(page, 'pad');
   await expect(page.getByTestId('pad-mode-8K')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('pad-8K')).toBeVisible();
   await expect(page.locator('[data-testid^="pad-"].opt-block')).toHaveCount(1);
   await page.getByTestId('pad-mode-4K').click();
   await expect(page.getByTestId('pad-4K-0')).toBeVisible();
   await expect(page.getByTestId('pad-8K-0')).toHaveCount(0);
-  await settingsTab(page, 'keys');
+  await bindDevice(page, 'keyboard');
   await expect(page.getByTestId('keys-mode-4K')).toHaveAttribute('aria-selected', 'true');
-  // ↓ from the tabs to the keys, ←→ along the lanes, ↓ to the second key and the buttons, then the play keys
+  // ↓ from the tabs to the keys, ←→ along the lanes, ↓ to the second key and the buttons, then the row of the play keys
   await page.getByTestId('keys-mode-4K').focus();
   await page.keyboard.press('ArrowDown');
   await expect(page.getByTestId('key-4K-0')).toBeFocused();
@@ -455,8 +491,14 @@ test('the key settings: the key modes as tabs with one mode’s keys under them;
   await expect(page.getByTestId('keys-mode-4K')).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(page.getByTestId('key-4K-2')).toBeFocused();
-  // under the mode's buttons are the play keys, whichever mode is picked
+  // every key of the row the cursor is in stays readable, not the one under the cursor alone
+  await expect.poll(() => unreadable(page, '[data-testid="keys-4K"] .key-cap')).toEqual([]);
+  // under the mode's buttons is the row of the play keys, whichever mode is picked: opened, ↓ goes to the first of them
   await page.getByTestId('keys-run-4K').focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByTestId('more-play-keys')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByTestId('play-keys')).toBeVisible();
   await page.keyboard.press('ArrowDown');
   await expect(page.locator('[data-testid^="play-key-"]:focus')).toHaveCount(1);
   await page.getByTestId('key-4K-2').focus();
@@ -474,30 +516,78 @@ test('the key settings: the key modes as tabs with one mode’s keys under them;
   expect(errors).toEqual([]);
 });
 
-test('Q / E keep the help on the row the focus lands on, and the custom skin help names the gear tab', async ({ page }) => {
+test('Q / E keep the help on the row the focus lands on; the settings open again on the tab they were left on', async ({ page }) => {
   const errors = trackErrors(page);
   await openSettings(page);
-  await settingsTab(page, 'judge');
+  await settingsTab(page, 'sync');
   // its tools open with Enter
   await expect(page.locator('.hintbar')).toContainText('열기');
-  await page.getByTestId('opt-judgement').focus();
+  await page.getByTestId('opt-input-offset').focus();
   const help = page.getByTestId('settings-help');
-  await expect(help).toContainText('HARD JUDGEMENT');
-  // 플레이 and 판정·싱크 both start on a row of the same kind: the help is the new row's, not empty
+  await expect(help).toContainText('FAST나 SLOW가 한쪽으로 몰릴 때');
+  // 플레이 and 싱크 both start on a row of the same kind: the help is the new row's, not empty
   await page.keyboard.press('KeyQ');
-  await expect(page.getByTestId('opt-ruleset')).toBeFocused();
-  await expect(help).toContainText('점수를 세는 방식');
+  await expect(page.getByTestId('opt-hi-speed')).toBeFocused();
+  await expect(help).toContainText('노트가 내려오는 빠르기');
   await page.keyboard.press('KeyE');
-  await expect(page.getByTestId('opt-judgement')).toBeFocused();
-  await expect(help).toContainText('HARD JUDGEMENT');
-  // 연출·배경 starts on 화면 모드 (Q / E still change the tab: the focus is in no text field)
+  await expect(page.getByTestId('opt-input-offset')).toBeFocused();
+  await expect(help).toContainText('FAST나 SLOW가 한쪽으로 몰릴 때');
+  // 화면·연출 starts on 화면 모드 (Q / E still change the tab: the focus is in no text field)
   await settingsTab(page, 'fx');
   await page.keyboard.press('KeyQ');
   await page.keyboard.press('KeyE');
   await expect(page.getByTestId('opt-display-mode')).toBeFocused();
   await expect(help).toContainText('전체 화면');
-  // the user skins are gone with the track skins: no section of theirs
-  await expect(page.getByTestId('skin-settings')).toHaveCount(0);
+  // left and opened again: on that tab, its first row
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('song-list')).toBeVisible();
+  await page.keyboard.press('F10');
+  await expect(page.getByTestId('settings-tab-fx')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('opt-display-mode')).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+test('the rows few change are behind one that names them: → or Enter opens it, ← closes it, and it counts what was changed inside', async ({ page }) => {
+  const errors = trackErrors(page);
+  await openSettings(page);
+  const fold = page.getByTestId('more-play');
+  const scroll = page.getByTestId('opt-scroll');
+  await expect(fold).toContainText('커버 사용 · 보이는 시간 유지 · 스크롤 · 자동 일시정지');
+  await expect(fold).not.toContainText('바꿈');
+  await expect(scroll).toHaveCount(0);
+  await fold.focus();
+  await expect(page.getByTestId('settings-help')).toContainText('→로 펼치고 ←로 접습니다');
+  await page.keyboard.press('ArrowRight');
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+  // ↓ goes into it: the rows are the settings' as any
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByTestId('opt-covers-on')).toBeFocused();
+  await scroll.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(scroll).toHaveAttribute('data-value', 'beat');
+  await fold.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(scroll).toHaveCount(0);
+  await expect(fold).toContainText('1개 바꿈');
+  await page.keyboard.press('Enter');
+  await expect(scroll).toHaveAttribute('data-value', 'beat');
+  await page.keyboard.press('Enter');
+  await expect(scroll).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('플레이 연출 on 집중: the rows it plays with a value of its own say which, their own value kept', async ({ page }) => {
+  const errors = trackErrors(page);
+  await openSettings(page);
+  await settingsTab(page, 'fx');
+  const bright = page.getByTestId('opt-bg-brightness');
+  const own = await bright.getAttribute('data-value');
+  await expect(bright).not.toContainText('집중에서는');
+  await chooseSetting(page, 'opt-presentation', 'focus');
+  await expect(bright).toContainText('집중에서는');
+  await expect(bright).toHaveAttribute('data-value', own!);
+  await chooseSetting(page, 'opt-presentation', 'concert');
+  await expect(bright).not.toContainText('집중에서는');
   expect(errors).toEqual([]);
 });
 
@@ -579,7 +669,7 @@ test('a number setting is typed in (in the unit its row shows) and its gauge fol
   await page.mouse.move(box.x + box.width, box.y + box.height / 2);
   await expect(music).toHaveAttribute('data-value', '0');
   // a signed number: the minus opens the field
-  await settingsTab(page, 'judge');
+  await settingsTab(page, 'sync');
   const offset = page.getByTestId('opt-input-offset');
   await offset.focus();
   await page.keyboard.type('-12');

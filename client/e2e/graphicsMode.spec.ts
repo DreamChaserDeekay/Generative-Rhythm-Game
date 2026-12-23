@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { settingsTab } from './songSelect';
+import { openFold, openSettings } from './songSelect';
 
 /**
  * The desktop app's window as the page sees it (desktop/preload.js), played by the test: the full screen
@@ -37,9 +37,8 @@ async function asDesktop(page: Page, start: { mode: string; running: string; rev
 
 async function openFx(page: Page) {
   await page.goto('/');
-  await page.getByTestId('open-settings').click();
-  await expect(page.getByTestId('settings-screen')).toBeVisible();
-  await settingsTab(page, 'fx');
+  await openSettings(page, 'fx');
+  await openFold(page, 'more-fx');
 }
 
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { grgDesktopCalls: string[] }).grgDesktopCalls);
@@ -101,11 +100,11 @@ test('그래픽 호환 모드: a mode the app gave up is said so, with the reaso
 
 test('그래픽 호환 모드: a browser, and a desktop app older than the modes, show no row', async ({ page, context }) => {
   await openFx(page);
-  await expect(page.getByTestId('opt-display-mode')).toBeVisible();
+  await expect(page.getByTestId('opt-stage-fx')).toBeVisible();
   await expect(page.getByTestId('opt-graphics-mode')).toHaveCount(0);
   const older = await context.newPage();
   await asDesktop(older, { mode: 'default', running: 'default' }, false);
   await openFx(older);
-  await expect(older.getByTestId('opt-display-mode')).toBeVisible();
+  await expect(older.getByTestId('opt-stage-fx')).toBeVisible();
   await expect(older.getByTestId('opt-graphics-mode')).toHaveCount(0);
 });

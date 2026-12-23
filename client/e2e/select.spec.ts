@@ -25,6 +25,24 @@ function trackErrors(page: Page): string[] {
 
 const isChartPost = (method: string, url: string) => method === 'POST' && new URL(url).pathname.endsWith('/charts');
 
+/** Serves `songs` with a chart for each of the five tiers (Lv. 3, 8, 12, 16 and 20), as made already. */
+async function serveTiers(page: Page, songs: { id: string }[]) {
+  const timing = { offsetMs: 0, tempoMap: [{ beat: 0, bpm: 120 }], meter: [{ measure: 0, beatsPerMeasure: 4 }] };
+  const levels: Record<string, number> = { EASY: 3, NORMAL: 8, HARD: 12, EXPERT: 16, ELITE: 20 };
+  await page.route((url) => url.pathname === '/api/songs', (route) => route.fulfill({ json: { songs } }));
+  await page.route(
+    (url) => /^\/api\/songs\/[^/]+\/charts$/.test(url.pathname),
+    (route) => {
+      if (route.request().method() !== 'POST') return route.fulfill({ json: { charts: [] } });
+      const body = JSON.parse(route.request().postData() ?? '{}');
+      const songId = new URL(route.request().url()).pathname.split('/')[3];
+      const level = levels[body.difficulty];
+      const meta = { chartId: `c${songId.slice(-4)}${'b'.repeat(14)}${body.difficulty.slice(0, 2).toLowerCase()}`, songId, keyMode: '4K', difficulty: body.difficulty, level, noteCount: 100 * level, durationMs: 60_000, nps: { avg: 5, peak: 9, graph: [1, 2] }, rating: level, generator: { seed: 7, version: 'now' } };
+      return route.fulfill({ json: body.brief ? { meta, cached: true } : { chart: { meta, timing, notes: [], sections: [] }, cached: true } });
+    },
+  );
+}
+
 test('the song list keeps the cursor in view and in focus; Shift+Tab steps back; the rows of the play options keep their arrows', async ({ page }) => {
   const errors = trackErrors(page);
   const songs = fakeSongs(16);
@@ -86,7 +104,7 @@ test('the song list keeps the cursor in view and in focus; Shift+Tab steps back;
   expect(errors).toEqual([]);
 });
 
-test('Space and I open their panel: ↑↓ lines (the tabs above the first row), ←→ values from the chosen one, Q / E tabs, Home / End, Enter presses only a button, Esc gives the focus back to the list', async ({ page }) => {
+test('Space opens the play options: ↑↓ lines (the tabs above the first row), ←→ values from the chosen one, Q / E tabs, Home / End, Enter presses only a button, Esc gives the focus back to the list', async ({ page }) => {
   const errors = trackErrors(page);
   const songs = fakeSongs(8);
   await page.route((url) => url.pathname === '/api/songs', (route) => route.fulfill({ json: { songs } }));
@@ -174,34 +192,101 @@ test('Space and I open their panel: ↑↓ lines (the tabs above the first row),
   await expect(page.getByTestId('play-options')).toHaveCount(0);
   expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.songId)).toBe(songs[0].id);
   await expect(page.locator('.difficulty.folded')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
 
-  // I: the song info with the focus on none of its controls (Enter does not press one); ↓ goes to
-  // its first line (the failed analysis's 다시 분석, then the song offset: the tempo's are off),
-  // ←→ along a line of buttons, and Enter presses one, as the hint then says
+test('I opens the song info, on none of its controls: ←→ the difficulties, Q / E its three pages, ↑↓ their lines (←→ then a value\'s own), Enter plays but on a button, Esc gives the focus back to the list', async ({ page }) => {
+  const errors = trackErrors(page);
+  const songs = fakeSongs(3, 'ready').map((s) => ({ ...s, analyzedAt: 1 }));
+  await serveTiers(page, songs);
+  await page.addInitScript(() => localStorage.setItem('grg.settings.v1', JSON.stringify({ lastKeyMode: '4K', lastDifficulty: 'NORMAL' })));
+  await page.goto('/');
+  await expect(page.getByTestId('chart-level')).toHaveText('8');
+  const hints = page.locator('.hintbar');
+  const enter = page.getByTestId('hint-enter');
+  const info = page.getByTestId('song-info');
+  const tier = info.locator('.tier-chip');
+
   await page.keyboard.press('KeyI');
-  await expect(page.getByTestId('song-info').locator('.select-panel-body')).toBeFocused();
+  await expect(info.locator('.select-panel-body')).toBeFocused();
+  await expect(info.getByRole('tab')).toHaveText(['채보', '기록', '관리']);
+  await expect(info).toHaveAttribute('data-tab', 'chart');
+  await expect(hints).toContainText('난이도');
   await expect(enter).toContainText('플레이');
-  await page.keyboard.press('Enter');
-  await expect(page.getByTestId('song-offset')).toHaveText('0ms');
-  const reanalyze = page.getByTestId('song-info').getByTestId('reanalyze');
-  await page.keyboard.press('ArrowDown');
-  await expect(reanalyze).toBeFocused();
-  await page.keyboard.press('ArrowDown');
-  await expect(page.getByTestId('song-offset-minus5')).toBeFocused();
-  await expect(enter).toContainText('누르기');
+  await expect(tier).toContainText('NORMAL');
   await page.keyboard.press('ArrowRight');
-  await expect(page.getByTestId('song-offset-minus1')).toBeFocused();
+  await expect(tier).toContainText('HARD');
+  await expect(page.getByTestId('chart-notes')).toHaveText('1200');
+  // 채보: what fewer look for is folded; ←→ go on through the difficulties with it open
+  const details = page.getByTestId('chart-details');
+  await expect(info.locator('.skills')).toHaveCount(0);
+  await page.keyboard.press('ArrowDown');
+  await expect(details).toBeFocused();
+  await expect(enter).toContainText('누르기');
   await page.keyboard.press('Enter');
-  await expect(page.getByTestId('song-offset')).toHaveText('-1ms');
-  await page.keyboard.press('End');
-  await expect(page.getByTestId('sync-auto')).toBeFocused();
+  await expect(info.locator('.skills')).toBeVisible();
+  await page.keyboard.press('ArrowLeft');
+  await expect(tier).toContainText('NORMAL');
+  await expect(details).toBeFocused();
+  await expect(info.locator('.skills')).toBeVisible();
+  // ↑ above the first line: the pages' names
+  await page.keyboard.press('ArrowUp');
+  await expect(page.getByTestId('info-tab-chart')).toBeFocused();
+
+  // E: 기록, then 관리, where the song's own offset is a value (←→ 1 ms, Shift 5, a number typed in) and Enter plays still
+  await page.keyboard.press('KeyE');
+  await expect(info).toHaveAttribute('data-tab', 'records');
+  await page.keyboard.press('KeyE');
+  await expect(info).toHaveAttribute('data-tab', 'manage');
+  const offset = page.getByTestId('song-offset');
+  await offset.focus();
+  await expect(hints).toContainText('값');
+  await expect(enter).toContainText('플레이');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect(offset).toHaveAttribute('data-value', '6');
+  await page.keyboard.type('-12');
+  await page.keyboard.press('Enter');
+  await expect(offset).toHaveAttribute('data-value', '-12');
+  await expect(offset).toBeFocused();
+  await expect(page.getByTestId('play-screen')).toHaveCount(0);
+  expect((await stored(page)).songOffsets).toEqual({ [songs[0].id]: -12 });
+  // Home and End: the first and the last line
   await page.keyboard.press('Home');
-  await expect(reanalyze).toBeFocused();
+  await expect(page.getByTestId('edit-chart')).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(page.getByTestId('remove-song')).toBeFocused();
   await expect(page.getByTestId('song-title')).toHaveText('Fake Song 01');
+
   await page.keyboard.press('Escape');
-  await expect(page.getByTestId('song-info')).toHaveCount(0);
+  await expect(info).toHaveCount(0);
   await expect(enter).toContainText('플레이');
   expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.songId)).toBe(songs[0].id);
+  expect(errors).toEqual([]);
+});
+
+test('the filters in two groups, 보기 and 정렬, on the keys they had: 1 and 5 which songs, 2 to 4 down, up and off', async ({ page }) => {
+  const errors = trackErrors(page);
+  const songs = fakeSongs(3);
+  await page.route((url) => url.pathname === '/api/songs', (route) => route.fulfill({ json: { songs } }));
+  await page.addInitScript((id) => localStorage.setItem('grg.settings.v1', JSON.stringify({ lastKeyMode: '4K', favorites: [id] })), songs[1].id);
+  await page.goto('/');
+  await expect(page.getByTestId('song-item')).toHaveCount(3);
+  const names = (group: string) => page.getByRole('group', { name: group, exact: true }).getByRole('button');
+  await expect(names('보기')).toHaveText([/1\s*전체/, /5\s*즐겨찾기/]);
+  await expect(names('정렬')).toHaveText([/2\s*곡명/, /3\s*아티스트명/, /4\s*앨범명/]);
+  await page.keyboard.press('5');
+  await expect(page.getByTestId('song-item')).toHaveCount(1);
+  await expect(page.getByTestId('filter-favorites')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('1');
+  await expect(page.getByTestId('song-item')).toHaveCount(3);
+  const byTitle = page.getByTestId('filter-title');
+  for (const dir of ['desc', 'asc']) {
+    await page.keyboard.press('2');
+    await expect(byTitle).toHaveAttribute('data-dir', dir);
+  }
+  await page.keyboard.press('2');
+  await expect(byTitle).toHaveAttribute('aria-pressed', 'false');
   expect(errors).toEqual([]);
 });
 
@@ -231,7 +316,7 @@ test('generation options that make another chart show beside the rules, named in
   expect(errors).toEqual([]);
 });
 
-test('the song info of a song that plays: I then Enter plays it, and never presses BPM ×2', async ({ page }) => {
+test('the song info of a song that plays: I then Enter plays it, on 관리 too, and changes nothing of the song', async ({ page }) => {
   const errors = trackErrors(page);
   const songs = fakeSongs(3, 'ready').map((s) => ({ ...s, bpm: 128, bpmMin: 128, bpmMax: 128 }));
   const sent: string[] = [];
@@ -253,15 +338,50 @@ test('the song info of a song that plays: I then Enter plays it, and never press
   await expect(page.getByTestId('select-error')).toHaveCount(0);
   await page.keyboard.press('KeyI');
   await expect(page.getByTestId('song-info')).toBeVisible();
+  await expect(page.getByTestId('chart-pending')).toContainText('채보를 만들지 못했습니다');
+  let asked = sent.length;
   await page.keyboard.press('Enter');
   // the play asks for its chart again (and says why it cannot be made); no song setting was sent
-  await expect.poll(() => sent.length).toBe(6);
-  await expect(page.getByTestId('select-error')).toContainText('e2e');
-  // the first line is the tempo's ×2: ↓ goes there, and the hint says what Enter does now
+  await expect.poll(() => sent.length).toBe(asked + 1);
+  await expect(page.getByTestId('song-info-help')).toContainText('e2e');
+  // 관리, where the song is changed: on its first line (the song's offset, there is no chart) Enter plays still, and
+  // no row offers to fix the tempo or the first beat (the generator sets the timing itself)
+  await page.keyboard.press('KeyQ');
+  await expect(page.getByTestId('song-info')).toHaveAttribute('data-tab', 'manage');
   await page.keyboard.press('ArrowDown');
-  await expect(page.getByTestId('song-info').getByRole('button', { name: '×2' })).toBeFocused();
-  await expect(page.getByTestId('hint-enter')).toContainText('누르기');
+  await expect(page.getByTestId('song-offset')).toBeFocused();
+  await expect(page.getByTestId('hint-enter')).toContainText('플레이');
+  asked = sent.length;
+  await page.keyboard.press('Enter');
+  await expect.poll(() => sent.length).toBe(asked + 1);
+  await expect(page.getByTestId('clear-corrections')).toHaveCount(0);
   expect(new Set(sent)).toEqual(new Set(['POST charts']));
+  expect(errors).toEqual([]);
+});
+
+test('a tempo and a first beat corrected in an earlier version are taken back in the song info, the row gone with them', async ({ page }) => {
+  const errors = trackErrors(page);
+  const [song] = fakeSongs(1, 'ready').map((s) => ({ ...s, analyzedAt: 1, bpm: 128, overrides: { bpm: 256, offsetShiftMs: 12 } as Record<string, unknown> }));
+  const sent: unknown[] = [];
+  await serveTiers(page, [song]);
+  await page.route(
+    (url) => url.pathname === `/api/songs/${song.id}`,
+    (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      sent.push(route.request().postDataJSON());
+      song.overrides = {};
+      return route.fulfill({ json: { song } });
+    },
+  );
+  await page.addInitScript(() => localStorage.setItem('grg.settings.v1', JSON.stringify({ lastKeyMode: '4K' })));
+  await page.goto('/');
+  await expect(page.getByTestId('song-title')).toHaveText('Fake Song 01');
+  await songInfo(page, 'manage');
+  const row = page.getByTestId('clear-corrections');
+  await expect(row).toContainText('예전 박자 보정 (BPM 256 · 첫 박 +12ms)');
+  await row.click();
+  await expect.poll(() => sent).toEqual([{ clearBpm: true, offsetShiftMs: 0 }]);
+  await expect(row).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -552,13 +672,16 @@ test('a chart never lands on another song, Enter starts one play, and a new anal
   await expect(page.getByTestId('pause-menu')).toBeVisible();
   await page.keyboard.press('KeyQ');
 
-  // a BPM fix analyses the song again: the chart made on the old analysis is gone, Enter does not
-  // play while the analysis runs, and the new analysis's chart comes by itself
+  // a first beat corrected in an earlier version, taken back, analyses the song again: the chart made on the old
+  // analysis is gone, Enter does not play while the analysis runs, and the new analysis's chart comes by itself
+  expect((await page.request.patch(`/api/songs/${id137}`, { data: { offsetShiftMs: 10 } })).ok()).toBe(true);
+  await expect.poll(async () => ((await (await page.request.get('/api/songs')).json()).songs as { id: string; status: string }[]).find((s) => s.id === id137)?.status, { timeout: 60_000 }).toBe('ready');
+  await page.reload();
   await expect(page.getByTestId('song-title')).toHaveText('Demo Groove 137');
   await expect(level).toBeVisible({ timeout: 30_000 });
   const old = await level.getAttribute('data-chart-id');
-  await songInfo(page);
-  await page.locator('.song-tools').getByRole('button', { name: '×2' }).click();
+  await songInfo(page, 'manage');
+  await page.getByTestId('clear-corrections').click();
   await expect(page.getByTestId('analysis-status')).toBeVisible();
   await expect(level).toHaveCount(0);
   await page.keyboard.press('Enter');
@@ -686,17 +809,17 @@ test('every difficulty shows its level by itself (계산 중 until then), kept a
   await expect(normal.locator('.diff-lamp')).toHaveText('91.20%');
   await expect(normal).toContainText('MAX COMBO 77');
 
-  // F5: another pattern of NORMAL, kept for it; its plate is that chart's (no play yet, the other's best named)
+  // F5: another pattern of NORMAL, kept for it; its plate is that chart's (no play yet; the other's best is in the song info)
   await page.keyboard.press('F5');
   await expect(page.getByTestId('default-pattern')).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => level.getAttribute('data-chart-id')).not.toBe(chartId);
   await expect(normal).toContainText('새 패턴');
   await expect(normal).toContainText('기록 없음');
-  await expect(normal.locator('.other-best')).toContainText('CLEAR');
+  await expect(normal).not.toContainText('CLEAR');
   const patterns = (await stored(page)).patterns as Record<string, number>;
   expect(typeof patterns[`${id}|4K|GRG|NORMAL`]).toBe('number');
   // the song info lists the records by pattern: the default one is chosen again from there
-  await songInfo(page);
+  await songInfo(page, 'records');
   const records = page.getByTestId('record-row');
   await expect(records).toHaveCount(1);
   await expect(records.first()).toContainText('기본');
@@ -973,7 +1096,7 @@ test('a song whose analysis failed says why first, folds the server\'s words, an
   await expect(status.locator('code')).toHaveText('decode failed: unsupported codec');
   await page.getByTestId('reanalyze-failed').click();
   await expect.poll(() => asked).toEqual([`/api/songs/${song.id}/reanalyze`]);
-  await songInfo(page);
+  await songInfo(page, 'manage');
   await expect(page.getByTestId('analysis-failure')).toContainText('음원을 읽지 못했습니다');
   await page.getByTestId('song-info').getByTestId('reanalyze').click();
   await expect.poll(() => asked).toHaveLength(2);
@@ -1057,7 +1180,7 @@ test('the chosen one of many imported charts stays in view, the key modes say wh
   expect(errors).toEqual([]);
 });
 
-test("a chart that found the server down is asked again on the next visit, its plate showing the difficulty's best meanwhile; another chart's lamp is faint on the list, an earlier generator's named", async ({ page }) => {
+test("a chart that found the server down is asked again on the next visit, its plate naming the difficulty's best meanwhile; another chart's lamp is faint on its plate and on the list, an earlier generator's named in the song info", async ({ page }) => {
   const errors = trackErrors(page);
   const songs = fakeSongs(2, 'ready').map((s) => ({ ...s, analyzedAt: 1 }));
   // NORMAL was HARD CLEARed on its default pattern as an earlier generator made it
@@ -1083,10 +1206,10 @@ test("a chart that found the server down is asked again on the next visit, its p
   await page.addInitScript(() => localStorage.setItem('grg.settings.v1', JSON.stringify({ lastKeyMode: '4K', lastDifficulty: 'HARD' })));
   await page.goto('/');
   const normal = page.getByTestId('difficulty-row').getByRole('button').filter({ hasText: 'NORMAL' });
-  // the server is down: the plates say their charts could not be made, NORMAL shows its best all the same
+  // the server is down: the plates say their charts could not be made, NORMAL names its best all the same (its title)
   await expect.poll(() => asked.length).toBe(5);
-  await expect(normal).toContainText('만들지 못함');
-  await expect(normal).toContainText('HARD CLEAR');
+  await expect(normal).toContainText('실패');
+  await expect(normal).toHaveAttribute('title', /HARD CLEAR/);
   await expect(page.getByTestId('select-error')).toHaveCount(0);
 
   // the server is back: the next visit asks again, and the levels come
@@ -1095,18 +1218,24 @@ test("a chart that found the server down is asked again on the next visit, its p
   await expect(page.getByTestId('song-title')).toHaveText('Fake Song 02');
   await page.keyboard.press('ArrowUp');
   await expect(page.getByTestId('song-title')).toHaveText('Fake Song 01');
-  await expect(normal).toContainText('300 노트');
+  await expect(normal.locator('.diff-level')).toHaveText('6');
   // (the tiers are asked for one after another: the last may come after NORMAL shows)
   await expect.poll(() => asked.filter((a) => a.startsWith(songs[0].id)).length).toBe(10);
-  // its chart was never played: no record of its own, the earlier generator's named
-  await expect(normal.locator('.diff-record')).toHaveText('기록 없음');
-  await expect(normal.locator('.other-best')).toContainText('이전 생성기');
-  await expect(normal.locator('.other-best')).toContainText('HARD CLEAR');
-  // on the list the lamp is that other chart's: a faint mark, the level the chart Enter plays
-  const cell = page.locator(`[data-song-id="${songs[0].id}"] .tier-level`).first();
-  await expect(cell).toHaveText('6');
-  await expect(cell).toHaveClass(/lamp-hard/);
-  await expect(cell).toHaveClass(/other/);
+  // its chart was never played: the lamp on its plate is the earlier generator's, faint
+  const lamp = normal.locator('.lamp-text');
+  await expect(lamp).toHaveClass(/lamp-hard/);
+  await expect(lamp).toHaveClass(/other/);
+  // NORMAL chosen, the list shows the same: a faint mark, the level of the chart Enter plays
+  await page.keyboard.press('ArrowLeft');
+  const row = page.locator(`[data-song-id="${songs[0].id}"]`);
+  await expect(row).toHaveClass(/lamp-hard/);
+  await expect(row.locator('.tier-level')).toHaveText('6');
+  await expect(row.locator('.tier-level')).toHaveClass(/other/);
+  // the song info's records of NORMAL name it
+  await songInfo(page, 'records');
+  await expect(page.getByTestId('record-row')).toHaveCount(1);
+  await expect(page.getByTestId('record-row')).toContainText('이전 생성기');
+  await expect(page.getByTestId('record-row')).toContainText('HARD CLEAR');
   expect(errors).toEqual([]);
 });
 
@@ -1235,7 +1364,7 @@ test('a song taken out of the library takes what was kept for it; a chosen chart
   await expect(target).not.toHaveAttribute('data-value', 'auto');
   await page.keyboard.press('Escape');
   await expect(plate).toContainText('목표');
-  await songInfo(page);
+  await songInfo(page, 'records');
   await page.getByTestId('record-row').getByTestId('pick-pattern').click();
   await expect.poll(async () => ((await stored(page)).patterns as Record<string, unknown>)[hd]).toBe(picked);
   await page.keyboard.press('Escape');
@@ -1248,11 +1377,11 @@ test('a song taken out of the library takes what was kept for it; a chosen chart
     errors.push(`unexpected dialog: ${d.message()}`);
     void d.dismiss();
   });
-  await songInfo(page);
+  await songInfo(page, 'manage');
   const remove = page.getByTestId('remove-song');
-  await expect(remove).toHaveText('라이브러리에서 삭제');
+  await expect(remove).toHaveText(/곡 삭제\s*지우기/);
   await remove.click();
-  await expect(remove).toHaveText('한 번 더 누르면 지웁니다');
+  await expect(remove).toHaveText(/한 번 더 누르면 지웁니다/);
   await expect(page.getByTestId('song-info')).toContainText('이 곡의 기록도 함께 지워집니다');
   await expect(page.getByTestId('song-item')).toHaveCount(2);
   await remove.click();
@@ -1296,15 +1425,17 @@ test('an edited chart goes from the song info on a second press (Enter twice, no
   );
   await page.goto('/');
   await expect(page.getByTestId('saved-chart')).toHaveClass(/active/);
-  await songInfo(page);
+  await songInfo(page, 'manage');
   const del = page.getByTestId('delete-saved');
-  await expect(del).toHaveText('이 채보 지우기');
+  const armed = /한 번 더 누르면 지웁니다/;
+  await expect(del).toHaveText(/이 채보 지우기/);
+  await expect(del).not.toHaveText(armed);
   // a first press asks once more; left alone for 3 s it gives way, nothing deleted
   await del.focus();
   await page.keyboard.press('Enter');
-  await expect(del).toHaveText('한 번 더 누르면 지웁니다');
+  await expect(del).toHaveText(armed);
   await expect(page.getByTestId('song-info')).toContainText('이 채보의 기록도 함께 지워집니다');
-  await expect(del).toHaveText('이 채보 지우기', { timeout: 5_000 });
+  await expect(del).not.toHaveText(armed, { timeout: 5_000 });
   expect(deleted).toEqual([]);
   // two presses within the time: the chart and its entry go
   await page.keyboard.press('Enter');
@@ -1314,11 +1445,11 @@ test('an edited chart goes from the song info on a second press (Enter twice, no
   expect(errors).toEqual([]);
 });
 
-test('a first press of 이 채보 지우기 gives way when Tab puts the next key mode’s chart under the focused button', async ({ page }) => {
+test('a first press of 이 채보 지우기 gives way when ←→ puts another chart under the focused button', async ({ page }) => {
   const errors = trackErrors(page);
   const [song] = fakeSongs(1, 'ready');
-  const ids = { '4K': 'c' + '8'.repeat(20), '4K+FX': 'c' + '9'.repeat(20) };
-  const saved = Object.entries(ids).map(([keyMode, chartId]) => ({ chartId, songId: song.id, name: `Edit ${keyMode}`, kind: 'edited', keyMode, difficulty: 'NORMAL', level: 5, noteCount: keyMode === '4K' ? 120 : 140, createdAt: 1 }));
+  const ids = ['c' + '8'.repeat(20), 'c' + '9'.repeat(20)];
+  const saved = ids.map((chartId, i) => ({ chartId, songId: song.id, name: `Edit ${i + 1}`, kind: 'edited', keyMode: '4K', difficulty: 'NORMAL', level: 5, noteCount: 120 + 20 * i, createdAt: 1 + i }));
   const deleted: string[] = [];
   const timing = { offsetMs: 0, tempoMap: [{ beat: 0, bpm: 120 }], meter: [{ measure: 0, beatsPerMeasure: 4 }] };
   await page.route((url) => url.pathname === '/api/songs', (route) => route.fulfill({ json: { songs: [song] } }));
@@ -1341,30 +1472,33 @@ test('a first press of 이 채보 지우기 gives way when Tab puts the next key
   );
   await page.addInitScript(
     (picks) => localStorage.setItem('grg.settings.v1', JSON.stringify({ lastKeyMode: '4K', chartPicks: picks })),
-    { [`${song.id}|4K`]: ids['4K'], [`${song.id}|4K+FX`]: ids['4K+FX'] },
+    { [`${song.id}|4K`]: ids[0] },
   );
   await page.goto('/');
-  const notes = page.getByTestId('chart-notes');
-  // both charts loaded once (the next key mode's comes back from the store, under the same button)
-  await songInfo(page);
-  await expect(notes).toHaveText('120');
-  await page.keyboard.press('Tab');
-  await expect(notes).toHaveText('140');
-  await page.keyboard.press('Shift+Tab');
-  await expect(notes).toHaveText('120');
+  // the chart the page is on, by a file of it
+  const file = page.getByTestId('export-osu');
+  const on = (id: string) => expect(file).toHaveAttribute('href', new RegExp(id));
+  // both charts loaded once (the other comes back from the store, under the same button)
+  await songInfo(page, 'manage');
+  await on(ids[0]);
+  await page.keyboard.press('ArrowRight');
+  await on(ids[1]);
+  await page.keyboard.press('ArrowLeft');
+  await on(ids[0]);
 
   const del = page.getByTestId('delete-saved');
+  const armed = /한 번 더 누르면 지웁니다/;
   await del.focus();
   await page.keyboard.press('Enter');
-  await expect(del).toHaveText('한 번 더 누르면 지웁니다');
-  // Tab: another chart under the focus, so the first press was not for it (said at once, well
+  await expect(del).toHaveText(armed);
+  // →: another chart under the focus, so the first press was not for it (said at once, well
   // before the 3 s a first press waits run out), and the next Enter is a first press again
-  await page.keyboard.press('Tab');
-  await expect(notes).toHaveText('140');
+  await page.keyboard.press('ArrowRight');
+  await on(ids[1]);
   await expect(del).toBeFocused();
-  await expect(del).toHaveText('이 채보 지우기', { timeout: 1000 });
+  await expect(del).not.toHaveText(armed, { timeout: 1000 });
   await page.keyboard.press('Enter');
-  await expect(del).toHaveText('한 번 더 누르면 지웁니다');
+  await expect(del).toHaveText(armed);
   expect(deleted).toEqual([]);
   expect(errors).toEqual([]);
 });

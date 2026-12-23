@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { autoplay, chooseSetting, settingsTab, songInfo, tool } from './songSelect';
+import { autoplay, chooseSetting, openFold, settingsTab, songInfo, tool } from './songSelect';
 
 // Screenshots for the README and docs/TESTING.md, saved to docs/screenshots. Not part of the normal
 // E2E run:  GRG_SCREENSHOTS=1 npx playwright test e2e/screenshots.spec.ts
@@ -360,8 +360,8 @@ test('song select with a generated chart, and the analysis view', async ({ page 
   await page.mouse.move(0, 0);
   await shot(page, '01-song-select');
 
-  await songInfo(page);
-  await page.getByTestId('toggle-analysis').click();
+  await songInfo(page, 'manage');
+  await openFold(page, 'toggle-analysis');
   await expect(page.getByTestId('analysis-view')).toBeVisible();
   await page.getByTestId('analysis-view').evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await page.waitForTimeout(500);
@@ -670,7 +670,7 @@ test('result of a good play: a record beaten, the offset fix', async ({ page }) 
 test('chart editor', async ({ page }) => {
   await settings(page, { lastKeyMode: '8K' });
   await selectShowcase(page, '8K', 'EXPERT');
-  await songInfo(page);
+  await songInfo(page, 'manage');
   await page.getByTestId('edit-chart').click();
   await expect(page.getByTestId('editor-screen')).toBeVisible();
   for (let i = 0; i < 9; i++) await page.keyboard.press('Shift+ArrowUp');
@@ -701,26 +701,26 @@ test('settings and calibration', async ({ page }) => {
   await expect(page.getByTestId('settings-screen')).toBeVisible();
   await page.waitForTimeout(1000);
   await shot(page, '10-settings');
-  // the 기어 tab: a gear in the preview
+  // the 기어·노트 tab: a gear in the preview
   await settingsTab(page, 'gear');
   await chooseSetting(page, 'opt-deck-style', 'piano');
   await page.getByTestId('opt-deck-style').focus();
   await page.waitForTimeout(1500);
   await shot(page, '11-settings-gear');
-  // the 노트 tab: the note and side note rows over the note colours
-  await settingsTab(page, 'notes');
+  // a note on it
   await chooseSetting(page, 'opt-note-style', 'prism');
   await page.getByTestId('opt-note-style').focus();
   await page.waitForTimeout(1500);
   await shot(page, '26-settings-notes');
-  // the note colours: a preset, one lane chosen and its colour on the box, the hue bar and the rows
+  // the note colours, in a fold of the tab: a preset, one lane chosen and its colour on the box, the hue bar and the rows
+  await openFold(page, 'more-colors');
   await chooseSetting(page, 'opt-color-preset', 'hands');
   await page.getByTestId('color-lane-2').focus();
   await page.waitForTimeout(1500);
   await shot(page, '27-settings-colors');
 
   await page.goto('/');
-  await tool(page, 'open-calibration');
+  await tool(page, 'calibration');
   await expect(page.getByTestId('calibration-screen')).toBeVisible();
   // a player tapping a little after each click (as people do), from the beat count: data-beat
   // changes half a beat (250 ms at the screen's 120 BPM) after a click, so the tap goes on the next one
@@ -737,7 +737,7 @@ test('settings and calibration', async ({ page }) => {
 
   // the second step: the display offset set by eye on the gear, moved a few ms and not kept yet
   await page.goto('/');
-  await tool(page, 'open-visual-calibration');
+  await tool(page, 'visual-calibration');
   await expect(page.getByTestId('calibration-screen')).toHaveAttribute('data-step', 'visual');
   await page.waitForTimeout(2500);
   for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');

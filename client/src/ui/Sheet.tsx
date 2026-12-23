@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, type ReactNode } from 'react';
 import { usePadInput } from './shell';
 
 /** A row of a sheet: something to do (Enter), or a value to change (←→). */
@@ -16,6 +16,8 @@ export interface SheetItem {
   disabled?: boolean;
   /** Set apart from the rows above it by a line. */
   apart?: boolean;
+  /** The name of the group of rows it is the first of, over it. */
+  group?: string;
   testId?: string;
 }
 
@@ -112,31 +114,37 @@ export function Sheet({ title, status, items, children, note, anchor = 'center',
         </div>
         <div className="sheet-items" role="menu">
           {items.map((it) => (
-            <button
-              key={it.id}
-              type="button"
-              role="menuitem"
-              className={`menu-item ${it.apart ? 'apart' : ''}`}
-              data-item={it.id}
-              data-testid={it.testId}
-              disabled={it.disabled}
-              // (the keys press it themselves; a click is the pointer's)
-              onClick={(e) => {
-                if (e.detail > 0) it.onPress?.();
-              }}
-            >
-              <span className="menu-label">{it.label}</span>
-              {it.sub && <span className="menu-sub">{it.sub}</span>}
-              {it.value !== undefined ? (
-                <span className="menu-value">
-                  <i aria-hidden="true">‹</i>
-                  <b className="num">{it.value}</b>
-                  <i aria-hidden="true">›</i>
+            <Fragment key={it.id}>
+              {it.group && (
+                <span className="menu-group" role="presentation">
+                  {it.group}
                 </span>
-              ) : (
-                it.cap && !pad && <kbd>{it.cap}</kbd>
               )}
-            </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={`menu-item ${it.apart ? 'apart' : ''}`}
+                data-item={it.id}
+                data-testid={it.testId}
+                disabled={it.disabled}
+                // (the keys press it themselves; a click is the pointer's)
+                onClick={(e) => {
+                  if (e.detail > 0) it.onPress?.();
+                }}
+              >
+                <span className="menu-label">{it.label}</span>
+                {it.sub && <span className="menu-sub">{it.sub}</span>}
+                {it.value !== undefined ? (
+                  <span className="menu-value">
+                    <i aria-hidden="true">‹</i>
+                    <b className="num">{it.value}</b>
+                    <i aria-hidden="true">›</i>
+                  </span>
+                ) : (
+                  it.cap && !pad && <kbd>{it.cap}</kbd>
+                )}
+              </button>
+            </Fragment>
           ))}
         </div>
         {children}

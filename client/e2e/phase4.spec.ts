@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { keysoundBusGain } from './audio';
-import { addFromMenu, autoplay, settingsTab, songInfo } from './songSelect';
+import { addFromMenu, autoplay, bindDevice, songInfo } from './songSelect';
 
 const venvPython = process.platform === 'win32' ? '../server/.venv/Scripts/python.exe' : '../server/.venv/bin/python';
 const python = process.env.GRG_PYTHON ?? (existsSync(venvPython) ? venvPython : 'python');
@@ -92,6 +92,7 @@ test('chart editor: place, remove and save notes, then test-play from the cursor
   const errors = trackErrors(page);
   await addDemoAndPreview(page);
   const generated = Number(await page.getByTestId('chart-notes').textContent());
+  await songInfo(page, 'manage');
   await page.getByTestId('edit-chart').click();
   await expect(page.getByTestId('editor-screen')).toBeVisible();
   expect(await noteCount(page)).toBe(generated);
@@ -149,8 +150,9 @@ test('chart editor: place, remove and save notes, then test-play from the cursor
   await expect(page.getByTestId('saved-chart')).toHaveCount(1);
   await expect(page.getByTestId('saved-chart').first()).toContainText('편집');
   await page.getByTestId('pick-saved').click();
-  await songInfo(page);
+  await songInfo(page, 'chart');
   await expect(page.getByTestId('chart-notes')).toHaveText(String(generated + 1));
+  await songInfo(page, 'manage');
   const osu = await page.request.get(await page.getByTestId('export-osu').getAttribute('href') as string);
   expect(osu.ok()).toBe(true);
   expect(await osu.text()).toContain('[HitObjects]');
@@ -160,6 +162,7 @@ test('chart editor: place, remove and save notes, then test-play from the cursor
 test('the chart editor zooms its timeline with Ctrl+wheel, not the page, and keeps unsaved edits from a reload and a single Esc', async ({ page }) => {
   const errors = trackErrors(page);
   await addDemoAndPreview(page);
+  await songInfo(page, 'manage');
   await page.getByTestId('edit-chart').click();
   await expect(page.getByTestId('editor-screen')).toBeVisible();
   const stats = page.locator('.editor-stats');
@@ -256,8 +259,9 @@ test('import a keysounded BMS folder and autoplay it with its keysounds', async 
   await expect(page.getByTestId('saved-chart').first()).toContainText('원본 5 · 추정');
   await expect(page.getByTestId('saved-chart').first()).toHaveClass(/active/);
   await page.getByTestId('pick-saved').click();
-  await songInfo(page);
+  await songInfo(page, 'chart');
   await expect(page.getByTestId('chart-source')).toContainText('키음 4개');
+  await songInfo(page, 'manage');
   await expect(page.getByTestId('export-bms')).toBeVisible();
   const bms = await page.request.get(await page.getByTestId('export-bms').getAttribute('href') as string);
   expect(await bms.text()).toContain('kick.wav');
@@ -321,7 +325,7 @@ test('a played run keeps its replay, and watching it gives the same result', asy
   // the best play's replay is offered on the chart again
   await page.getByTestId('result-back').click();
   await expect(page.getByTestId('chart-level')).toBeVisible({ timeout: 30_000 });
-  await songInfo(page);
+  await songInfo(page, 'records');
   await expect(page.getByTestId('watch-best')).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -351,8 +355,7 @@ test('a gamepad is bound per lane in the settings and works the menus', async ({
       [button, down],
     );
   await page.goto('/');
-  await page.getByTestId('open-settings').click();
-  await settingsTab(page, 'pad');
+  await bindDevice(page, 'pad');
   await expect(page.getByTestId('gamepad-status')).toContainText('E2E Pad');
   const firstCap = page.getByTestId('gamepad-settings').locator('.pad-cap').first();
   await firstCap.click();
@@ -377,6 +380,7 @@ test('the chart editor names its lanes under the canvas, keeps its menu and hint
     if (!localStorage.getItem('grg.settings.v1')) localStorage.setItem('grg.settings.v1', JSON.stringify({ placement: 'R-RANDOM', gaugeType: 'HARD' }));
   });
   await addDemoAndPreview(page);
+  await songInfo(page, 'manage');
   await page.getByTestId('edit-chart').click();
   await expect(page.getByTestId('editor-screen')).toBeVisible();
   // the top bar names the screen and what it is on; the lanes' keys under them, in order

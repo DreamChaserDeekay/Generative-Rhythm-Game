@@ -98,6 +98,11 @@ export function alongLine(p: PanelLines, at: number, dir: 1 | -1): number {
   return next >= start && next < end ? next : -1;
 }
 
+/** Whether ←→ go anywhere on the line control `at` is on (a choice of more than one, buttons beside each other). */
+export function movesAlong(p: PanelLines, at: number): boolean {
+  return alongLine(p, at, -1) >= 0 || alongLine(p, at, 1) >= 0;
+}
+
 /** The focusable controls of a panel's part, in order (the ‹ › of an option row are the row's). */
 export function panelStops(root: HTMLElement): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [tabindex]')].filter(
@@ -117,6 +122,13 @@ const isChoice = (line: Element) => line.classList.contains('segmented') || line
 export function panelLines(stops: readonly HTMLElement[]): PanelLines {
   const lines = stops.map(lineOf);
   return { lines, chosen: stops.map((el, i) => isChoice(lines[i]) && (el.classList.contains('active') || el.getAttribute('aria-selected') === 'true')) };
+}
+
+/** Whether ←→ are the focused control's own in a panel: its value (an option row, the practice's stretch), or the next one on its line. */
+export function takesArrows(el: Element | null, stops: readonly HTMLElement[]): boolean {
+  if (el?.matches('[role="spinbutton"], [role="switch"], [role="slider"]')) return true;
+  const at = stops.indexOf(el as HTMLElement);
+  return at >= 0 && movesAlong(panelLines(stops), at);
 }
 
 /** Focuses where a panel's first line lands (from an effect: a panel opened, a tab changed). */

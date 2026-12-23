@@ -1,4 +1,4 @@
-// The graphics compatibility modes (설정 → 연출·배경 → 그래픽 호환 모드): other ways for Chromium to draw
+// The graphics compatibility modes (설정 → 화면·연출 → 그래픽 호환 모드): other ways for Chromium to draw
 // the game, for a PC on which the usual one fails. What a player saw (2026-11-16, an RTX 2060 on driver
 // 32.0.16.1714): the whole monitor blinks, the app's GPU process is gone (0x80000003) and the gear with it
 // for a moment, in the same places of a song. What the app wrote down of it (graphics.log) says where: not
