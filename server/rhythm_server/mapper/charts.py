@@ -54,7 +54,8 @@ from .musicality import (
 from .quality_model import score_notes as score_chart_quality
 from .density_prior import DENSITY, TEMPO_EXPONENT
 
-# the request and conversion's form; part of every chart id (a new one makes charts anew)
+# the request and conversion's form; part of every chart id. A tier keeps the chart it has under
+# another one (made_before in api/app.py): a new one is for the charts made from then on
 MAPPER_VERSION = "3"
 ACCELERATION_VERSION = 1
 # a note within this of an analysed onset follows that onset's stem (keysounds)
@@ -189,6 +190,9 @@ def density_tag(mode: str | None = None) -> str:
 
 def settings_tag(cfg: dict[str, Any]) -> str:
     payload = {k: cfg.get(k) for k in CHART_SETTINGS}
+    # a tier is answered with its chart made under other settings (made_before in api/app.py): the
+    # "not made" the song select kept from before it was is asked for again
+    payload["keepsMade"] = 1
     if cfg.get("audioFollow"):
         payload["audioFollow"] = AUDIO_FOLLOW_VERSION
     if cfg.get("accelerate"):
@@ -241,6 +245,13 @@ def conditions_of(key_mode: str, cfg: dict[str, Any]) -> dict[str, Any]:
     descriptors, negativeDescriptors, cfgScale, columnTemperature, mapperId, year). None by default."""
     given = (cfg.get("conditions") or {}).get(f"{len(columns(key_mode))}K") or {}
     return {k: given[k] for k in ("descriptors", "negativeDescriptors", "cfgScale", "columnTemperature", "mapperId", "year") if given.get(k) is not None}
+
+
+def analysis_tag(analysis: dict[str, Any]) -> str:
+    """What a chart id holds of the song's analysis, in short. A chart says it (generator.analysisTag),
+    so that one made under other settings is told from one of another analysis (made_before in api/app.py)."""
+    payload = {"audioHash": analysis.get("audioHash", ""), "analyzer": analysis.get("analyzer"), "overrides": analysis.get("overrides", {})}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:12]
 
 
 def chart_id(analysis: dict[str, Any], key_mode: str, difficulty: str, level: int, seed: int, cfg: dict[str, Any]) -> str:
@@ -820,6 +831,7 @@ def make_chart(
                 "version": gen_version,
                 "model": cfg.get("model", "v32"),
                 "analyzer": f"{analysis['analyzer']['name']}-{analysis['analyzer']['version']}",
+                "analysisTag": analysis_tag(analysis),
                 "seed": seed,
                 # what the client asks for again for a new pattern of the same chart
                 "params": {"difficulty": difficulty, "targetLevel": target_level},

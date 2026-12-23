@@ -296,6 +296,88 @@ def test_the_settings_screen_settings_are_kept_and_make_other_charts(mapped: Tes
     assert (request["hitsounds"], request["lookback"], request["lookahead"], request["parallel"]) == (False, 0.4, 0.2, True)
 
 
+def test_a_made_chart_stays_its_tiers_under_other_settings_and_versions(mapped: TestClient, monkeypatch) -> None:
+    sid = mapped.post("/api/songs/demo", json={"bpm": 128, "bars": 12, "seed": 2}).json()["song"]["id"]
+    url = f"/api/songs/{sid}/charts"
+    tier = {"keyMode": "6K", "difficulty": "EXPERT"}
+
+    def brief(**more) -> dict:
+        return mapped.post(url, json={**tier, "brief": True, **more}).json()["meta"]
+
+    default = mapped.post(url, json=tier).json()["chart"]
+    pattern = mapped.post(url, json={**tier, "newSeed": True}).json()["chart"]  # F5
+    seed = pattern["meta"]["generator"]["seed"]
+    ids = default["meta"]["chartId"], pattern["meta"]["chartId"]
+    for change in ({"holdNoteRatio": 0.15}, {"audioFollow": False}, {"model": "v32-mini"}):
+        assert mapped.put("/api/mapper/settings", json=change).status_code == 200
+        # the song's tier and its pattern have the charts made for them, briefly and whole; nothing is made
+        assert (brief()["chartId"], brief(seed=seed)["chartId"]) == ids and "predicted" not in brief(seed=seed), change
+        again = mapped.post(url, json={**tier, "seed": seed}).json()
+        assert again["cached"] is True and again["chart"] == pattern, change
+    # another version of the generator (an app update) too
+    monkeypatch.setattr(charts, "MAPPER_VERSION", "99")
+    assert (brief()["chartId"], brief(seed=seed)["chartId"]) == ids
+    # what was not made is not: another tier, another key mode, another seed, a level asked for
+    for other in ({"difficulty": "HARD"}, {"keyMode": "4K"}, {"seed": seed ^ 1}, {"seed": seed, "targetLevel": 16}):
+        assert brief(**other)["predicted"] is True, other
+    # a new pattern is made with the settings of now
+    fresh = mapped.post(url, json={**tier, "newSeed": True}).json()
+    made = fresh["chart"]["meta"]["generator"]
+    assert fresh["cached"] is False and made["model"] == "v32-mini" and "-99" in made["version"]
+    # a chart whose file is gone is not the tier's any more
+    mapped.app.state.library.chart_path(ids[1]).unlink()
+    assert brief(seed=seed)["predicted"] is True
+
+
+def test_the_last_chart_made_of_a_pattern_is_the_tiers(mapped: TestClient) -> None:
+    """Charts of one seed made under several settings (before a made one stayed its tier's)."""
+    sid = mapped.post("/api/songs/demo", json={"bpm": 128, "bars": 12, "seed": 2}).json()["song"]["id"]
+    library = mapped.app.state.library
+    req = {"keyMode": "6K", "difficulty": "EXPERT"}
+    first = mapped.post(f"/api/songs/{sid}/charts", json=req).json()["chart"]
+    for k in (1, 2):
+        library.save_chart({**first, "meta": {**first["meta"], "chartId": f"c{k}" + "e" * 19}}, sid)
+    # the one the settings of now make is there: it is the tier's
+    assert mapped.post(f"/api/songs/{sid}/charts", json=req).json()["chart"]["meta"]["chartId"] == first["meta"]["chartId"]
+    mapped.put("/api/mapper/settings", json={"holdNoteRatio": 0.15})
+    assert mapped.post(f"/api/songs/{sid}/charts", json=req).json()["chart"]["meta"]["chartId"] == "c2" + "e" * 19
+    # a broken file is passed over
+    library.chart_path("c2" + "e" * 19).write_text("{not json", encoding="utf-8")
+    assert mapped.post(f"/api/songs/{sid}/charts", json=req).json()["chart"]["meta"]["chartId"] == "c1" + "e" * 19
+
+
+def test_a_song_analysed_again_does_not_keep_the_charts_of_the_analysis_before(mapped: TestClient) -> None:
+    sid = mapped.post("/api/songs/demo", json={"bpm": 128, "bars": 12, "seed": 2}).json()["song"]["id"]
+    library = mapped.app.state.library
+    req = {"keyMode": "6K", "difficulty": "EXPERT"}
+    chart = mapped.post(f"/api/songs/{sid}/charts", json=req).json()["chart"]
+    cid = chart["meta"]["chartId"]
+    mapped.put("/api/mapper/settings", json={"holdNoteRatio": 0.15})
+
+    def shown() -> dict:
+        return mapped.post(f"/api/songs/{sid}/charts", json={**req, "brief": True}).json()["meta"]
+
+    assert shown()["chartId"] == cid
+    # sections of the user's own make other charts, as another analyzer's analysis does
+    sections = [{"startBeat": 0, "label": "intro", "group": "A"}, {"startBeat": 16, "label": "drop", "group": "B"}]
+    assert mapped.patch(f"/api/songs/{sid}", json={"sections": sections}).status_code == 200
+    assert shown()["predicted"] is True
+    mapped.patch(f"/api/songs/{sid}", json={"sections": []})
+    assert shown()["chartId"] == cid
+    analysis = library.load_analysis(sid)
+    path = library.analysis_path(sid)
+    kept = path.read_text(encoding="utf-8")
+    path.write_text(json.dumps({**analysis, "analyzer": {**analysis["analyzer"], "version": "99"}}), encoding="utf-8")
+    assert shown()["predicted"] is True
+    path.write_text(kept, encoding="utf-8")
+    # a chart of before 2026-12-24 does not say its analysis: it is the tier's when made since the last one
+    del chart["meta"]["generator"]["analysisTag"]
+    library.save_chart(chart, sid)
+    assert shown()["chartId"] == cid
+    library.update_song(sid, analyzed_at=time.time() + 60)
+    assert shown()["predicted"] is True
+
+
 def test_fp16_encoder_stand_in_routes_the_encoder_precompute(monkeypatch):
     """worker.encoder_fp32 (fp16 models: the encoder side in fp32) runs only in Mapperatorinator's
     Python; what can be checked here is its plumbing: the stand-in exposes every name osuT5's

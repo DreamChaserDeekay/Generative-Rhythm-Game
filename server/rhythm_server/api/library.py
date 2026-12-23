@@ -643,6 +643,18 @@ class Library:
             if r["key_mode"] in modes and self.chart_path(r["id"]).exists()
         ]  # fmt: skip
 
+    def generated_charts(self, song_id: str, key_mode: str, difficulty: str, seed: int) -> list[tuple[str, float]]:
+        """Mapperatorinator's charts of a tier of the song with that seed, whatever AI settings and
+        version made them (each has its own id): (id, made at), the last one made first. Those of the
+        tiers before 2026-11-19 are other tiers' (their names came back with other levels)."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, system, created_at FROM charts WHERE song_id = ? AND key_mode = ? AND difficulty = ? AND seed = ? AND kind = 'generated'"
+                " AND generator_version LIKE 'mapperatorinator-%' ORDER BY created_at DESC, rowid DESC",
+                (_checked(SONG_ID, song_id), key_mode, difficulty, int(seed)),
+            ).fetchall()
+        return [(r["id"], r["created_at"]) for r in rows if (r["system"] or self._chart_system(r["id"])) == TIERS_SYSTEM]
+
     def retired_charts(self, song_id: str, kinds: tuple[str, ...] = SAVED_CHART_KINDS) -> list[dict[str, Any]]:
         """A song's saved charts of key modes the game no longer has (7K+1S, taken out 2026-11-17),
         counted by key mode: kept on disk, not listed and not playable."""

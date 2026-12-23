@@ -255,6 +255,58 @@ describe('the briefs kept across restarts', () => {
     expect(storedOf(items)?.briefs).toEqual([]);
   });
 
+  it('of made charts outlive a change of the AI settings, on the next run and in this one; what was not made is asked again', async () => {
+    const items = storage();
+    // HARD is not made under the first settings, and by then MASTER is refused
+    const made = new Set(['EXPERT']);
+    const calls: string[] = [];
+    const make = () =>
+      new ChartStore({
+        chart: async (x) => chartOf(x),
+        meta: async (x) => {
+          calls.push(x.difficulty);
+          if (x.difficulty === 'MASTER') throw cannot();
+          return { ...chartOf(x).meta, ...(made.has(x.difficulty) ? {} : { predicted: true, noteCount: 0 }) } as ServerChart['meta'];
+        },
+        saved: async () => {
+          throw down();
+        },
+      });
+    const [expert, hard, master] = ['EXPERT', 'HARD', 'MASTER'].map((difficulty) => spec({ difficulty }));
+    const first = make();
+    first.remember('ai+mapper-3-aaaa');
+    await first.loadBrief(expert);
+    await first.loadBrief(hard);
+    await first.loadBrief(master);
+    expect(storedOf(items)?.briefs).toHaveLength(2);
+
+    // the settings changed while the game runs: the made chart (its brief, the whole of it) stays
+    await first.loadChart(expert);
+    first.remember('ai+mapper-3-bbbb');
+    expect(first.brief(chartKey(expert))).toMatchObject({ noteCount: 120 });
+    expect(first.chart(chartKey(expert))).not.toBeNull();
+    expect(first.brief(chartKey(hard))).toBeNull();
+    expect(first.hasFailed(chartKey(master))).toBe(false);
+    expect(storedOf(items)).toMatchObject({ generator: 'ai+mapper-3-bbbb', briefs: [[chartKey(expert), {}]] });
+
+    // on the next run, under other settings again
+    const next = make();
+    next.remember('ai+mapper-4-cccc');
+    expect(next.brief(chartKey(expert))).toMatchObject({ noteCount: 120 });
+    calls.length = 0;
+    await next.loadBrief(expert);
+    await next.loadBrief(hard);
+    expect(calls).toEqual(['HARD']);
+    // the same settings: what was not made is known as that, too
+    const same = make();
+    same.remember('ai+mapper-4-cccc');
+    expect(same.brief(chartKey(hard))).toMatchObject({ predicted: true });
+    // a generator that is not Mapperatorinator has other charts
+    const other = make();
+    other.remember('0.9.35');
+    expect(other.brief(chartKey(expert))).toBeNull();
+  });
+
   it('are stored once the generator is known, generated charts only; an unreadable store is an empty one', async () => {
     const items = storage();
     const { s } = store();
