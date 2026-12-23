@@ -628,6 +628,59 @@ function drawBlackComposite(src: HTMLCanvasElement): Uint8ClampedArray {
 }
 
 /**
+ * How much a held key lights its lane between the judge line and the next note in it (0-255, mean over the lane),
+ * at the speed of a fast player, for a white and a blue lane of 6K: without a note coming, and with one 110 ms away.
+ */
+export function runHeldBeamProbe(reducedFlash = false): { lane: number; ahead: number | null; lift: number }[] {
+  const mode = keyModes['6K'];
+  const timing = { offsetMs: 0, tempoMap: [{ beat: 0, bpm: 120 }], meter: [{ measure: 0, beatsPerMeasure: 4 }] };
+  const scroll = new ScrollModel({ trackLength: cameraConfig.trackLength, visibleMs: 600, lift: 0, mode: 'time', timing, rate: 1, durationMs: 20_000 });
+  const render = (lane: number, ahead: number | null, down: boolean): Uint8ClampedArray => {
+    const canvas = drawingCanvas();
+    canvas.width = W;
+    canvas.height = H;
+    const tr = new TrackRenderer(canvas, {
+      mode, camera: cameraConfig.presets.SDVX, trackWidth: cameraConfig.trackWidth, trackLength: cameraConfig.trackLength,
+      reducedFlash, still: false, fxQuality: 'high', forcePostFx: true, covers: { sudden: 0, hidden: 0, lift: 0 },
+      skin: BASE_SKIN, barLines: false, keyBeamLength: 1, hitEffectSize: 'normal', sideNotes: 'half', laneColors: laneColorsFor(BASE_SKIN, mode),
+    });
+    tr.resize(W, H);
+    useVfxImages(tr);
+    const notes: SessionNote[] = ahead === null ? [] : [{ index: 0, lane, t: 5000 + ahead, type: 'tap', endT: 5000 + ahead, ticks: [], nextTick: 0, headDone: false, tailDone: false, broken: false }];
+    const frame = {
+      timeMs: 5000, scroll, notes, heldNote: () => null, keyDown: (l: number) => down && l === lane, barTimes: [],
+      fever: { active: false, multiplier: 1, remaining: 0 }, post: { state: null, washColor: [0.22, 0.89, 1] as const, moving: false },
+    };
+    tr.render({ ...frame, keyDown: () => false }, 1000);
+    if (down) tr.keyPress(lane, 1000);
+    for (const t of [1016, 1033, 1050]) tr.render(frame, t);
+    const px = drawBlackComposite(canvas);
+    tr.dispose();
+    return px;
+  };
+  // the middle half of the lane, from a little over the judge line's glow to well short of the note
+  const [y0, y1] = [420, 480];
+  return [2, 1].flatMap((lane) =>
+    [null, 110].map((ahead) => {
+      const [on, off] = [render(lane, ahead, true), render(lane, ahead, false)];
+      let sum = 0;
+      let n = 0;
+      for (let y = y0; y <= y1; y++) {
+        // lane edges on the 1280x720 SDVX track run straight between these two rows
+        const half = 224 + ((y - 333) / (517 - 333)) * (297 - 224);
+        const width = (2 * half) / 6;
+        const x = W / 2 - half + (lane + 0.5) * width;
+        for (let i = Math.round(x - width / 4); i <= x + width / 4; i++) {
+          sum += lumAt(on, i, y) - lumAt(off, i, y);
+          n++;
+        }
+      }
+      return { lane, ahead, lift: Math.round((sum / n) * 10) / 10 };
+    }),
+  );
+}
+
+/**
  * Compare both edges of the same blue note 40/60/90 ms ahead of the line.
  * The idle-key reference takes three impact ages. Stacked inputs use 60 ms after a hit or release.
  */
@@ -769,7 +822,8 @@ export function runSameLaneContrastProbe(keyMode: '4K' | '6K+FX' = '4K', action:
 
 /**
  * Verifies WCAG 2.3.1 10-degree field general flash area (`341x256` & `427x240` sliding windows via integral image)
- * in `reducedFlash: true` mode for both single hits and 4-lane chords across `after = 30/60/100/160ms`.
+ * in `reducedFlash: true` mode for both single hits and 4-lane chords across `after = 30/60/100/160ms`, and for a
+ * 4-lane chord whose keys stay down with nothing else coming, when their beams show whole.
  */
 export function runWcagFlashWindowProbe(): WcagFlashWindowRow[] {
   const mode = keyModes['4K'];
@@ -786,7 +840,7 @@ export function runWcagFlashWindowProbe(): WcagFlashWindowRow[] {
   });
   const barTimes = tempo.barLines(20_000);
 
-  const renderRf = (lanes: number[], after: number): Uint8ClampedArray => {
+  const renderRf = (lanes: number[], after: number, held = false): Uint8ClampedArray => {
     const canvas = drawingCanvas();
     canvas.width = W;
     canvas.height = H;
@@ -814,13 +868,16 @@ export function runWcagFlashWindowProbe(): WcagFlashWindowRow[] {
       scroll,
       notes: [] as SessionNote[],
       heldNote: () => null,
-      keyDown: () => false,
+      keyDown: (l: number) => held && lanes.includes(l),
       barTimes,
       fever: { active: false, multiplier: 1, remaining: 0 },
       post: { state: null, washColor: [0.22, 0.89, 1] as const, moving: false },
     };
-    tr.render(frame, 1000);
-    for (const l of lanes) tr.hitEffect(l, 0x7cf7ff, 1000, 'max100');
+    tr.render({ ...frame, keyDown: () => false }, 1000);
+    for (const l of lanes) {
+      if (held) tr.keyPress(l, 1000);
+      tr.hitEffect(l, 0x7cf7ff, 1000, 'max100', held);
+    }
     for (let t = 1016; t < 1000 + after; t += 16) tr.render(frame, t);
     tr.render(frame, 1000 + after);
     const px = drawBlackComposite(canvas);
@@ -830,12 +887,13 @@ export function runWcagFlashWindowProbe(): WcagFlashWindowRow[] {
 
   const out: WcagFlashWindowRow[] = [];
   const base = renderRf([], 30);
-  for (const [label, lanes] of [
-    ['single rf', [0]],
-    ['chord4 rf', [0, 1, 2, 3]],
+  for (const [label, lanes, held] of [
+    ['single rf', [0], false],
+    ['chord4 rf', [0, 1, 2, 3], false],
+    ['chord4 rf held', [0, 1, 2, 3], true],
   ] as const) {
     for (const after of [30, 60, 100, 160]) {
-      const hit = renderRf([...lanes], after);
+      const hit = renderRf([...lanes], after, held);
       const S = new Int32Array((W + 1) * (H + 1));
       let total = 0;
       for (let y = 0; y < H; y++) {
