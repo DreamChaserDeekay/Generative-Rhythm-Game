@@ -84,7 +84,9 @@ async function record(page: Page): Promise<void> {
           const now = performance.now();
           const lead = ts.contextTime && ts.performanceTime ? render - ts.contextTime * 1000 - (now - ts.performanceTime) : null;
           recorded.sound.push([now, render, ctx.outputLatency * 1000, lead]);
-          const count = (ctx as AudioContext & { playbackStats?: { underrunEvents: number } }).playbackStats?.underrunEvents;
+          // the browser's own count of the times the sound was not ready when the device asked for it (perf.config.ts switches it on; later versions name it otherwise)
+          const told = ctx as AudioContext & { playoutStats?: { fallbackFramesEvents: number }; playbackStats?: { underrunEvents: number } };
+          const count = told.playoutStats?.fallbackFramesEvents ?? told.playbackStats?.underrunEvents;
           if (!recorded.device) {
             initialUnderruns = count;
             recorded.device = { sampleRate: ctx.sampleRate, baseMs: ctx.baseLatency * 1000, underruns: null };

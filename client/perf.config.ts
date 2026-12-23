@@ -43,6 +43,8 @@ export default defineConfig({
         '--ignore-gpu-blocklist',
         ...(process.platform === 'win32' && !switches.some((s) => s.startsWith('--use-angle')) ? ['--use-angle=d3d11'] : []),
         ...switches,
+        // tells how often the sound came too late for the device (play.perf.ts)
+        '--enable-blink-features=AudioContextPlayoutStats',
         // not held to 60 frames a second: how many the PC could draw
         ...(process.env.GRG_PERF_UNCAPPED === '1' ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : []),
       ],
