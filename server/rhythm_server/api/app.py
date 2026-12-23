@@ -582,8 +582,11 @@ def create_app(
             overrides.pop("bpm", None)
         if patch.bpm is not None:
             overrides["bpm"] = patch.bpm
-        if patch.offsetShiftMs is not None:
+        if patch.offsetShiftMs:
             overrides["offsetShiftMs"] = patch.offsetShiftMs
+        elif patch.offsetShiftMs is not None:
+            # back to the beats as analysed: no shift is no correction (a chart of a corrected song is left as the model times it)
+            overrides.pop("offsetShiftMs", None)
         reanalyze = overrides != song["overrides"]
         if reanalyze:
             fields["overrides"] = overrides

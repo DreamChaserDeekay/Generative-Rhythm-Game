@@ -303,6 +303,17 @@ def test_bpm_correction_triggers_reanalysis(client: TestClient) -> None:
     assert r.json()["reanalyzing"] and "bpm" not in r.json()["song"]["overrides"]
 
 
+def test_the_corrections_of_a_song_can_all_be_taken_back(client: TestClient) -> None:
+    song = client.post("/api/songs", files={"file": ("g.wav", wav_bytes(), "audio/wav")}).json()["song"]
+    r = client.patch(f"/api/songs/{song['id']}", json={"bpm": 64.0, "offsetShiftMs": 10})
+    assert r.json()["song"]["overrides"] == {"bpm": 64.0, "offsetShiftMs": 10.0}
+    # both at once, and nothing is left behind: a shift of 0 kept would still count as a correction
+    r = client.patch(f"/api/songs/{song['id']}", json={"clearBpm": True, "offsetShiftMs": 0})
+    assert r.json()["reanalyzing"] and r.json()["song"]["overrides"] == {}
+    # nothing to take back: the song is not analysed again
+    assert not client.patch(f"/api/songs/{song['id']}", json={"clearBpm": True, "offsetShiftMs": 0}).json()["reanalyzing"]
+
+
 def test_demo_song_and_errors(client: TestClient) -> None:
     demo = client.post("/api/songs/demo", json={"bpm": 140, "bars": 16}).json()["song"]
     assert demo["status"] == "ready" and demo["bpm"] is None
