@@ -38,7 +38,7 @@ import {
   type TrackGeometry,
 } from './layout';
 import { FEVER_COLORS, laneLight } from './palette';
-import { haloMaterial } from './lightBlend';
+import { clearShare, clearTo, haloMaterial } from './lightBlend';
 import { cardThrough, drawOnce, programsBuilt, settled, until } from './firstDraw';
 import { FrameWatch, notePart, reportError, type PlayPhase } from './frameWatch';
 import { activeTrail, setActiveTrail, Trail } from './trail';
@@ -265,6 +265,13 @@ const LARGE_HIT = 1.4;
 /** The lane colour mixed into the track under coloured lanes (white keys apart), and under side lanes of their own. */
 const LANE_TINT = 0.07;
 const SIDE_TINT = 0.1;
+/** The lane dividers: white, at this much over whatever the track shows. */
+const DIVIDER_LIGHT = 0.1;
+/** How much of the stage behind shows through the track's floor and through the gear's deck (0: none, 1: all of it). */
+const FLOOR_CLEAR = 0.35;
+const DECK_CLEAR = 0.28;
+/** The floor runs on this far under the deck's top edge, so no light comes through between the two (world units). */
+const FLOOR_UNDER_DECK = 0.03;
 /** The FEVER tint over the track: steady, faint enough to keep the lane colours. */
 const FEVER_TINT = 0.09;
 /** An effect lying on the track is drawn longer along it until it looks at least this tall for its width. */
@@ -1015,6 +1022,10 @@ export class TrackRenderer {
   private readonly farClip = new THREE.Plane(new THREE.Vector3(0, 0, 1), FAR_AWAY);
   private readonly nearClip = new THREE.Plane(new THREE.Vector3(0, 0, -1), FAR_AWAY);
   private readonly clipPlanes = [this.farClip, this.nearClip];
+  /** Ends the floor and all that lies on it where the deck begins (layoutDeck): the deck shows the stage behind it, not them. */
+  private readonly deckClip = new THREE.Plane(new THREE.Vector3(0, 0, -1), FAR_AWAY);
+  private readonly floorClip = [this.deckClip];
+  private readonly floorMaterial = clearTo(new THREE.MeshBasicMaterial({ vertexColors: true, clippingPlanes: this.floorClip }), FLOOR_CLEAR);
   private readonly noteTextures = new Map<NoteMark, THREE.Texture>();
   private readonly noteMaterials = new Map<string, THREE.MeshBasicMaterial>();
   private readonly noteFxUniforms = createNoteShaderUniforms();
@@ -2393,6 +2404,9 @@ export class TrackRenderer {
         const beatPhase = ((this.clockAt.beat % 1) + 1) % 1;
         const beatPulse = frame.post?.beatPulse ?? (moving ? Math.exp(-beatPhase * 4.5) : 0);
         const hasBackdrop = this.backdropPass !== null && this.post.active && postState !== null && stageArena;
+        const flash = postState?.flash ?? 0;
+        this.floorMaterial.blendAlpha = clearShare(FLOOR_CLEAR, flash);
+        (this.deck.material as THREE.MeshBasicMaterial).blendAlpha = clearShare(DECK_CLEAR, flash);
         const feverTier = feverTierOf(frame.fever.active, frame.fever.multiplier);
 
         let holdLeft = 0;
@@ -2920,6 +2934,7 @@ export class TrackRenderer {
         shade.scale.set(lane.width, 1, length + TRACK_TAIL);
         shade.position.set(lane.x, 0.007, (TRACK_TAIL - length) / 2);
         shade.visible = false;
+        (shade.material as THREE.Material).clippingPlanes = this.floorClip;
         const flare = new THREE.Mesh(
           this.flatGeometry,
           new THREE.MeshBasicMaterial({ map: fade, color: this.laneColors[lane.index], transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
@@ -3967,8 +3982,9 @@ export class TrackRenderer {
       c.toArray(colors, i * 3);
     }
     base.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const track = new THREE.Mesh(base, new THREE.MeshBasicMaterial({ vertexColors: true }));
-    track.renderOrder = 0;
+    const track = new THREE.Mesh(base, this.floorMaterial);
+    // (before the stage's own lights: those that run under the track stay behind it by their depth)
+    track.renderOrder = -2;
     this.scene.add(track);
     // the gear's picture laid very faintly over the lanes (deckArt.GEAR_FLOORS), from the far end to the
     // judge line and its last row on from there under the gear: over the floor, under the lanes' tints,
@@ -3986,7 +4002,7 @@ export class TrackRenderer {
       this.floorCanvas = canvas;
       this.floorPainted = '';
       this.paintFloor();
-      const picture = new THREE.Mesh(this.flatGeometry, new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false }));
+      const picture = new THREE.Mesh(this.flatGeometry, new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, clippingPlanes: this.floorClip }));
       picture.scale.set(width, 1, length + TRACK_TAIL);
       picture.position.set(0, 0.003, (TRACK_TAIL - length) / 2);
       picture.renderOrder = 0.5;
@@ -3997,7 +4013,9 @@ export class TrackRenderer {
       const mesh = this.flat(color, opacity, order);
       mesh.scale.set(w, 1, length + TRACK_TAIL);
       mesh.position.set(x, 0.005, (TRACK_TAIL - length) / 2);
-      return mesh.material as THREE.MeshBasicMaterial;
+      const material = mesh.material as THREE.MeshBasicMaterial;
+      material.clippingPlanes = this.floorClip;
+      return material;
     };
     // the lane colour shows faintly under coloured lanes (white ones stay the track's); side lanes
     // laid over the keys have no floor of their own
@@ -4006,10 +4024,9 @@ export class TrackRenderer {
       const tint = lane.kind === 'side' ? SIDE_TINT : lane.kind === 'key' && lane.color === 'white' ? 0 : LANE_TINT;
       if (tint > 0) this.floorTints.push({ lane: lane.index, material: strip(lane.x, lane.width, this.laneColors[lane.index], tint) });
     });
-    const divider = hex(this.skin.colors.divider);
     for (let i = 1; i < floorLanes.length; i++) {
       const sideEdge = floorLanes[i].kind === 'side' || floorLanes[i - 1].kind === 'side';
-      strip(floorLanes[i].x - floorLanes[i].width / 2, sideEdge ? 0.05 : 0.025, divider, 0.9);
+      strip(floorLanes[i].x - floorLanes[i].width / 2, sideEdge ? 0.05 : 0.025, 0xffffff, DIVIDER_LIGHT);
     }
     this.buildRails();
   }
@@ -4137,7 +4154,7 @@ export class TrackRenderer {
     this.scene.add(sweep);
     const reach = side < 0 ? lift * 1.4 : lift * 0.35;
     const shade = this.own(gradientTexture(side < 0 ? [[0, 'rgba(0,0,0,0.42)'], [1, 'rgba(0,0,0,0)']] : [[0, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,0.3)']]));
-    const strip = new THREE.Mesh(this.flatGeometry, new THREE.MeshBasicMaterial({ map: shade, transparent: true, depthWrite: false }));
+    const strip = new THREE.Mesh(this.flatGeometry, new THREE.MeshBasicMaterial({ map: shade, transparent: true, depthWrite: false, clippingPlanes: this.floorClip }));
     strip.scale.set(reach, 1, along);
     strip.position.set(side * (width / 2 - reach / 2), 0.0062, z);
     strip.renderOrder = 1.25;
@@ -4241,10 +4258,10 @@ export class TrackRenderer {
    * The deck under the judge line, its picture painted in layoutDeck. It is drawn after what runs under it (renderOrder) and over it whatever the depth buffer holds:
    * the track's long strips reach behind the camera, and their depth near it can come out nearer
    * than the deck's, a few hundredths over them. Its own depth hides the judge line's halo under it.
-   * Its picture is opaque, so it is written as it is, with no blending.
+   * Its picture is opaque, and the stage behind shows through all of it alike (DECK_CLEAR).
    */
   private buildDeck(): THREE.Mesh {
-    const material = new THREE.MeshBasicMaterial({ fog: false, transparent: true, blending: THREE.NoBlending, depthFunc: THREE.AlwaysDepth });
+    const material = clearTo(new THREE.MeshBasicMaterial({ fog: false, depthFunc: THREE.AlwaysDepth }), DECK_CLEAR);
     const deck = new THREE.Mesh(this.flatGeometry, material);
     deck.renderOrder = 9.05;
     this.scene.add(deck);
@@ -4275,6 +4292,7 @@ export class TrackRenderer {
     this.deck.scale.set(width, 1, depth);
     this.deck.position.set(0, DECK_Y, top + depth / 2);
     this.deckTopZ = top;
+    this.deckClip.constant = top + FLOOR_UNDER_DECK;
     this.planeVersion++;
     // round things on the deck look round, drawn longer along the track where the camera flattens it
     const stretch = deckStretch(Math.round(room / PX), (band) => 0.85 / this.trackAspect(top + STRETCH_TOP * PX + (band * PX) / 2));
@@ -4335,7 +4353,7 @@ export class TrackRenderer {
     const scale = Math.min(DECK_PICTURE, 2048 / (width / PX), 2048 / (d.depth / PX));
     canvas.width = Math.round((width / PX) * scale);
     canvas.height = Math.round((d.depth / PX) * scale);
-    // opaque to its last px (the deck is drawn without blending, see buildDeck)
+    // opaque to its last px (what shows through the deck is its blending's, see clearTo)
     const g = context2d(canvas, { alpha: false });
     g.scale(scale, scale);
     const left = (l: LaneGeom) => (l.x - l.width / 2 + width / 2) / PX;

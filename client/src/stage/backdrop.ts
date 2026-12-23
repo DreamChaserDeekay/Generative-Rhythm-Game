@@ -1,5 +1,5 @@
 import { context2d, paintCanvas, type PaintCanvas } from '../render/paintCanvas';
-import { JACKET_ART, packShots, SHOT_FLOATS } from './jacketArt';
+import { JACKET_ART, packPrint, packShots, PRINT_FLOATS, SHOT_FLOATS, type PrintView } from './jacketArt';
 import { jacketFeatures, jacketMotionRisk, packedPois } from './jacketForm';
 import { filterSat } from './layers';
 import { cssColor, paletteOf, seededPalette, turnHue, type Palette } from './palette';
@@ -271,13 +271,12 @@ void main() {
   p = mat2(cr, sr, -sr, cr) * p;
   p /= 1.0 + 0.5 * uZoom + 0.035 * uPulse;
   // Both sides of a scene change share the same full-screen camera.
-  int sceneB = uCuts[2].w > 0.5 ? 3 : uSceneB;
   vec3 art = vec3(0.0), glow = vec3(0.0);
-  if (sceneB == 1 || sceneB == 3 || (uMix < 0.999 && (uSceneA == 1 || uSceneA == 3))) {
+  if (uSceneB == 1 || uSceneB == 3 || (uMix < 0.999 && (uSceneA == 1 || uSceneA == 3))) {
     art = jacketDirectorView(glow);
   }
   art += glow * 0.5;
-  vec3 c = scene(sceneB, p, uFlow, uVariant, art);
+  vec3 c = scene(uSceneB, p, uFlow, uVariant, art);
   if (uMix < 0.999) c = mix(scene(uSceneA, p, uFlow, uVariantA, art), c, uMix);
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(vec3(l), c, uSat);
@@ -308,7 +307,7 @@ void main() {
   outColor = vec4(max(c, 0.0), 1.0);
 }`;
 
-const UNIFORMS = ['uTex', 'uPois', 'uCuts', 'uLens', 'uColA', 'uColB', 'uColC', 'uAspect', 'uFlow', 'uPulse', 'uGlow', 'uSat', 'uHue', 'uDim', 'uBright', 'uSceneA', 'uSceneB', 'uMix', 'uVariant', 'uVariantA', 'uCenter', 'uRoll', 'uZoom', 'uSeed', 'uFever', 'uBurst', 'uBurstLight', 'uPicTurn'] as const;
+const UNIFORMS = ['uTex', 'uPrint', 'uColA', 'uColB', 'uColC', 'uAspect', 'uFlow', 'uPulse', 'uGlow', 'uSat', 'uHue', 'uDim', 'uBright', 'uSceneA', 'uSceneB', 'uMix', 'uVariant', 'uVariantA', 'uCenter', 'uRoll', 'uZoom', 'uSeed', 'uFever', 'uBurst', 'uBurstLight', 'uPicTurn'] as const;
 type Uniform = (typeof UNIFORMS)[number];
 
 /** How bright the backdrop is for 배경 밝기: nothing at 0, all of it at 1, and more than its share between (a backdrop at a third reads as a third of the jacket's still field did). */
@@ -374,9 +373,8 @@ export class StageBackdrop {
   /** The jacket (or the house picture) as the backdrop reads it (kept: it is handed to the graphics card again after a loss). */
   private readonly picture: PaintCanvas;
   private readonly cuts = new Float32Array(SHOT_FLOATS);
-  private pois = packedPois();
-  private printAngle = 0;
-  private motionRisk = 0;
+  private readonly prints = new Float32Array(PRINT_FLOATS);
+  private readonly print: PrintView;
   private palette: Palette;
   private readonly options: BackdropOptions;
   private flow: number;
@@ -397,6 +395,10 @@ export class StageBackdrop {
 
   constructor(options: BackdropOptions) {
     this.options = options;
+    this.print = {
+      aspect: 16 / 9, roll: 0, pulse: 0, bright: backdropBrightness(options.brightness), pois: packedPois(), angle: 0, risk: 0,
+      reduced: !!options.reducedFlash, still: !!options.still,
+    };
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'bg-stage';
     this.canvas.width = BACKDROP_PX;
@@ -538,10 +540,10 @@ export class StageBackdrop {
       // (the whole picture's colours are turned as it is drawn: uPicTurn. The few of the swatch here, for the song's colours.)
       this.pictureTurn = (((turn % 360) + 360) % 360) / 360;
       turnHue(colors, turn);
-      this.pois = packedPois(colors, SWATCH_PX);
       const features = jacketFeatures(colors, SWATCH_PX);
-      this.printAngle = features.angle;
-      this.motionRisk = jacketMotionRisk(features);
+      this.print.pois = packedPois(colors, SWATCH_PX);
+      this.print.angle = features.angle;
+      this.print.risk = jacketMotionRisk(features);
       this.palette = paletteOf(colors, this.options.seed);
       this.options.onPalette?.(this.palette);
       this.canvas.dataset.picture = name;
@@ -615,26 +617,30 @@ export class StageBackdrop {
     gl.uniform3f(at.uColC, accent[0], accent[1], accent[2]);
     gl.uniform1f(at.uAspect, this.canvas.width / this.canvas.height);
     gl.uniform1f(at.uFlow, this.flow);
-    const still = !!this.options.still, reduced = !!this.options.reducedFlash;
-    packShots(this.cuts, s.shot, still, reduced);
-    gl.uniform4fv(at.uPois, this.pois);
-    gl.uniform4fv(at.uCuts, this.cuts);
-    gl.uniform4f(at.uLens, this.printAngle, reduced ? 1 : 0, still ? 1 : 0, this.motionRisk);
-    gl.uniform1f(at.uPulse, still ? 0 : s.pulse);
+    const print = this.print;
+    const roll = backdropRoll(s.roll, s.spin);
+    print.aspect = this.canvas.width / this.canvas.height;
+    print.roll = roll;
+    print.pulse = print.still ? 0 : s.pulse;
+    packShots(this.cuts, s.shot, print.still, print.reduced);
+    packPrint(this.prints, this.cuts, print);
+    gl.uniform4fv(at.uPrint, this.prints);
+    gl.uniform1f(at.uPulse, print.pulse);
     gl.uniform1f(at.uGlow, s.glow);
     // (the stage's own filter takes the colour down too: the two together come to the look's)
     gl.uniform1f(at.uSat, Math.min(2, this.options.stageFilter === false ? s.sat : s.sat / Math.max(0.05, filterSat(s.sat))));
     gl.uniform1f(at.uHue, (s.hue * Math.PI) / 180);
     gl.uniform1f(at.uDim, Math.min(1, Math.max(0, s.dim)));
-    gl.uniform1f(at.uBright, backdropBrightness(this.options.brightness));
+    gl.uniform1f(at.uBright, print.bright);
     gl.uniform1i(at.uSceneA, BACKDROPS.indexOf(s.backdropFrom));
-    gl.uniform1i(at.uSceneB, BACKDROPS.indexOf(s.backdrop));
+    // (a wide outro shot takes the whole stage)
+    gl.uniform1i(at.uSceneB, this.cuts[11] > 0.5 ? 3 : BACKDROPS.indexOf(s.backdrop));
     gl.uniform1f(at.uMix, s.backdropMix);
     gl.uniform1f(at.uVariant, s.backdropVariant);
     gl.uniform1f(at.uVariantA, s.backdropFromVariant);
     gl.uniform2f(at.uCenter, this.centerX, this.centerY);
     // (it leans a share of the lane's lean, and turns the whole of a spin with it: a turn is whole or it ends askew)
-    gl.uniform1f(at.uRoll, backdropRoll(s.roll, s.spin));
+    gl.uniform1f(at.uRoll, roll);
     gl.uniform1f(at.uZoom, s.zoom);
     gl.uniform1f(at.uSeed, (this.options.seed % 997) / 997);
     gl.uniform1f(at.uFever, s.fever);
