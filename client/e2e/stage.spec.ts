@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { autoplay, chooseSetting, settingsTab } from './songSelect';
+import { autoplay, chooseSetting, settingsRow, settingsTab } from './songSelect';
 import { pickStageSong, serveStageCharts, songAt, stageSong, watchSources, type StageChartOptions } from './stageSong';
 
 // The stage's show over a play (src/stage): the camera, the light over the screen and the backdrop, worked out
@@ -310,7 +310,7 @@ test('the settings have the stage’s rows, kept for the next play', async ({ pa
   await page.getByTestId('open-settings').click();
   await settingsTab(page, 'fx');
   await expect(page.getByTestId('opt-fx-quality')).toHaveAttribute('data-value', 'high');
-  await expect(page.getByTestId('opt-stage-fx')).toHaveAttribute('data-value', 'standard');
+  await expect(await settingsRow(page, 'opt-stage-fx')).toHaveAttribute('data-value', 'standard');
   await chooseSetting(page, 'opt-fx-quality', 'ultra');
   await chooseSetting(page, 'opt-stage-fx', 'high');
   await page.getByTestId('opt-stage-backdrop').focus();

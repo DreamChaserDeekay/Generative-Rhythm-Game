@@ -73,7 +73,8 @@ test('a play whose window is left while it is made ready starts paused', async (
     // (never answered: the preparation waits, and the window is left meanwhile)
   });
   await pickStageSong(page, '4K', 'NORMAL');
-  await autoplay(page);
+  // (by hand: an autoplay goes on without its player)
+  await page.keyboard.press('Enter');
   await expect(page.getByTestId('play-loading')).toContainText('화면 준비 중', { timeout: 60_000 });
   await page.evaluate(() => {
     document.hasFocus = () => false;
@@ -87,7 +88,7 @@ test('a play whose window is left while it is made ready starts paused', async (
   });
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('pause-menu')).toHaveCount(0);
-  await expect.poll(async () => Number((await page.locator('.hud-combo-num').textContent()) || 0), { timeout: 60_000 }).toBeGreaterThan(4);
+  await expect.poll(async () => Number(await page.locator('.play-canvas').getAttribute('data-song-ms')), { timeout: 60_000 }).toBeGreaterThan(0);
 });
 
 test('a play left while it is made ready never starts', async ({ page }) => {
