@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Chart, ChartSection } from '../engine/types';
 import { CAMERA_DEFAULT, StageDirector, type StageSettings } from './director';
 import { restState, sampleShow } from './sample';
+import type { SongSound, SoundOnset } from './sound';
 
 const keys4 = Array.from({ length: 4 }, () => ({ kind: 'key' as const }));
 const section = (label: string, bar0: number, bar1: number, energy: number): ChartSection => ({ label, startBeat: bar0 * 4, endBeat: bar1 * 4, energy });
@@ -19,6 +20,12 @@ function chart(): Pick<Chart, 'notes' | 'timing' | 'sections' | 'meta'> {
 }
 const settings = (over: Partial<StageSettings> = {}): StageSettings => ({ level: 'standard', camera: CAMERA_DEFAULT, reducedFlash: false, still: false, ...over });
 const director = (over: Partial<StageSettings> = {}) => new StageDirector(chart(), keys4, 32_000, settings(over));
+/** The song as it sounds: struck on 1, the half after 2, and 4 of every bar, its verse's second half next to silent. */
+const sound = (): SongSound => ({
+  frameMs: 100,
+  energy: Array.from({ length: 320 }, (_, i) => (i >= 40 && i < 80 ? 0.55 : i < 160 ? 0.8 : 0.9)),
+  onsets: Array.from({ length: 16 }, (_, bar) => [0, 1.5, 3].map((beat): SoundOnset => [2000 * bar + 500 * beat, 0.8, 0.5, 0.2])).flat(),
+});
 /** Just before the drop: the build has the view at its closest. */
 const CLOSE = 15_400;
 
@@ -162,6 +169,52 @@ describe('the director', () => {
     // a new run starts with none of it
     d.reset();
     expect(d.frame(lean, 1000).sat).toBeCloseTo(before.sat, 6);
+  });
+
+  it('goes by the song’s sound once it has it, and by the chart as before should that be none to go by', () => {
+    const d = director();
+    const chartShow = d.show;
+    const glow = (t: number) => sampleShow(d.show, t, restState()).glow;
+    const before = glow(7000);
+    d.setSound(sound());
+    expect(d.structure.heard?.levels).toHaveLength(16);
+    expect(glow(7000)).toBeLessThan(before - 0.1);
+    expect(d.show.hits.some((h) => h.kind === 'pulse' && h.t === 20_750)).toBe(true);
+    // another profile's show goes by it as well
+    d.setVisualProfile('melodic_pop');
+    expect(glow(7000)).toBeLessThan(before - 0.1);
+    d.setVisualProfile('electronic_cyber');
+    d.setSound({ frameMs: 100, energy: [], onsets: [] });
+    expect(d.show).toEqual(chartShow);
+    // an answer that is no sound changes nothing
+    const held = d.show;
+    expect(() => d.setSound({ frameMs: 100, energy: [0.5] } as unknown as SongSound)).toThrow();
+    expect(d.show).toBe(held);
+    expect(d.frame(1000, 0).glow).toBeGreaterThan(0);
+  });
+
+  it('beats harder where a note is hit on one of the show’s beats, from the moment it is hit', () => {
+    const beatAt = 20_750;
+    const pulse = (hit: number | null, over: Partial<StageSettings> = {}, after = 30) => {
+      const d = director(over);
+      d.setSound(sound());
+      d.frame(beatAt, 1000);
+      if (hit !== null) d.onHit(hit, 1000);
+      return d.frame(beatAt + after, 1000 + after).pulse;
+    };
+    const alone = pulse(null);
+    expect(pulse(beatAt)).toBeGreaterThan(1.3 * alone);
+    expect(pulse(beatAt + 40)).toBeCloseTo(pulse(beatAt), 6);
+    // (a note between the beats, 번쩍임 줄이기, and a moment later: the show's own)
+    expect(pulse(beatAt + 250)).toBeCloseTo(alone, 6);
+    expect(pulse(beatAt, { reducedFlash: true })).toBeCloseTo(pulse(null, { reducedFlash: true }), 6);
+    expect(pulse(beatAt, {}, 700)).toBeCloseTo(pulse(null, {}, 700), 6);
+    // a run started over has none of the one before
+    const d = director();
+    d.setSound(sound());
+    d.onHit(beatAt, 1000);
+    d.reset();
+    expect(d.frame(beatAt + 30, 1030).pulse).toBeCloseTo(alone, 6);
   });
 
   it('lifts the light while FEVER lasts', () => {

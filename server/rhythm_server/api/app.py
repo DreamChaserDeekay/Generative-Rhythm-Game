@@ -38,6 +38,7 @@ from ..chart.keysounds import keysound_meta
 from ..chart.sections import edited_analysis
 from ..difficulty.tiers import resolve_tier
 from .sketch import sketch_of
+from .sound import sound_of
 from ..stage_director import get_or_create_stage_script
 from ..synth import make_song
 from .imports import import_package
@@ -661,6 +662,15 @@ def create_app(
                 analysis = edited_analysis(analysis, song["sections"])
             sketches[key] = sketch_of(analysis)
         return sketches[key]
+
+    @app.get("/api/songs/{song_id}/sound")
+    def song_sound(song_id: str) -> dict[str, Any]:
+        """How loud the song is over time and where its sounds start: the stage's direction in a play follows them."""
+        song_or_404(song_id)
+        analysis = library.load_analysis(song_id)
+        if analysis is None:
+            raise HTTPException(409, "아직 분석이 끝나지 않았습니다")
+        return sound_of(analysis)
 
     @app.get("/api/songs/{song_id}/sections")
     def song_sections(song_id: str) -> dict[str, Any]:

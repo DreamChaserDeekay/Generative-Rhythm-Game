@@ -1,3 +1,4 @@
+import { accentsOf, high90, soundsOf, turnBeat, type Accent } from './sound';
 import { notesBetween, PHRASE_BARS, quiet, type Bar, type Scene, type SceneKind, type Structure } from './structure';
 import { VISUAL_PROFILE_SPECS, type VisualProfile } from './visualProfile';
 
@@ -13,6 +14,8 @@ import { VISUAL_PROFILE_SPECS, type VisualProfile } from './visualProfile';
  *   peak's its own;
  * - one slow move through a quiet stretch, never a busy one;
  * - a phrase's head changes one thing, and its last beats wind up for the next;
+ * - the light and the pace go with what is heard (stage/sound.ts): down with the song where it falls away, back on the
+ *   beat it comes back on, and the beat is shown on the sounds that are struck hardest, as hard as they are;
  * - what the notes themselves do is shown: a chord lands harder, a long note draws the view in, a side note
  *   leans the lane as Sound Voltex's lasers do;
  * - nothing that costs a note its reading: the judge line never moves (the camera turns about it), the big
@@ -140,6 +143,10 @@ export interface ShotCue {
   whipDirY: number;
   /** Builds can level out, outros land wide, and chorus cuts alternate travel direction. */
   framing?: 'build' | 'outro' | 'chorusIn' | 'chorusOut';
+  /** A verse's camera steps on with the bars: how much of its move it has made (0..1) by each bar line, the shot's end the last. */
+  steps?: readonly { t: number; at: number }[];
+  /** How much of a bar's step is made at once, off the bar line and by the middle of the bar (0: an even pace .. 1). */
+  surge?: number;
 }
 
 /** A song's own way with the show, from its seed: which backdrop its scenes get, which way it leans first, the order of its drops' hits and its choruses' moves. */
@@ -184,6 +191,12 @@ export interface ShowOptions {
 export const FLASH_GAP_MS = 500;
 /** A beat shorter than this (ms; over 180 BPM) is shown on every other beat: nothing of the show's comes more than three times a second. */
 export const BEAT_MIN_MS = 334;
+/** Nor do the beats taken from the song's own sounds (ms: three a second and no more), and no two of them are closer than this many beats, nor two breaths of a quiet stretch than that. */
+const ACCENT_MIN_MS = 333;
+const ACCENT_BEATS = 0.75;
+const BREATH_BEATS = 1.5;
+/** A beat of the backdrop's within FLASH_GAP_MS of a harder one has no more light than this: it beats and is no flash of its own. */
+export const BETWEEN_BEATS = 0.35;
 /** A build's last bar beats on the half beats too where those are this long at least (ms). */
 const HALF_BEAT_MIN_MS = 160;
 /** The values a track rests at. */
@@ -208,8 +221,43 @@ const LOOKS: Record<SceneKind, Partial<Record<TrackName, number>>> = {
 };
 /** Where a build ends up, from the look it starts with. */
 const BUILD_END: Partial<Record<TrackName, number>> = { zoom: 0.14, pitch: 2.5, sat: 0.35, vignette: 0.6, letterbox: 0.8, lines: 0.8, dim: 0.3, wash: 0, speed: 2.6, glow: 0.15, tremor: 0.5 };
+/** A chorus on the way to the song's climax has this much of what the climax has over a verse: all of it is the climax's alone. */
+const CHORUS_SHARE = 0.6;
+const CHORUS_LOOK = Object.fromEntries(
+  TRACKS.map((track) => {
+    const verse = LOOKS.groove[track] ?? NEUTRAL[track];
+    return [track, verse + CHORUS_SHARE * ((LOOKS.peak[track] ?? NEUTRAL[track]) - verse)];
+  }),
+) as Record<TrackName, number>;
+const lookOf = (scene: Scene): Partial<Record<TrackName, number>> => (scene.climax === false ? CHORUS_LOOK : LOOKS[scene.kind]);
 /** The tracks that are the camera's (a level's `camera` share), and the look's that follow its `light`. */
 const CAMERA_TRACKS: ReadonlySet<TrackName> = new Set(['zoom', 'roll', 'pitch', 'tremor']);
+/** The backdrop's light and colour: these go at once where the song does. */
+const LIGHT_TRACKS: ReadonlySet<TrackName> = new Set(['glow', 'dim', 'sat', 'wash', 'vignette', 'speed']);
+
+/**
+ * How far a scene's light goes with the song (its glow for a whole level's difference, stage/sound.ts), measured from
+ * what the song's bars of its kind have on average: a scene keeps its place among the others, and within it a bar that
+ * falls away is darker and one that has more is brighter.
+ */
+const FOLLOW: Record<SceneKind, number> = { intro: 0.65, calm: 0.65, groove: 0.6, build: 0, peak: 0.9, break: 0.65, outro: 0.4 };
+/** The kinds of scene that are measured together. */
+const MEASURE: Record<SceneKind, number> = { intro: 0, calm: 0, break: 0, outro: 0, groove: 1, peak: 2, build: 3 };
+/** …and its pace (the share of it for a whole level's difference), from this much of the scene's own to that: a tunnel is not to race. */
+const FOLLOW_PACE = 0.9;
+const PACE_LEAST = 0.35;
+const PACE_MOST = 1.15;
+/** A bar this much of a level under its scene's kind begins to lose colour and to go dark; this much further under, it has lost all it does. */
+const FADE_FROM = 0.2;
+const FADE_OVER = 0.5;
+const FADE_DIM = 0.25;
+const FADE_SAT = 0.25;
+/** A bar's light moves only for this much of a change in it (below it the song is as loud as it was). */
+const LIGHT_STEP = 0.045;
+/** A level's change this large from one bar to the next is heard at once: it is shown on the very beat it comes on. */
+const TURN = 0.2;
+/** A bar this much of a level under its kind has no phrase's flash and no sway: there is nothing in the song to go with them. */
+const HUSH = 0.22;
 
 /** How far the lane leans in each kind of scene (degrees, standard level). */
 const LEAN: Partial<Record<SceneKind, number>> = { groove: 2.5, peak: 4.5 };
@@ -265,15 +313,88 @@ function deck<T extends number>(items: readonly T[], random: () => number) {
   };
 }
 
-/** Consecutive chorus/drop labels are often fragments of a single refrain.
- * Start the next backdrop only after an intervening non-peak scene. */
-function sceneBackdrops(s: Structure, theme: Theme): BackdropScene[] {
-  let chorus = 0;
-  return s.scenes.map(({ kind }, i) => {
-    if (kind === 'peak' && s.scenes[i - 1]?.kind !== 'peak') chorus++;
-    if (kind === 'peak' && chorus % 2 === 0 && theme.alternatePeak) return theme.alternatePeak;
-    return theme.backdrops[kind];
+/** What the backdrop shows over a stretch of bars: a scene of the song, or a part of a long chorus. */
+interface View {
+  scene: BackdropScene;
+  bar0: number;
+  bar1: number;
+  peak: boolean;
+}
+
+/** A part of a long chorus is best about this long (ms); so much more or less is as good, and none after the first is shorter than this. */
+const PART_MS = 16_000;
+const PART_LEEWAY_MS = 5_000;
+const PART_MIN_MS = 7_000;
+
+/**
+ * The bars a chorus's backdrop changes on (its first bar always, its end not): the heads of its phrases. The bar the
+ * climax opens on comes before any other, then every eighth bar, and among those the ones where a new section begins
+ * or the song's level turns.
+ */
+function chorusParts(s: Structure, scenes: readonly Scene[]): number[] {
+  const end = scenes[scenes.length - 1].bar1;
+  const levels = s.heard?.levels;
+  const heads: { bar: number; cost: number }[] = [];
+  scenes.forEach((scene, i) => {
+    const opens = scene.climax && !scenes[i - 1]?.climax ? 1 : 0.15;
+    for (let bar = scene.bar0; bar < scene.bar1; bar += PHRASE_BARS) {
+      const turns = levels && bar > 0 ? Math.abs(levels[bar] - levels[bar - 1]) >= TURN / 2 : false;
+      heads.push({ bar, cost: ((bar - scene.bar0) % (2 * PHRASE_BARS) === 0 ? 0 : 0.3) - (bar === scene.bar0 ? opens : 0) - (turns ? 0.15 : 0) });
+    }
   });
+  heads.push({ bar: end, cost: 0 });
+  const best = heads.map((_, i) => (i === 0 ? 0 : Infinity));
+  const from = heads.map(() => 0);
+  for (let i = 1; i < heads.length; i++) {
+    for (let k = 0; k < i; k++) {
+      const ms = s.bars[heads[i].bar - 1].t1 - s.bars[heads[k].bar].t0;
+      if (ms < PART_MIN_MS && k > 0) continue;
+      const off = Math.max(0, Math.abs(ms - PART_MS) - PART_LEEWAY_MS) / PART_LEEWAY_MS;
+      const cost = best[k] + off * off + 0.02 + heads[i].cost;
+      if (cost < best[i]) {
+        best[i] = cost;
+        from[i] = k;
+      }
+    }
+  }
+  const out: number[] = [];
+  for (let i = from[heads.length - 1]; ; i = from[i]) {
+    out.push(heads[i].bar);
+    if (i === 0) return out.reverse();
+  }
+}
+
+/**
+ * The backdrop's pictures over the song. Consecutive chorus and drop labels are often fragments of a single refrain:
+ * they are one chorus, and the next one's picture comes only after a scene that is none. Where the song's profile has
+ * two pictures for its choruses they take turns, from one chorus to the next and within one that is long, and so that
+ * the climax opens on the first of them.
+ */
+function viewsOf(s: Structure, theme: Theme): View[] {
+  const out: View[] = [];
+  const pictures = theme.alternatePeak ? [theme.backdrops.peak, theme.alternatePeak] : [theme.backdrops.peak];
+  let chorus = 0;
+  for (let i = 0; i < s.scenes.length; i++) {
+    const { kind, bar0, bar1 } = s.scenes[i];
+    if (kind !== 'peak') {
+      out.push({ scene: theme.backdrops[kind], bar0, bar1, peak: false });
+      continue;
+    }
+    let last = i;
+    while (s.scenes[last + 1]?.kind === 'peak') last++;
+    const scenes = s.scenes.slice(i, last + 1);
+    const first = chorus++ % pictures.length;
+    const parts = pictures.length > 1 ? chorusParts(s, scenes) : [];
+    if (parts.length > 1) {
+      parts.forEach((bar, k) => out.push({ scene: pictures[(first + k) % pictures.length], bar0: bar, bar1: parts[k + 1] ?? scenes[scenes.length - 1].bar1, peak: true }));
+    } else for (const scene of scenes) out.push({ scene: pictures[first], bar0: scene.bar0, bar1: scene.bar1, peak: true });
+    i = last;
+  }
+  const climax = s.scenes.find((scene) => scene.climax);
+  if (climax && out.find((v) => climax.bar0 < v.bar1)?.scene === pictures[1]) {
+    for (const v of out) if (v.peak) v.scene = v.scene === pictures[0] ? pictures[1] : pictures[0];
+  }
+  return out;
 }
 
 function cutEnd(s: Structure, b: number, bar1: number, fast: boolean): number {
@@ -284,7 +405,7 @@ function cutEnd(s: Structure, b: number, bar1: number, fast: boolean): number {
 /** Cut on actual bar boundaries, including meter and tempo changes. No cover
  * pixels or playback history are needed to reconstruct this timeline. */
 export function planShots(s: Structure, options: ShowOptions, theme = themeOf(options.seed, options.visualProfile),
-  views = sceneBackdrops(s, theme)): ShotCue[] {
+  views: readonly View[] = viewsOf(s, theme)): ShotCue[] {
   const shots: ShotCue[] = [];
   if (options.visualProfile === 'classical') return shots;
   const soft = options.reducedFlash || options.visualProfile === 'jazz_lounge';
@@ -359,13 +480,14 @@ export function planShots(s: Structure, options: ShowOptions, theme = themeOf(op
       const tilt = planar ? (0.6 + random() * 0.4) * Math.min(1, strength) : 0;
       const angle = kind === 'outro' ? 0 : mode === 7 ? 9 + random() * 4 : (1 + random() * 3) * strength;
       const trans = fastCuts ? Math.max(130, Math.min(185, beat * 0.35)) : Math.max(550, Math.min(950, beat * 1.5));
+      const steps = kind === 'groove' && end - b > 1 ? barSteps(s, b, end) : undefined;
       shots.push({
         t0, t1: bars[end - 1].t1, mode, poiFrom: from, poiTo: to, zoomFrom: z0, zoomTo: z1,
         tiltX: sign * 0.36 * tilt, tiltY: (random() < 0.5 ? -0.32 : 0.32) * tilt,
         angleDeg: sign * angle, grade: mode === 7 ? (soft ? 0.3 : 0.65) : 0,
         transMs: soft ? Math.max(450, trans) : trans, whip: fastCuts && !soft,
         whipDirX: Math.cos(direction), whipDirY: Math.sin(direction),
-        framing,
+        framing, steps, surge: steps && (soft ? SURGE_SOFT : SURGE),
       });
       b = end;
     }
@@ -374,23 +496,42 @@ export function planShots(s: Structure, options: ShowOptions, theme = themeOf(op
   return shots;
 }
 
+/** How much of a bar's step a verse's camera makes at once (ShotCue.surge), and how much where cuts and moves are to be soft. */
+const SURGE = 0.62;
+const SURGE_SOFT = 0.3;
+
+/** A verse's camera goes on by a step a bar: as far as any other's, or less where the song has less in it. */
+function barSteps(s: Structure, bar0: number, bar1: number): { t: number; at: number }[] {
+  const share: number[] = [];
+  for (let bar = bar0; bar < bar1; bar++) share.push(0.3 + 0.7 * (s.heard?.levels[bar] ?? 1));
+  const all = share.reduce((sum, x) => sum + x, 0);
+  let made = 0;
+  const steps = share.map((x, i) => {
+    const at = made / all;
+    made += x;
+    return { t: s.bars[bar0 + i].t0, at };
+  });
+  steps.push({ t: s.bars[bar1 - 1].t1, at: 1 });
+  return steps;
+}
+
 /** Open on a close-up, pull back to reveal the print, then reverse on the
  * following cut. Keep one camera rhythm across adjacent analysis segments. */
-function addChorusShots(s: Structure, options: ShowOptions, views: readonly BackdropScene[], shots: ShotCue[]): void {
+function addChorusShots(s: Structure, options: ShowOptions, views: readonly View[], shots: ShotCue[]): void {
   const random = seeded(options.seed ^ 0x43484f52);
   const lens = deck([4, 5, 6, 7, 8] as const, random);
   const subject = deck([0, 1, 2, 3, 4], random);
   const cuts: ShotCue[] = [];
   let next = 0;
-  for (let i = 0; i < s.scenes.length; i++) {
-    const scene = s.scenes[i];
-    if (scene.kind !== 'peak' || views[i] !== 'kaleido') continue;
-    while (s.scenes[i + 1]?.kind === 'peak') i++;
-    const { bar1 } = s.scenes[i];
-    while (next < shots.length && shots[next].t0 < scene.t0) next++;
+  for (let i = 0; i < views.length; i++) {
+    const { peak, scene, bar0 } = views[i];
+    if (!peak || scene !== 'kaleido') continue;
+    while (views[i + 1]?.peak && views[i + 1].scene === scene) i++;
+    const { bar1 } = views[i];
+    while (next < shots.length && shots[next].t0 < s.bars[bar0].t0) next++;
     let prev = shots[next - 1];
     let pull = true;
-    for (let b = scene.bar0; b < bar1;) {
+    for (let b = bar0; b < bar1;) {
       const end = cutEnd(s, b, bar1, true);
       const after = end === bar1 ? shots[next] : undefined;
       const mode = lens(prev?.mode, after?.mode);
@@ -502,6 +643,15 @@ class Plan {
     if (!(a > 0) || !(ms > 0) || !Number.isFinite(t)) return;
     this.hits.push({ t, kind, a, ms, ...extra });
   }
+
+  /** A beat of the backdrop's that those round it make room for (no harder than it, and too close for three a second). */
+  beatAlone(t: number, a: number, ms: number): void {
+    for (let i = this.hits.length - 1; i >= 0; i--) {
+      const h = this.hits[i];
+      if (h.kind === 'pulse' && h.a <= a && Math.abs(h.t - t) < ACCENT_MIN_MS) this.hits.splice(i, 1);
+    }
+    this.hit('pulse', t, a, ms);
+  }
 }
 
 /** How far the busy notes of a bar take the lane's lean down (1: all of it .. 0.45). */
@@ -541,7 +691,7 @@ export function planShow(s: Structure, options: ShowOptions): Show {
     chroma: baseLevel.chroma * profSpec.chromaMul,
   };
   const theme = themeOf(options.seed, profile);
-  const views = sceneBackdrops(s, theme);
+  const views = viewsOf(s, theme);
   const plan = new Plan();
   const cam = level.camera;
   const light = level.light * (options.reducedFlash ? 0.35 : 1);
@@ -552,6 +702,7 @@ export function planShow(s: Structure, options: ShowOptions): Show {
   };
   /** A camera track's value at this level (the look's as they are). */
   const amount = (track: TrackName, v: number) => (CAMERA_TRACKS.has(track) ? v * cam : v);
+  const heard = listen(s);
   let dir: number = theme.dir;
   let backdropVariant = 0;
 
@@ -562,27 +713,34 @@ export function planShow(s: Structure, options: ShowOptions): Show {
     const bar = bars[scene.bar0];
     const barMs = bar.t1 - bar.t0;
     const sceneBars = bars.slice(scene.bar0, scene.bar1);
-    const look = LOOKS[scene.kind];
+    const look = lookOf(scene);
     const drop = scene.kind === 'peak' && before?.kind !== 'peak';
-    // ── the look held: a peak's at once on its first beat, the others' come to over a bar (up: half of one)
+    // ── the look held: a peak's at once on its first beat, the others' come to over a bar (up: half of one), and so
+    // is a chorus's right after the climax
     const up = before ? scene.energy > before.energy : true;
-    const fade = scene.kind === 'peak' ? 0 : index === 0 ? 0 : up ? barMs / 2 : barMs;
+    // (and where the song itself falls away or comes back all at once, so does the light)
+    const sudden = before !== undefined && heard !== null && Math.abs(heard.step(scene.bar0)) >= TURN;
+    const past = scene.climax === false && before?.climax === true;
+    const fade = past ? barMs : scene.kind === 'peak' || index === 0 ? 0 : up ? barMs / 2 : barMs;
+    const opening = heard?.look(scene, scene.bar0);
     for (const track of TRACKS) {
       if (track === 'roll' || track === 'tremor') continue;
       // (a build moves on from the look before it: see below)
       if (scene.kind === 'build' && BUILD_END[track] !== undefined) continue;
-      const v = amount(track, look[track] ?? NEUTRAL[track]);
+      const v = amount(track, opening?.[track as HeardTrack] ?? look[track] ?? NEUTRAL[track]);
       // (the camera comes to a peak's pose over a beat: its hit is the drop's own)
-      plan.to(track, scene.t0, v, scene.kind === 'peak' && CAMERA_TRACKS.has(track) ? beat : fade, 'outCubic');
+      plan.to(track, scene.t0, v, scene.kind === 'peak' && CAMERA_TRACKS.has(track) ? beat : sudden && LIGHT_TRACKS.has(track) ? Math.min(fade, beat) : fade, 'outCubic');
     }
     plan.to('tremor', scene.t0, 0, 0);
     if (scene.kind === 'peak') plan.to('hue', scene.t0, scene.peak !== undefined && scene.peak % 2 === 1 ? -theme.hue : theme.hue, 0);
-    // ── the backdrop: cut to on a rise, faded to on a fall; a peak's differs from the one before
-    const scenery = views[index];
-    if (scene.kind === 'peak') backdropVariant++;
-    const rawFadeMs = index === 0 ? 0 : up ? Math.min(200, beat / 2) : barMs;
-    const fadeMs = index === 0 ? 0 : Math.max(rawFadeMs, profSpec.minFadeMs);
-    plan.backdrops.push({ t: scene.t0, scene: scenery, fadeMs, variant: backdropVariant });
+    // ── the backdrop: cut to on a rise, faded to on a fall; a peak's differs from the one before, and a long
+    // chorus goes on to its next picture with a cut
+    for (const view of views) {
+      if (view.bar0 < scene.bar0 || view.bar0 >= scene.bar1) continue;
+      if (view.peak) backdropVariant++;
+      const rawFadeMs = up || view.bar0 > scene.bar0 ? Math.min(200, beat / 2) : sudden ? 2 * beat : barMs;
+      plan.backdrops.push({ t: bars[view.bar0].t0, scene: view.scene, fadeMs: view.bar0 === 0 ? 0 : Math.max(rawFadeMs, profSpec.minFadeMs), variant: backdropVariant });
+    }
 
     if (scene.kind === 'intro' || scene.kind === 'calm' || scene.kind === 'break' || scene.kind === 'outro') {
       // one slow move through a quiet stretch, and the backdrop's breath on each bar line
@@ -593,7 +751,14 @@ export function planShow(s: Structure, options: ShowOptions): Show {
         if (rest >= beat) plan.to('roll', scene.t0 + barMs, dir * DRIFT_DEG * cam, rest, 'inOut');
         dir = -dir;
       } else plan.to('roll', scene.t0, 0, barMs, 'inOut');
-      for (const b of sceneBars) plan.hit('pulse', b.t0, scene.kind === 'calm' ? 0.4 : 0.3, Math.min(900, (b.t1 - b.t0) * 0.6));
+      if (heard) {
+        follow(plan, bars, heard, scene, beatMs);
+        // (a breath on what is struck here and there, on the bar line where nothing is)
+        for (const { t, strength } of heard.beats(scene.bar0, scene.bar1, after ? beat : 0, BREATH_BEATS * beat)) {
+          const line = sceneBars.some((b) => Math.abs(b.t0 - t) <= 1);
+          if (strength > 0 || line) plan.hit('pulse', t, Math.max(line ? 0.25 : 0, 0.15 + 0.35 * strength), Math.min(900, BREATH_BEATS * beat));
+        }
+      } else for (const b of sceneBars) plan.hit('pulse', b.t0, scene.kind === 'calm' ? 0.4 : 0.3, Math.min(900, (b.t1 - b.t0) * 0.6));
       if (scene.kind === 'intro' && after) {
         // the bars open as the song gets under way, and the view comes down to it
         plan.to('letterbox', Math.max(scene.t0, scene.t1 - 2 * beat), 0, 2 * beat, 'inOut');
@@ -624,10 +789,15 @@ export function planShow(s: Structure, options: ShowOptions): Show {
         const over = track === 'dim' || track === 'glow' ? Math.max(0, span - lastBeat) : span;
         plan.to(track, scene.t0, v, over, track === 'zoom' || track === 'lines' || track === 'tremor' ? 'inCubic' : 'in');
       }
-      // the backdrop's beat doubles toward the end: on the beats, then the half beats of the last bar
+      // the backdrop's beat doubles toward the end: on the beats (the song's own, where it is heard), then the half
+      // beats of the last bar
+      for (const { t, strength } of heard?.beats(scene.bar0, scene.bar1 - 1, 0, ACCENT_BEATS * beat) ?? []) {
+        plan.hit('pulse', t, (0.35 + (0.4 * (t - scene.t0)) / span) * (0.6 + 0.6 * strength), beatMs(t) * 0.5);
+      }
       sceneBars.forEach((b, i) => {
         const lastBar = i === sceneBars.length - 1;
         const share = (i + 1) / sceneBars.length;
+        if (heard && !lastBar) return;
         beatsOfBar(s, b).forEach((t, k) => {
           const ms = beatMs(t);
           if (ms < BEAT_MIN_MS && k % 2 === 1) return;
@@ -645,8 +815,8 @@ export function planShow(s: Structure, options: ShowOptions): Show {
     // ── groove and peak: the beat, the phrases, and a peak's first hit
     const peak = scene.kind === 'peak';
     const lean = (LEAN[scene.kind] ?? 0) * cam;
-    // (later peaks have more: the first is at four fifths, the last at a fifth over)
-    const rise = peak ? (scene.lastPeak && (scene.peak ?? 0) > 0 ? 1.2 : scene.peak === 0 ? 0.85 : 1) : 1;
+    // (later peaks have more: the first is at four fifths, the climax at a fifth over: the last, where the sound does not say)
+    const rise = peak ? (scene.climax ?? (scene.lastPeak && (scene.peak ?? 0) > 0) ? 1.2 : scene.peak === 0 ? 0.85 : 1) : 1;
     if (drop) dropHit(plan, s, scene, theme, { cam, light, rise, level, reducedFlash: options.reducedFlash ?? false, allowShake: profSpec.allowShake, beat });
     else if (peak) {
       // one peak straight into the next: a phrase head's hit, a little more
@@ -657,8 +827,23 @@ export function planShow(s: Structure, options: ShowOptions): Show {
     if (peak) {
       // the colour bursts in and settles
       plan.to('sat', scene.t0, 1.6, 0);
-      plan.to('sat', scene.t0, look.sat ?? 1, 2 * beat, 'out');
+      plan.to('sat', scene.t0, opening?.sat ?? look.sat ?? 1, 2 * beat, 'out');
     }
+    // ── what is heard of it: the light and the pace go with the song, and the beat falls on its strong sounds
+    const returns = heard ? follow(plan, bars, heard, scene, beatMs) : [];
+    for (const t of returns) {
+      plan.hit('pulse', t, peak ? 1.2 : 0.9, beatMs(t) * 0.8);
+      plan.hit('burst', t, peak ? 0.8 : 0.45, 620);
+      if (peak) {
+        plan.hit('flash', t, 0.25 * light, 360, { tone: 1 });
+        plan.hit('punch', t, 0.05 * cam, 480);
+      }
+    }
+    const hushed = (at: number) => heard !== null && heard.over(scene.kind, at) <= -HUSH;
+    // (a phrase's head is always among them, and the next scene's first beat has the room before it)
+    const heads = sceneBars.filter((_, i) => i % PHRASE_BARS === 0).map((b) => b.t0);
+    const beats = heard?.beats(scene.bar0, scene.bar1, after ? ACCENT_BEATS * beat : 0, ACCENT_BEATS * beat, [...heads, ...returns]);
+    if (beats) onSounds(plan, scene, beats, { peak, cam, rise, beatMs });
     const phrases = Math.ceil(sceneBars.length / PHRASE_BARS);
     for (let p = 0; p < phrases; p++) {
       const head = sceneBars[p * PHRASE_BARS];
@@ -672,8 +857,9 @@ export function planShow(s: Structure, options: ShowOptions): Show {
       if (p > 0 || !drop) {
         // a phrase's head: the lean changes with a kick; a peak's also flashes in the song's colour, every other one harder
         plan.hit('kick', head.t0, (peak ? 3.5 : 2) * cam * calm * rise, 380, { dir });
-        plan.hit('pulse', head.t0, 1, headBeat * 0.8);
-        if (peak && p > 0) {
+        const hush = hushed(scene.bar0 + p * PHRASE_BARS);
+        if (!hush) plan.hit('pulse', head.t0, 1, headBeat * 0.8);
+        if (peak && p > 0 && !hush) {
           const strong = p % 2 === 0;
           plan.hit('flash', head.t0, (strong ? 0.3 : 0.2) * light, 340, { tone: 1 });
           plan.hit('burst', head.t0, strong ? 0.8 : 0.5, 560);
@@ -693,6 +879,7 @@ export function planShow(s: Structure, options: ShowOptions): Show {
       phraseBars.forEach((b, i) => {
         const times = beatsOfBar(s, b);
         const still = calmFor(b);
+        const hush = hushed(scene.bar0 + p * PHRASE_BARS + i);
         times.forEach((t, k) => {
           const ms = beatMs(t);
           const strong = k % 2 === 0;
@@ -700,14 +887,16 @@ export function planShow(s: Structure, options: ShowOptions): Show {
           if (ms < BEAT_MIN_MS && !strong) return;
           if (peak) {
             // every beat: the view jumps closer and eases back, the backdrop with it (a peak's first beat has its own hit)
-            if (t !== scene.t0) plan.hit('bump', t, (strong ? 0.06 : 0.04) * cam * rise, Math.min(300, ms * 0.55));
-            plan.hit('pulse', t, strong ? 0.85 : 0.6, ms * 0.6);
+            if (!beats) {
+              if (t !== scene.t0) plan.hit('bump', t, (strong ? 0.06 : 0.04) * cam * rise, Math.min(300, ms * 0.55));
+              plan.hit('pulse', t, strong ? 0.85 : 0.6, ms * 0.6);
+            }
             // a chorus that sways: the lane kicks one way and the other on the off beats
-            if (move === 1 && !strong) plan.hit('kick', t, 2.6 * cam * still * rise, Math.min(340, ms * 0.7), { dir: k % 4 === 1 ? dir : -dir });
+            if (move === 1 && !strong && !hush) plan.hit('kick', t, 2.6 * cam * still * rise, Math.min(340, ms * 0.7), { dir: k % 4 === 1 ? dir : -dir });
           } else {
             // a verse: the bar line, lightly; the backdrop on every beat
-            if (k === 0) plan.hit('bump', t, 0.028 * cam, Math.min(280, ms * 0.5));
-            plan.hit('pulse', t, k === 0 ? 0.6 : 0.35, ms * 0.55);
+            if (k === 0 && !hush) plan.hit('bump', t, 0.028 * cam, Math.min(280, ms * 0.5));
+            if (!beats) plan.hit('pulse', t, k === 0 ? 0.6 : 0.35, ms * 0.55);
           }
         });
         // a phrase's last beats wind up for the next: the view draws in, and lets go on its head
@@ -750,6 +939,7 @@ export function planShow(s: Structure, options: ShowOptions): Show {
   // and nothing is performed to an empty lane: after the last note only the backdrop still breathes with the song
   const over = Number.isFinite(s.lastMs) ? s.lastMs + 1 : Infinity;
   const hits = plan.hits.filter((h) => !dropped.has(h) && (h.t <= over || h.kind === 'pulse')).sort((a, b) => a.t - b.t);
+  spaceBeats(hits.filter((h) => h.kind === 'pulse'));
   for (const track of TRACKS) plan.tracks[track].sort((a, b) => a.t - b.t);
 
   const most = (track: TrackName) => plan.tracks[track].reduce((m, k) => Math.max(m, Math.abs(k.v)), 0);
@@ -763,6 +953,130 @@ export function planShow(s: Structure, options: ShowOptions): Show {
     reachMs: hits.reduce((m, h) => Math.max(m, reachOf(h)), 0),
     held: { roll: most('roll'), zoom: plan.tracks.zoom.reduce((m, k) => Math.max(m, k.v), 0), pitch: plan.tracks.pitch.reduce((m, k) => Math.max(m, k.v), 0) },
   };
+}
+
+/** Of the backdrop's beats (in time order) those too close to a harder one give way to it (BETWEEN_BEATS). */
+function spaceBeats(beats: Hit[]): void {
+  const full = new Set<Hit>();
+  // (a beat of just that length is no closer, whatever its last decimals)
+  const close = (i: number, by: number) => {
+    for (let k = i + by; k >= 0 && k < beats.length && Math.abs(beats[k].t - beats[i].t) < FLASH_GAP_MS - 1; k += by) if (full.has(beats[k])) return true;
+    return false;
+  };
+  const byForce = beats.map((_, i) => i).sort((a, b) => beats[b].a - beats[a].a || a - b);
+  for (const i of byForce) {
+    if (close(i, -1) || close(i, 1)) beats[i].a = Math.min(beats[i].a, BETWEEN_BEATS);
+    else full.add(beats[i]);
+  }
+}
+
+/** The tracks of a scene's look that go with what is heard. */
+type HeardTrack = 'glow' | 'speed' | 'dim' | 'sat';
+const HEARD_TRACKS: readonly HeardTrack[] = ['glow', 'speed', 'dim', 'sat'];
+
+/** A song's own sound as the show asks for it. */
+interface Listening {
+  /** How much louder a bar is than the one before it. */
+  step(bar: number): number;
+  /** How much louder a bar is than the song's bars of that kind of scene are on average. */
+  over(kind: SceneKind, bar: number): number;
+  /** A scene's look as it is in that bar. */
+  look(scene: Scene, bar: number): Record<HeardTrack, number>;
+  /** The beat the song's level turns on, coming into that bar. */
+  turn(bar: number): number;
+  /**
+   * The moments the beat falls on from one bar up to (not with) another, but for the last `clearMs` of them: no two
+   * closer than `gapMs`, `sure` among them, each as strong as it is beside the song's strong sounds (0..1).
+   */
+  beats(bar0: number, bar1: number, clearMs: number, gapMs: number, sure?: readonly number[]): Accent[];
+}
+
+function listen(s: Structure): Listening | null {
+  if (!s.heard) return null;
+  const { sound, levels } = s.heard;
+  const { bars, tempo } = s;
+  const sums = [0, 0, 0, 0], counts = [0, 0, 0, 0];
+  for (const { kind, bar0, bar1 } of s.scenes) {
+    for (let bar = bar0; bar < bar1; bar++) {
+      if (bars[bar].t1 <= s.firstMs || bars[bar].t0 >= s.lastMs) continue;
+      sums[MEASURE[kind]] += levels[bar];
+      counts[MEASURE[kind]]++;
+    }
+  }
+  const usual = sums.map((sum, i) => (counts[i] > 0 ? sum / counts[i] : 0.5));
+  const over = (kind: SceneKind, bar: number) => levels[bar] - usual[MEASURE[kind]];
+  const sounds = soundsOf(sound);
+  const hard = high90(sounds.map((x) => x.strength)) || 1;
+  return {
+    over,
+    step: (bar) => (bar > 0 ? levels[bar] - levels[bar - 1] : 0),
+    look: (scene, bar) => {
+      const more = over(scene.kind, bar);
+      const lost = Math.min(1, Math.max(0, (-more - FADE_FROM) / FADE_OVER));
+      const base = (track: TrackName) => lookOf(scene)[track] ?? NEUTRAL[track];
+      return {
+        glow: Math.min(1, Math.max(0, base('glow') + FOLLOW[scene.kind] * more)),
+        speed: base('speed') * Math.min(PACE_MOST, Math.max(PACE_LEAST, 1 + FOLLOW_PACE * more)),
+        dim: Math.min(1, base('dim') + FADE_DIM * lost),
+        sat: base('sat') * (1 - FADE_SAT * lost),
+      };
+    },
+    turn: (bar) => turnBeat(sound, tempo, bars, bar, levels[bar] > levels[bar - 1]),
+    beats: (bar0, bar1, clearMs, gapMs, sure) => {
+      if (bar1 <= bar0) return [];
+      const gap = Math.max(ACCENT_MIN_MS, gapMs);
+      const t1 = bars[bar1 - 1].t1 - (clearMs > 0 ? Math.max(ACCENT_MIN_MS, clearMs) : 0);
+      return accentsOf(sounds, tempo, bars.slice(bar0, bar1), { t0: bars[bar0].t0, t1, gapMs: gap, sure }).map(({ t, strength }) => ({ t, strength: Math.min(1, strength / hard) }));
+    },
+  };
+}
+
+/**
+ * The scene's light, pace and colour bar by bar as the song goes: eased into where it only grows or eases off, dropped
+ * within a beat where it falls away, and there at once on the beat it comes back on. Those last are handed back: the
+ * moments the song returns in the middle of a scene.
+ */
+function follow(plan: Plan, bars: readonly Bar[], heard: Listening, scene: Scene, beatMs: (t: number) => number): number[] {
+  const returns: number[] = [];
+  const moves: { t: number; ms: number; look: Record<HeardTrack, number> }[] = [];
+  let held = heard.look(scene, scene.bar0);
+  let lowest = heard.over(scene.kind, scene.bar0);
+  for (let bar = scene.bar0 + 1; bar < scene.bar1; bar++) {
+    const step = heard.step(bar);
+    const turns = Math.abs(step) >= TURN;
+    if (!turns && Math.abs(heard.look(scene, bar).glow - held.glow) < LIGHT_STEP) {
+      lowest = Math.min(lowest, heard.over(scene.kind, bar));
+      continue;
+    }
+    const last = moves[moves.length - 1];
+    const t = Math.max(turns ? heard.turn(bar) : bars[bar].t0, (last?.t ?? scene.t0) + 1);
+    // (a turn in the middle of a bar shows as two steps: it goes all the way at once)
+    if (turns && bar + 1 < scene.bar1 && heard.step(bar + 1) * step > 0 && Math.abs(heard.step(bar + 1)) >= TURN / 2) bar++;
+    const over = heard.over(scene.kind, bar);
+    const back = turns && step > 0;
+    if (back && over - lowest >= TURN && over > -HUSH) returns.push(t);
+    lowest = back ? over : Math.min(lowest, over);
+    held = heard.look(scene, bar);
+    moves.push({ t, ms: back ? 0 : turns ? beatMs(t) : (bars[bar].t1 - bars[bar].t0) * (step > 0 ? 0.5 : 1), look: held });
+  }
+  // (the way out of a song has a colour of its own: planShow)
+  const tracks = scene.kind === 'outro' ? HEARD_TRACKS.filter((track) => track !== 'sat') : HEARD_TRACKS;
+  moves.forEach(({ t, ms, look }, i) => {
+    const room = (moves[i + 1]?.t ?? Infinity) - t;
+    for (const track of tracks) plan.to(track, t, look[track], Math.min(ms, room), 'outCubic');
+  });
+  return returns;
+}
+
+/** The beat on the song's own strong sounds: the backdrop's, and in a peak the view's with it, each as hard as its sound. */
+function onSounds(plan: Plan, scene: Scene, beats: readonly Accent[], c: { peak: boolean; cam: number; rise: number; beatMs: (t: number) => number }): void {
+  for (const { t, strength } of beats) {
+    const ms = c.beatMs(t);
+    if (c.peak) {
+      if (t !== scene.t0) plan.hit('bump', t, (0.02 + 0.045 * strength) * c.cam * c.rise, Math.min(300, ms * 0.55));
+      plan.hit('pulse', t, 0.3 + 0.7 * strength, Math.max(260, ms * 0.6));
+    } else plan.hit('pulse', t, 0.2 + 0.5 * strength, Math.max(240, ms * 0.55));
+  }
 }
 
 /** The hits of which only the strongest of a moment is kept. */
@@ -883,13 +1197,13 @@ function ending(plan: Plan, s: Structure, c: { cam: number; light: number }): vo
     plan.hit('bump', t, 0.12 * c.cam, 900);
     plan.hit('flash', t, 0.35 * c.light, 500, { tone: 0 });
     plan.hit('burst', t, 1, 800);
-    plan.hit('pulse', t, 1.2, 900);
+    plan.beatAlone(t, 1.2, 900);
   }
   // the end of a note held past the last one's start by a beat or more (no note begins under it: `t` is the last)
   const beat = Math.max(1, s.tempo.beatToMs(s.tempo.msToBeat(t) + 1) - s.tempo.beatToMs(s.tempo.msToBeat(t)));
   if (s.lastMs - t >= beat - 1) {
     plan.hit('burst', s.lastMs, 0.85, 700);
-    plan.hit('pulse', s.lastMs, 1, 800);
+    plan.beatAlone(s.lastMs, 1, 800);
     plan.hit('bump', s.lastMs, 0.06 * c.cam, 600);
     plan.hit('flash', s.lastMs, 0.2 * c.light, 420, { tone: 1 });
   }

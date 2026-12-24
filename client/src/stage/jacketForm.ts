@@ -6,7 +6,7 @@ export function materialOf(genre: string | null | undefined, profile: VisualProf
   const tag = (genre ?? '').toLowerCase();
   if (/ballad|발라드/.test(tag)) return 'silk';
   if (/city[ -]?pop|시티팝|synth[ -]?(wave|pop)/.test(tag)) return 'windows';
-  if (/\b(rock|metal|punk|metalcore|hardrock|postrock)\b|록|메탈/.test(tag)) return 'metal';
+  if (/\b(rock|metal|punk|metalcore|hardrock|postrock)\b|록|락|메탈/.test(tag)) return 'metal';
   if (/\b(dnb|drum\s*(?:and|&|n|'n')\s*bass|jungle|breakbeat)\b|드럼앤베이스/.test(tag)) return 'breaks';
   if (/trance|트랜스/.test(tag)) return 'facets';
   if (/hardcore|speedcore|gabber|하드코어/.test(tag)) return 'circuit';
@@ -144,6 +144,14 @@ export interface JacketFeatures {
 export function jacketMotionRisk(f: JacketFeatures): number {
   const rise = (v: number) => Math.min(1, Math.max(0, v));
   return rise((f.contrast - 0.72) / 0.24) * rise((f.complexity - 0.34) / 0.50);
+}
+
+/** How pale a cover is all over (0: as light as most covers, or darker .. 1: next to white): light laid on it shows as a flash sooner. */
+export function jacketPale(rgba: Uint8ClampedArray): number {
+  let sum = 0;
+  for (let i = 0; i < rgba.length; i += 4) sum += 0.2126 * rgba[i] + 0.7152 * rgba[i + 1] + 0.0722 * rgba[i + 2];
+  const mean = (4 * sum) / (255 * Math.max(4, rgba.length));
+  return Math.min(1, Math.max(0, (mean - 0.55) / 0.3));
 }
 
 /** Structure tensor of the cover swatch. The sign of the gradient must not depend on image inversion. */

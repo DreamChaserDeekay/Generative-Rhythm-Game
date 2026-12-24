@@ -1,6 +1,6 @@
 import { context2d, paintCanvas, type PaintCanvas } from '../render/paintCanvas';
 import { JACKET_ART, packPrint, packShots, PRINT_FLOATS, SHOT_FLOATS, type PrintView } from './jacketArt';
-import { jacketFeatures, jacketMotionRisk, packedPois } from './jacketForm';
+import { jacketFeatures, jacketMotionRisk, jacketPale, packedPois } from './jacketForm';
 import { filterSat } from './layers';
 import { cssColor, paletteOf, seededPalette, turnHue, type Palette } from './palette';
 import type { StageState } from './sample';
@@ -396,7 +396,7 @@ export class StageBackdrop {
   constructor(options: BackdropOptions) {
     this.options = options;
     this.print = {
-      aspect: 16 / 9, roll: 0, pulse: 0, bright: backdropBrightness(options.brightness), pois: packedPois(), angle: 0, risk: 0,
+      aspect: 16 / 9, roll: 0, pulse: 0, bright: backdropBrightness(options.brightness), pois: packedPois(), angle: 0, risk: 0, pale: 0,
       reduced: !!options.reducedFlash, still: !!options.still,
     };
     this.canvas = document.createElement('canvas');
@@ -544,6 +544,7 @@ export class StageBackdrop {
       this.print.pois = packedPois(colors, SWATCH_PX);
       this.print.angle = features.angle;
       this.print.risk = jacketMotionRisk(features);
+      this.print.pale = jacketPale(colors);
       this.palette = paletteOf(colors, this.options.seed);
       this.options.onPalette?.(this.palette);
       this.canvas.dataset.picture = name;

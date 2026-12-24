@@ -43,6 +43,8 @@ LASER_PATTERNS = ("sweep", "fan", "cross", "pulse")
 SPOTLIGHT_MOODS = ("ambient", "sweep", "converge", "rave")
 VISUAL_PROFILES = ("classical", "jazz_lounge", "melodic_pop", "electronic_cyber")
 
+# Korean tags go with the English ones that mean the same ("펑크" is both funk and punk: it is in none, and the sound
+# tells). The client has the same lists (stage/visualProfile.ts).
 _CLASSICAL_KEYWORDS = (
     "classical",
     "orchestra",
@@ -91,6 +93,12 @@ _JAZZ_KEYWORDS = (
     "재즈",
     "라운지",
     "로파이",
+    "블루스",
+    "소울",
+    "알앤비",
+    "포크",
+    "뉴에이지",
+    "보사노바",
 )
 _ELECTRONIC_KEYWORDS = (
     "electronic",
@@ -127,6 +135,11 @@ _ELECTRONIC_KEYWORDS = (
     "일렉",
     "트랜스",
     "하드코어",
+    "댄스",
+    "하우스",
+    "테크노",
+    "덥스텝",
+    "게임",
 )
 _MELODIC_KEYWORDS = (
     "pop",
@@ -151,7 +164,13 @@ _MELODIC_KEYWORDS = (
     "singer",
     "팝",
     "록",
+    "락",
     "애니",
+    "가요",
+    "트로트",
+    "힙합",
+    "인디",
+    "보컬로이드",
 )
 
 
@@ -663,7 +682,10 @@ def get_or_create_stage_script(
             if tags.genre:
                 song = library.update_song(song_id, genre=tags.genre)
     fallback = build_fallback_stage_script(song, analysis)
-    if not song.get("visualProfile") and hasattr(library, "update_song"):
+    # (a profile kept from before the song's tag was understood gives way to the tag's)
+    kept = song.get("visualProfile")
+    outdated = classify_visual_profile_from_tag(song.get("genre")) not in (None, kept)
+    if (not kept or outdated) and hasattr(library, "update_song"):
         library.update_song(song_id, visual_profile=fallback["visualProfile"])
 
     if not refresh:

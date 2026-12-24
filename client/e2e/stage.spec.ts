@@ -76,6 +76,8 @@ test('the stage puts on a show over the song: the bars of its intro, a flash on 
   await startPlay(page, {});
   const canvas = page.locator('.play-canvas');
   await expect(canvas).toHaveAttribute('data-stage-fx', 'standard');
+  // the show goes with the song's own sound, taken from the server while the play was made ready
+  await expect(canvas).toHaveAttribute('data-stage-sound', 'on');
   // Phase 1: old DOM/SVG .play-stage filter and separate bg-stage canvas are completely gone
   await expect(page.locator('svg.stage-defs')).toHaveCount(0);
   await expect(page.locator('.play-stage')).toHaveCSS('filter', 'none');

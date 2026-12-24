@@ -34,6 +34,10 @@ describe('Genre-adaptive visual profile classification & show direction', () => 
     expect(classifyVisualProfileFromTag('J-Pop / Anime')).toBe('melodic_pop');
     expect(classifyVisualProfileFromTag('UK Hardcore')).toBe('electronic_cyber');
     expect(classifyVisualProfileFromTag('Psytrance / EDM')).toBe('electronic_cyber');
+    expect(['가요', '성인가요', '랩/힙합', '인디/락', '트로트'].map(classifyVisualProfileFromTag)).toEqual(Array(5).fill('melodic_pop'));
+    expect(['댄스', '가요 / 댄스', '하우스', '게임음악'].map(classifyVisualProfileFromTag)).toEqual(Array(4).fill('electronic_cyber'));
+    expect(['알앤비/소울', '포크', '뉴에이지'].map(classifyVisualProfileFromTag)).toEqual(Array(3).fill('jazz_lounge'));
+    expect(['트랩', '펑크'].map(classifyVisualProfileFromTag)).toEqual([null, null]);
     // Word-boundary guard: 'trap' must not match 'rap', 'ghost' must not match 'ost'
     expect(classifyVisualProfileFromTag('Trap')).toBeNull();
     expect(classifyVisualProfileFromTag('Ghost')).toBeNull();

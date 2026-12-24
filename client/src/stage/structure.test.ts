@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChartSection, ChartTiming } from '../engine/types';
+import type { SongSound } from './sound';
 import { lastAtOrBefore, notesBetween, quiet, structureOf, type StageNote } from './structure';
 
 /** 120 BPM in 4/4 from 0: a beat is 500 ms, a bar 2 s. */
@@ -59,6 +60,78 @@ describe('a chart with the analysis’s sections', () => {
     const plain = sections.map((x) => ({ ...x, label: x.label === 'chorus' || x.label === 'pre-chorus' || x.label === 'bridge' ? 'verse' : x.label }));
     const kinds = structureOf({ notes, lanes: keys4, timing, sections: plain, durationMs: 42 * BAR }).scenes.map((x) => x.kind);
     expect(kinds.filter((k) => k === 'peak')).toHaveLength(2);
+  });
+});
+
+describe('a song whose sound is at hand', () => {
+  const sections = [section('intro', 0, 4, 0), section('verse', 4, 12, 0.6), section('pre-chorus', 12, 16, 0.8), section('chorus', 16, 32, 1), section('bridge', 32, 40, 0.3), section('chorus', 40, 48, 1), section('outro', 48, 52, 0.1)];
+  const notes = [...fill(0, 16, 2), ...fill(16, 48, 4), ...fill(48, 52, 1)];
+  /** As loud as `level` says of each bar, among a song's 18 dB. */
+  const sound = (level: (bar: number) => number): SongSound => ({
+    frameMs: 100, onsets: [],
+    energy: Array.from({ length: 52 * 20 }, (_, i) => 0.6 + 0.3 * level(Math.floor(i / 20))),
+  });
+  const within = (bar: number, a: number, b: number) => bar >= a && bar < b;
+  const usual = (bar: number) => (bar < 4 ? 0.1 : bar < 16 ? 0.7 : within(bar, 32, 40) ? 0.3 : bar >= 48 ? 0.2 : 1);
+  const scenes = (level?: (bar: number) => number) => structureOf({ notes, lanes: keys4, timing, sections, durationMs: 52 * BAR, sound: level && sound(level) })
+    .scenes.map((x) => [x.kind, x.bar0, x.bar1]);
+  const plain = [['intro', 0, 4], ['groove', 4, 12], ['build', 12, 16], ['peak', 16, 32], ['break', 32, 38], ['build', 38, 40], ['peak', 40, 48], ['outro', 48, 52]];
+
+  it('has the scenes of its sections where it sounds as they are called', () => {
+    expect(scenes()).toEqual(plain);
+    expect(scenes(usual)).toEqual(plain);
+  });
+
+  it('has a break where a chorus falls silent for a phrase, and none for a bar or two', () => {
+    expect(scenes((bar) => (within(bar, 24, 28) ? 0.05 : usual(bar)))).toEqual([...plain.slice(0, 3), ['peak', 16, 24], ['break', 24, 27], ['build', 27, 28], ['peak', 28, 32], ...plain.slice(4)]);
+    expect(scenes((bar) => (within(bar, 24, 26) ? 0.05 : usual(bar)))).toEqual(plain);
+  });
+
+  it('goes along from the bar the song is back in, in an intro or a break', () => {
+    expect(scenes((bar) => (within(bar, 34, 40) ? 0.9 : usual(bar))).slice(3)).toEqual([['peak', 16, 32], ['break', 32, 34], ['groove', 34, 39], ['build', 39, 40], ...plain.slice(6)]);
+    expect(scenes((bar) => (within(bar, 2, 4) ? 0.8 : usual(bar))).slice(0, 3)).toEqual([['intro', 0, 2], ['groove', 2, 4], ['groove', 4, 12]]);
+  });
+
+  it('has no break where nothing has gone quiet', () => {
+    expect(scenes((bar) => (within(bar, 32, 40) ? 0.95 : usual(bar))).slice(3, 6)).toEqual([['peak', 16, 32], ['groove', 32, 38], ['build', 38, 40]]);
+  });
+
+  it('has not begun while it is silent, whatever its first section is called', () => {
+    const named = [section('chorus', 0, 16, 1), section('verse', 16, 32, 0.6), section('chorus', 32, 52, 1)];
+    const s = structureOf({ notes, lanes: keys4, timing, sections: named, durationMs: 52 * BAR, sound: sound((bar) => (bar < 2 ? 0 : 1)) });
+    expect(s.scenes.slice(0, 2).map((x) => [x.kind, x.bar0, x.bar1])).toEqual([['intro', 0, 2], ['peak', 2, 16]]);
+  });
+
+  it('leaves what leads up to a chorus and what comes after the song as they are, and has every bar in one scene', () => {
+    for (const level of [() => 1, () => 0.5, (bar: number) => (bar % 8 < 4 ? 0 : 1), (bar: number) => ((bar * 7) % 5) / 4]) {
+      const found = scenes(level);
+      expect(found.filter(([kind, bar0]) => kind === 'build' && bar0 === 12)).toEqual([['build', 12, 16]]);
+      expect(found[found.length - 1]).toEqual(['outro', 48, 52]);
+      expect(found[0][1]).toBe(0);
+      for (let i = 1; i < found.length; i++) expect(found[i][1]).toBe(found[i - 1][2]);
+    }
+  });
+
+  it('has its climax where its strongest bars in a row are: the later of two about as loud, all the labels of that chorus', () => {
+    const climax = (level: (bar: number) => number, charted = sections) => structureOf({ notes, lanes: keys4, timing, sections: charted, durationMs: 52 * BAR, sound: sound(level) })
+      .scenes.filter((x) => x.kind === 'peak').map((x) => [x.bar0, x.climax]);
+    expect(climax(usual)).toEqual([[16, false], [40, true]]);
+    expect(climax((bar) => (within(bar, 40, 48) ? 0.98 : usual(bar)))).toEqual([[16, false], [40, true]]);
+    expect(climax((bar) => (within(bar, 40, 48) ? 0.8 : usual(bar)))).toEqual([[16, true], [40, false]]);
+    // (its quiet bars take nothing from the strong ones: by its mean the first would be the softer)
+    expect(climax((bar) => (within(bar, 16, 22) && bar % 2 ? 0.3 : within(bar, 40, 48) ? 0.9 : usual(bar)))).toEqual([[16, true], [40, false]]);
+    const labels = [...sections.slice(0, 5), section('chorus', 40, 44, 1), section('drop', 44, 48, 1), sections[6]];
+    expect(climax(usual, labels)).toEqual([[16, false], [40, true], [44, true]]);
+    expect(climax((bar) => (within(bar, 40, 44) ? 0.7 : usual(bar)), labels)).toEqual([[16, true], [40, false], [44, false]]);
+    // a song of one chorus has nothing for it to stand out from, and a chart alone does not tell
+    expect(climax(usual, [...sections.slice(0, 4), section('verse', 32, 48, 0.6), sections[6]])).toEqual([[16, undefined]]);
+    expect(structureOf({ notes, lanes: keys4, timing, sections, durationMs: 52 * BAR }).scenes.some((x) => 'climax' in x)).toBe(false);
+  });
+
+  it('goes by its chart alone where the sound says nothing', () => {
+    const s = structureOf({ notes, lanes: keys4, timing, sections, durationMs: 52 * BAR, sound: { frameMs: 100, energy: [], onsets: [] } });
+    expect(s.heard).toBeUndefined();
+    expect(s.scenes.map((x) => [x.kind, x.bar0, x.bar1])).toEqual(plain);
   });
 });
 

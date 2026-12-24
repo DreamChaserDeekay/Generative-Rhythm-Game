@@ -1,11 +1,14 @@
 import { TempoMap } from '../engine/tempo';
 import type { ChartSection, ChartTiming } from '../engine/types';
+import { barLevels, meanLevel, type Heard, type SongSound } from './sound';
 
 /**
  * What a song is made of, as the stage's direction reads it (stage/show.ts): its bars, and its scenes, the
  * stretches that are shown one way each. Read off the chart alone: the sections the analysis found where the
  * chart has them (a generated chart), else the shape of the notes themselves (an imported chart has no
- * sections: its busy and its sparse stretches stand for the song's loud and quiet ones).
+ * sections: its busy and its sparse stretches stand for the song's loud and quiet ones). Where the song's own sound
+ * is at hand (stage/sound.ts), a stretch that is not what it is called is taken for what is heard: a chorus that falls
+ * silent for a phrase is a break, a quiet stretch the beat has come back in is the song going along.
  *
  *   intro   before the song is under way: wide, dim, still
  *   calm    a quiet stretch of the song proper
@@ -49,6 +52,8 @@ export interface Scene {
   /** A peak's place among the peaks (0 the first), and whether it is the last. */
   peak?: number;
   lastPeak?: boolean;
+  /** Whether a peak is the song's climax, not a chorus on the way to it: only where its sound tells which is. */
+  climax?: boolean;
 }
 
 /** Notes begun at one moment (within CHORD_MS of each other): a chord when more than one. */
@@ -82,6 +87,8 @@ export interface Structure {
   durationMs: number;
   /** Whether the scenes are the analysis's sections (else read off the notes). */
   fromSections: boolean;
+  /** The song as it sounds, bar by bar: only where its analysis is at hand. */
+  heard?: Heard;
 }
 
 export interface StructureInput {
@@ -91,6 +98,8 @@ export interface StructureInput {
   timing: ChartTiming;
   sections?: readonly ChartSection[];
   durationMs: number;
+  /** What is really heard of the song, where its analysis is at hand. */
+  sound?: SongSound;
 }
 
 /** Notes this close together are one moment (ms). */
@@ -109,6 +118,16 @@ const NOTES_PEAK = 0.8;
 const NOTES_QUIET = 0.42;
 /** …and only where the chart's busy and quiet blocks differ this much (busiest over the middle one). */
 const NOTES_CONTRAST = 1.22;
+/** A bar with less of the song's loudest than this has fallen away (stage/sound.ts levels), and stays so until one has this much. */
+const LULL_FROM = 0.3;
+const LULL_TO = 0.45;
+/** A quiet stretch is the song going along again from a bar with this much, that much over what was heard of it before… */
+const BACK_FROM = 0.6;
+const BACK_OVER = 0.3;
+/** …for a phrase, or for this many bars where the song goes straight on from them. */
+const BACK_BARS = 2;
+/** Levels within this of each other sound the same: a break no softer than what is on either side of it is none to the ear. */
+const SAME_WITHIN = 0.15;
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
@@ -319,6 +338,89 @@ function fromNotes(bars: readonly Bar[]): Stretch[] {
 }
 
 /**
+ * The runs of bars, of a phrase or more, in which next to nothing is heard of the song. A stretch that begins clearly
+ * louder than the run before it is no part of it, soft as it may still be (a verse after a silent opening).
+ */
+function lullsOf(named: readonly Stretch[], levels: readonly number[]): [number, number][] {
+  const starts = new Set(named.map((s) => s.bar0));
+  const out: [number, number][] = [];
+  for (let bar = 0; bar < levels.length; bar++) {
+    if (levels[bar] >= LULL_FROM) continue;
+    const louder = (at: number) => starts.has(at)
+      && meanLevel(levels, at, Math.min(levels.length, at + PHRASE_BARS)) >= meanLevel(levels, bar, at) + SAME_WITHIN;
+    let to = bar + 1;
+    while (to < levels.length && levels[to] < LULL_TO && !louder(to)) to++;
+    if (to - bar >= PHRASE_BARS) out.push([bar, to]);
+    bar = to - 1;
+  }
+  return out;
+}
+
+const plays = (kind: SceneKind | undefined) => kind === 'groove' || kind === 'peak';
+
+/**
+ * The stretches as they sound (a section is cut where its melody changes, which is not always where the drums drop out
+ * or come in):
+ * - a verse or a chorus is a break where next to nothing is heard of it for a phrase or more;
+ * - a quiet stretch is a verse from where the song is back in full, and all of it where nothing has gone quiet at all.
+ */
+function byEar(named: readonly Stretch[], levels: readonly number[]): Stretch[] {
+  const lulls = lullsOf(named, levels);
+  const out: Stretch[] = [];
+  const add = (kind: SceneKind, bar0: number, bar1: number, energy: number) => {
+    const before = out[out.length - 1];
+    if (bar1 <= bar0) return;
+    // (two breaks in a row are one, and a bar left over beside a break goes on with what came before it)
+    if (before && ((kind === 'break' && before.kind === 'break') || (kind === 'groove' && plays(before.kind) && bar1 - bar0 < BACK_BARS))) {
+      if (kind === 'break') before.energy = (before.energy * (before.bar1 - before.bar0) + energy * (bar1 - bar0)) / (bar1 - before.bar0);
+      before.bar1 = bar1;
+    } else out.push({ kind, bar0, bar1, energy });
+  };
+  /** A stretch of the song going along, without its lulls. */
+  const playing = (kind: SceneKind, bar0: number, bar1: number, energy: number) => {
+    let from = bar0;
+    for (const [a, b] of lulls) {
+      const [lull0, lull1] = [Math.max(a, bar0), Math.min(b, bar1)];
+      if (lull1 <= lull0) continue;
+      add(kind, from, lull0, energy);
+      add('break', lull0, lull1, Math.min(energy, meanLevel(levels, lull0, lull1)));
+      from = lull1;
+    }
+    add(kind, from, bar1, energy);
+  };
+  named.forEach((s, i) => {
+    if (s.kind === 'outro' || s.kind === 'build') return add(s.kind, s.bar0, s.bar1, s.energy);
+    const [before, after] = [named[i - 1], named[i + 1]];
+    if (plays(s.kind)) {
+      // (a song that opens on silence has not begun: however short that is, it is not a chorus's first beat)
+      let bar0 = s.bar0;
+      if (i === 0) while (bar0 < s.bar1 && levels[bar0] < LULL_FROM) bar0++;
+      if (bar0 >= s.bar1) bar0 = s.bar0;
+      add('intro', s.bar0, bar0, 0);
+      return playing(s.kind, bar0, s.bar1, s.energy);
+    }
+    const level = meanLevel(levels, s.bar0, s.bar1);
+    if (s.kind !== 'intro' && plays(before?.kind) && plays(after?.kind) && level >= BACK_FROM
+      && level >= Math.min(meanLevel(levels, before.bar0, before.bar1), meanLevel(levels, after.bar0, after.bar1)) - SAME_WITHIN) {
+      return playing('groove', s.bar0, s.bar1, Math.max(s.energy, level));
+    }
+    for (let bar = s.bar0 + 1; bar < s.bar1; bar++) {
+      const quiet = meanLevel(levels, s.bar0, bar);
+      if (levels[bar] < Math.max(BACK_FROM, quiet + BACK_OVER)) continue;
+      let to = bar + 1;
+      while (to < s.bar1 && levels[to] >= LULL_TO) to++;
+      if (to - bar >= (to === s.bar1 && plays(after?.kind) ? BACK_BARS : PHRASE_BARS)) {
+        add(s.kind, s.bar0, bar, Math.min(s.energy, quiet));
+        return playing('groove', bar, s.bar1, Math.max(s.energy, meanLevel(levels, bar, to)));
+      }
+      bar = to;
+    }
+    add(s.kind, s.bar0, s.bar1, s.energy);
+  });
+  return out;
+}
+
+/**
  * The bars that lead up to each peak are a build: all of a section that does (a pre-chorus), and where the
  * song has none, the last bars of whatever comes before it.
  */
@@ -362,6 +464,48 @@ function afterNotes(stretches: Stretch[], bars: readonly Bar[], lastMs: number):
 /** How much of the song's most the bars after the last note are taken to have (no more than what came before them). */
 const OUTRO_ENERGY = 0.15;
 
+/** A song's climax is found by its strongest bars, this many in a row. */
+const CLIMAX_BARS = 8;
+/** Songs build: bars at the end are taken before bars at the start that have up to this much more of a level (2 dB). */
+const CLIMAX_LATE = 0.1;
+/** Peaks that run into each other and are this close in level are one. */
+const AS_LOUD = 0.015;
+
+/**
+ * The climax: the peak with the song's strongest bars in a row, and those beside it that go on as loud. (A song with
+ * one peak has nothing for it to stand out from.)
+ */
+function markClimax(scenes: readonly Scene[], levels: readonly number[]): void {
+  const peaks = scenes.filter((s) => s.kind === 'peak');
+  if (levels.length === 0 || peaks.length < 2) return;
+  const joined = (i: number) => i > 0 && i < peaks.length && peaks[i - 1].bar1 === peaks[i].bar0;
+  let best = -Infinity;
+  let level = 0;
+  let middle = 0;
+  for (let i = 0, next = 0; i < peaks.length; i = next) {
+    next = i + 1;
+    while (joined(next)) next++;
+    const end = peaks[next - 1].bar1;
+    const bars = Math.min(CLIMAX_BARS, end - peaks[i].bar0);
+    for (let bar = peaks[i].bar0; bar + bars <= end; bar++) {
+      const strong = meanLevel(levels, bar, bar + bars);
+      const worth = strong + (CLIMAX_LATE * bar) / levels.length;
+      if (worth <= best) continue;
+      best = worth;
+      level = strong;
+      middle = bar + (bars >> 1);
+    }
+  }
+  const asLoud = (s: Scene) => meanLevel(levels, s.bar0, s.bar1) >= level - AS_LOUD;
+  let first = peaks.findIndex((s) => middle < s.bar1);
+  let last = first;
+  while (joined(first) && asLoud(peaks[first - 1])) first--;
+  while (joined(last + 1) && asLoud(peaks[last + 1])) last++;
+  peaks.forEach((s, i) => {
+    s.climax = i >= first && i <= last;
+  });
+}
+
 /** What the stage reads of a chart. */
 export function structureOf(input: StructureInput): Structure {
   const tempo = new TempoMap(input.timing);
@@ -378,7 +522,9 @@ export function structureOf(input: StructureInput): Structure {
   const sections = (input.sections ?? []).filter((s) => Number.isFinite(s.startBeat));
   const sectioned = sections.length >= 2 && bars.length > 0 ? fromSections(sections, bars) : [];
   const fromAnalysis = sectioned.length >= 2;
-  const stretches = bars.length === 0 ? [] : afterNotes(withBuilds(fromAnalysis ? sectioned : fromNotes(bars)), bars, lastMs);
+  const levels = input.sound ? barLevels(input.sound, bars, firstMs, lastMs) : [];
+  const named = fromAnalysis ? sectioned : bars.length > 0 ? fromNotes(bars) : [];
+  const stretches = afterNotes(withBuilds(levels.length > 0 ? byEar(named, levels) : named), bars, lastMs);
   const peaks = stretches.filter((s) => s.kind === 'peak');
   const scenes: Scene[] = stretches
     .filter((s) => s.bar1 > s.bar0)
@@ -390,7 +536,11 @@ export function structureOf(input: StructureInput): Structure {
       }
       return scene;
     });
-  return { tempo, bars, scenes, instants: instantsOf(notes, input.lanes), holds: holdsOf(notes, input.lanes, tempo), firstMs, lastMs, durationMs, fromSections: fromAnalysis };
+  markClimax(scenes, levels);
+  return {
+    tempo, bars, scenes, instants: instantsOf(notes, input.lanes), holds: holdsOf(notes, input.lanes, tempo), firstMs, lastMs, durationMs,
+    fromSections: fromAnalysis, heard: input.sound && levels.length > 0 ? { sound: input.sound, levels } : undefined,
+  };
 }
 
 /** Whether no note begins from `t0` up to (not with) `t1`. */

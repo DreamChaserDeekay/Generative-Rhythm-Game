@@ -166,6 +166,7 @@
 | GET | `/api/songs/{id}/cover` | 앨범아트 |
 | POST / DELETE | `/api/songs/{id}/cover` | 커버 그림 올리기(png · jpg · gif · bmp · webp를 첫 바이트로 판별, 최대 20MB; 태그·패키지 그림 대신) / 지우기(디스크 그림으로) |
 | GET | `/api/songs/{id}/sketch` | 메뉴용 구간과 파형 봉우리(고친 구간이 있으면 그것) |
+| GET | `/api/songs/{id}/sound` | 스테이지 연출이 따라갈 소리: 0.1초마다의 크기와 소리마다 시작 시각 · 세기 · 낮은 소리와 높은 소리의 비율(분석 결과에서 추린 것) |
 | GET | `/api/songs/{id}/analysis` | AnalysisResult |
 | POST | `/api/songs/{id}/charts` | 채보 생성(키 모드, 난이도, 목표 레벨, 시드, `newSeed`, `params`: style · rhythmSource · density · longNoteRatio · maxChord · sideRate · instrumentMapping · repeatConsistency · patternEngine) — 같은 chartId면 캐시. 곡에 고친 구간이 있으면 그 구간으로 만든다. `brief: true`면 메타만 답하고 디스크에 저장하지 않는다(메모리에 마지막 12개 채보와 메타 1000개; 다음에 전체를 요청하면 다시 만들지 않고 그때 저장). 목표 레벨 없이 요청한 MASTER가 잔잔한 곡이라 없으면 404(같은 요청은 다시 만들지 않고 404; `docs/PATTERN_DESIGN.md` 72장), 만들 수 없는 채보는 422. 채보는 작업 프로세스에서 만들고, 요청 하나가 그 키 모드의 다른 난이도(기본 시드)도 함께 시작한다(아래 "로딩 시간") |
 | GET | `/api/charts/{chartId}` | 채보. 없어진 키 모드(7K+1S)의 채보는 410("7K+1S 모드는 없어져서 이 채보를 열 수 없습니다 (파일은 보관함에 남아 있습니다)"; 내보내기와 편집한 채보의 `baseChartId`로 쓸 때도 같음) |

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { jacketFeatures, jacketForm, jacketMotionRisk, jacketPois, materialOf, materials, packedPois } from './jacketForm';
+import { jacketFeatures, jacketForm, jacketMotionRisk, jacketPale, jacketPois, materialOf, materials, packedPois } from './jacketForm';
 
 it('damps dense high-contrast patterns while preserving a plain field or a single sharp edge', () => {
   const n = 48;
@@ -12,6 +12,20 @@ it('damps dense high-contrast patterns while preserving a plain field or a singl
     }
     expect(jacketMotionRisk(jacketFeatures(pixels, n))).toBe(style === 'checker' ? 1 : 0);
   }
+});
+
+it('takes a white cover for pale, and one as light as most are not', () => {
+  const cover = (share: number, light: number) => {
+    const pixels = new Uint8ClampedArray(4 * 100).fill(255);
+    for (let i = Math.round(share * 100); i < 100; i++) pixels.fill(light, i * 4, i * 4 + 3);
+    return jacketPale(pixels);
+  };
+  expect(cover(1, 0)).toBe(1);
+  expect(cover(0.9, 128)).toBe(1);
+  expect(cover(0.5, 0)).toBe(0);
+  expect(cover(0, 128)).toBe(0);
+  expect(cover(0.7, 0)).toBeCloseTo(0.5, 6);
+  expect(jacketPale(new Uint8ClampedArray(0))).toBe(0);
 });
 
 it('locates five separate subjects in texture coordinates and frames the light centroid', () => {

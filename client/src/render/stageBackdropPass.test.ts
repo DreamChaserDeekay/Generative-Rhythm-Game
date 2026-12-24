@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { packScene, SCENE_FLOATS, type SceneView } from './stageBackdropPass';
+import { feverLight, packScene, SCENE_FLOATS, sceneLight, type SceneView } from './stageBackdropPass';
 import { packWings, type WingState } from './wingArt';
 
 const colors = { main: [0.9, 0.2, 0.3], second: [0.2, 0.4, 0.9], accent: [0.1, 0.9, 0.7] } as const;
 const jacket = { angle: 0.4, space: 0.5, x: 0.6, y: 0.4, anisotropy: 0.5, symmetry: 0.5, contrast: 0.5, complexity: 0.4, chroma: 0.6 };
 const view = (over: Partial<SceneView> = {}): SceneView => ({
-  flow: 40, ribFlow: 30, pulse: 0.8, fever: 0, bright: 0.6, speed: 1, reduced: false, material: 6, jacket, colors, ...over,
+  flow: 40, ribFlow: 30, pulse: 0.8, fever: 0, bright: 0.6, speed: 1, reduced: false, material: 6, risk: 0, jacket, colors, ...over,
 });
 function pack(scene: number, variant: number, over: Partial<SceneView> = {}): Float32Array {
   const out = new Float32Array(SCENE_FLOATS);
@@ -33,6 +33,27 @@ describe('the scenes’ shapes for a frame', () => {
     expect(light(pack(TUNNEL, 0, { bright: 1 }), 4)).toBeLessThan(0.4 * light(pack(TUNNEL, 0), 4));
   });
 
+  it('light the tunnel’s wall beside the lanes, but not on a bright backdrop or under 번쩍임 줄이기', () => {
+    expect(pack(TUNNEL, 0)[15]).toBeCloseTo(1.8, 5);
+    expect(pack(TUNNEL, 0, { reduced: true })[15]).toBe(0);
+    expect(pack(TUNNEL, 0, { bright: 1 })[15]).toBe(0);
+  });
+
+  it('hold the tunnel’s wall back for a cover that flickers in motion as on a bright backdrop: slower, softer, not lifted', () => {
+    const [wild, bright] = [pack(TUNNEL, 0, { risk: 1 }), pack(TUNNEL, 0, { bright: 1 })];
+    for (const at of [3, 7, 15]) expect(wild[at]).toBeCloseTo(bright[at], 5);
+    // (the ribs are the song's colours, not the cover's: they stay)
+    expect(light(wild, 4)).toBeCloseTo(light(pack(TUNNEL, 0), 4), 6);
+    expect(pack(TUNNEL, 0, { risk: 0.5 })[7]).toBeCloseTo(2.1 + 1.4, 5);
+  });
+
+  it('light the tunnel’s ribs more on a beat a note was hit on, but not on a bright backdrop or under 번쩍임 줄이기', () => {
+    const ribs = (pulse: number, over: Partial<SceneView> = {}) => light(pack(TUNNEL, 0, { pulse, ...over }), 4);
+    expect(ribs(1.3)).toBeGreaterThan(1.1 * ribs(0.85));
+    expect(ribs(3)).toBeCloseTo(ribs(1.3), 6);
+    for (const held of [{ bright: 1 }, { reduced: true }]) expect(ribs(3, held)).toBeCloseTo(ribs(0.85, held), 6);
+  });
+
   it('cut the tunnel round, or with six, eight or four corners by its variant and the jacket', () => {
     const corners = (variant: number, over: Partial<SceneView> = {}) => {
       const p = pack(TUNNEL, variant, over);
@@ -57,6 +78,19 @@ describe('the scenes’ shapes for a frame', () => {
     const grey = pack(DRIFT, 0, { jacket: { ...jacket, chroma: 0 } }), vivid = pack(DRIFT, 0);
     const spread = (p: Float32Array) => Math.max(p[8], p[9], p[10]) - Math.min(p[8], p[9], p[10]);
     expect(spread(grey)).toBeLessThan(0.6 * spread(vivid));
+  });
+});
+
+describe('the light of a scene and FEVER’s', () => {
+  it('has all of FEVER in a verse and a chorus, and lets it fall away with a scene that goes dark', () => {
+    // (the glow as the director hands it on in FEVER: 0.36 over the show's own)
+    expect(feverLight({ glow: 0.68, dim: 0, fever: 1 })).toBe(1);
+    expect(feverLight({ glow: 1, dim: 0, fever: 0.5 })).toBe(0.5);
+    const hush = { glow: 0.36, dim: 0.35, fever: 1 };
+    expect(feverLight(hush)).toBeLessThan(0.3);
+    expect(feverLight(hush)).toBeCloseTo(sceneLight(hush) ** 2, 6);
+    expect(feverLight({ glow: 1, dim: 1, fever: 1 })).toBe(0);
+    expect(feverLight({ glow: 1, dim: 0, fever: 0 })).toBe(0);
   });
 });
 

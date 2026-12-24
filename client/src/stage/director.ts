@@ -1,11 +1,12 @@
 import type { Chart } from '../engine/types';
 import type { CameraPoseFx } from '../render/cameraFx';
 import { restState, sampleShow, type StageState } from './sample';
-import { planShow, seedOf, type Show, type StageLevel } from './show';
-import { lastAtOrBefore, structureOf, type SceneKind, type Structure } from './structure';
+import { eased, planShow, seedOf, type Hit, type Show, type StageLevel } from './show';
+import { lastAtOrBefore, structureOf, type SceneKind, type Structure, type StructureInput } from './structure';
 import type { VisualProfile } from './visualProfile';
 import { readingPeaks, readingWeight } from './reading';
 import { PhraseMemory } from './phraseMemory';
+import type { SongSound } from './sound';
 
 /**
  * The stage's director for one play: the chart's show (show.ts) read on the song's clock each frame, with what
@@ -14,7 +15,8 @@ import { PhraseMemory } from './phraseMemory';
  * The show is the song's and the same every time. The play answers it:
  * - a run of hits warms the stage (its heat: the backdrop's light and the colour rise with the combo), and a
  *   miss takes the heat away at once, drains the colour for a moment and stills the camera;
- * - FEVER lifts the light and the colour while it lasts.
+ * - FEVER lifts the light and the colour while it lasts;
+ * - a note hit on one of the show's beats strikes that beat harder.
  * Nothing here is judged or scored: the heat only shows what the combo already says.
  *
  * Settings: 스테이지 연출 (off, or one of the show's three levels), 카메라 연출 (how far the camera moves: the
@@ -61,6 +63,9 @@ const MISS_SAT = 0.5;
 const SPIN_FROM = 0.75;
 /** FEVER comes in and goes out over this (ms). */
 const FEVER_MS = 300;
+/** A note this close to a beat of the backdrop is on it (ms), and hit adds this much of that beat to it. */
+const STRIKE_MS = 45;
+const STRIKE = 0.55;
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const smooth = (x: number) => x * x * (3 - 2 * x);
@@ -70,7 +75,7 @@ const DEG = Math.PI / 180;
 export type LaneKinds = readonly { kind: 'key' | 'side' }[];
 
 export class StageDirector {
-  readonly structure: Structure;
+  structure: Structure;
   show: Show;
   visualProfile: VisualProfile;
   /** The stage as of the last frame() (one object, filled in again each frame). */
@@ -83,6 +88,7 @@ export class StageDirector {
   private readonly settings: StageSettings;
   private readonly showSeed: number;
   private readonly peaks: number[];
+  private readonly input: StructureInput;
   private combo = 0;
   private feverOn = false;
   private missAt = -Infinity;
@@ -90,38 +96,51 @@ export class StageDirector {
   private missFrom = 0;
   private lastPerf = NaN;
   private readonly pose: CameraPoseFx = { roll: 0, fovScale: 1, pitch: 0, shiftX: 0, shiftY: 0 };
-  private readonly sceneStarts: number[];
+  private sceneStarts: number[] = [];
+  /** The show's beats in time order, and the last one a note was hit on (the frame's clock). */
+  private beats: Hit[] = [];
+  private struck: { at: number; a: number; ms: number } | null = null;
 
   constructor(chart: Pick<Chart, 'notes' | 'timing' | 'sections' | 'meta'>, lanes: LaneKinds, durationMs: number, settings: StageSettings) {
     this.settings = settings;
     this.showSeed = seedOf(chart.meta.songId || chart.meta.chartId);
     this.peaks = settings.spectacle ? [] : readingPeaks(chart.notes, lanes);
     this.visualProfile = settings.visualProfile ?? 'electronic_cyber';
-    this.structure = structureOf({ notes: chart.notes, lanes, timing: chart.timing, sections: chart.sections, durationMs });
+    this.input = { notes: chart.notes, lanes, timing: chart.timing, sections: chart.sections, durationMs };
+    this.structure = structureOf(this.input);
     this.phrases = new PhraseMemory(this.structure, chart.sections, lanes.length, this.showSeed);
     this.cameraScale = settings.still ? 0 : clamp(settings.camera / CAMERA_DEFAULT, 0, CAMERA_SCALE_MAX) * (settings.reducedFlash ? 0.5 : 1);
-    // (a spin is a whole turn or none: a camera turned well down gets the moves the lower levels have in its place)
-    this.show = planShow(this.structure, {
+    this.show = this.plan(this.structure);
+  }
+
+  /** The show of the song as `structure` has it: the same for the same chart, sound and settings. */
+  private plan(structure: Structure): Show {
+    const { settings } = this;
+    const show = planShow(structure, {
       level: settings.level,
       seed: this.showSeed,
       reducedFlash: settings.reducedFlash,
+      // (a spin is a whole turn or none: a camera turned well down gets the moves the lower levels have in its place)
       spins: this.cameraScale >= SPIN_FROM,
       visualProfile: this.visualProfile,
     });
-    this.sceneStarts = this.structure.scenes.map((x) => x.t0);
+    this.sceneStarts = structure.scenes.map((x) => x.t0);
+    this.beats = show.hits.filter((h) => h.kind === 'pulse');
+    return show;
   }
 
   /** Re-plans the show deterministically when server analysis refines the song's genre visual profile. */
   setVisualProfile(profile: VisualProfile): void {
     if (profile === this.visualProfile) return;
     this.visualProfile = profile;
-    this.show = planShow(this.structure, {
-      level: this.settings.level,
-      seed: this.showSeed,
-      reducedFlash: this.settings.reducedFlash,
-      spins: this.cameraScale >= SPIN_FROM,
-      visualProfile: profile,
-    });
+    this.show = this.plan(this.structure);
+  }
+
+  /** Re-plans the show by the song as it sounds, once its analysis is at hand (before the song starts: PlayController.prepare). */
+  setSound(sound: SongSound): void {
+    const structure = structureOf({ ...this.input, sound });
+    this.show = this.plan(structure);
+    this.structure = structure;
   }
 
   /** The kind of scene the song is in at `songMs` (its first before it starts; '' with none). */
@@ -145,6 +164,21 @@ export class StageDirector {
     return clamp(1 - (since - MISS_IN_MS) / MISS_MS, 0, 1);
   }
 
+  /** A note hit: one on a beat of the show strikes it harder, from the moment it is hit (`noteMs`: the note's own song ms). */
+  onHit(noteMs: number, perfNow: number): void {
+    if (this.settings.reducedFlash) return;
+    let lo = 0;
+    let hi = this.beats.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.beats[mid].t < noteMs - STRIKE_MS) lo = mid + 1;
+      else hi = mid;
+    }
+    let on: Hit | undefined;
+    for (; lo < this.beats.length && this.beats[lo].t <= noteMs + STRIKE_MS; lo++) if (!on || this.beats[lo].a > on.a) on = this.beats[lo];
+    if (on) this.struck = { at: perfNow, a: STRIKE * on.a, ms: on.ms };
+  }
+
   onFever(active: boolean): void {
     this.feverOn = active;
   }
@@ -160,6 +194,7 @@ export class StageDirector {
     this.missAt = -Infinity;
     this.missFrom = 0;
     this.lastPerf = NaN;
+    this.struck = null;
   }
 
   /**
@@ -183,6 +218,10 @@ export class StageDirector {
     s.glow = clamp(s.glow + 0.16 * this.heat + 0.2 * this.fever, 0, 1);
     s.sat = Math.max(0, (s.sat + 0.1 * warm) * (1 - (1 - MISS_SAT) * miss));
     s.pulse *= 0.75 + 0.25 * warm + 0.2 * this.fever;
+    if (this.struck) {
+      const { at, a, ms } = this.struck;
+      s.pulse += a * (1 - eased('outCubic', (perfNow - at) / ms));
+    }
     s.fever = this.fever;
     // the camera, scaled for the settings and kept in its bounds; after a miss the lane is levelled and the
     // moment's moves damped (the scene's own view stays: nothing of the picture's size jumps), and a spin is a

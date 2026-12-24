@@ -428,6 +428,28 @@ def test_sketch_is_the_songs_sections_and_peaks(client: TestClient) -> None:
     assert client.get("/api/songs/0000000000000000/sketch").status_code == 404
 
 
+def test_sound_is_the_songs_loudness_and_the_starts_of_its_sounds(client: TestClient) -> None:
+    song = client.post("/api/songs", files={"file": ("groove.wav", wav_bytes(), "audio/wav")}).json()["song"]
+    answer = client.get(f"/api/songs/{song['id']}/sound")
+    analysis = client.get(f"/api/songs/{song['id']}/analysis")
+    sound, whole = answer.json(), analysis.json()
+    assert sound["frameMs"] == whole["energy"]["frameMs"] and sound["energy"] == whole["energy"]["values"]
+    assert len(sound["onsets"]) == len(whole["onsets"]) > 0
+    for (t, strength, low, high), o in zip(sound["onsets"], sorted(whole["onsets"], key=lambda o: o["t"])):
+        assert abs(t - o["t"]) <= 0.051 and abs(strength - o["strength"]) <= 0.00051
+        assert abs(low - o["bands"][0]) <= 0.0051 and abs(high - o["bands"][2]) <= 0.0051
+    assert len(answer.content) < 0.25 * len(analysis.content)  # fetched as a play is made ready
+    assert client.get("/api/songs/0000000000000000/sound").status_code == 404
+
+
+def test_sound_of_an_analysis_that_lacks_some_of_it() -> None:
+    from rhythm_server.api.sound import sound_of
+
+    assert sound_of({}) == {"frameMs": 100.0, "energy": [], "onsets": []}
+    rows = [{"t": 900.04, "strength": 0.5}, {"strength": 1.0}, {"t": 100, "strength": 0.25, "bands": [0.9, 0.1, 0.2]}]
+    assert sound_of({"onsets": rows})["onsets"] == [[100.0, 0.25, 0.9, 0.2], [900.0, 0.5, 0.0, 0.0]]
+
+
 def test_charts_and_records_of_a_key_mode_taken_out_stay_on_disk_and_are_not_listed(tmp_path) -> None:
     """7K+1S was taken out (2026-11-17): a library that holds its charts, plays and replays opens as
     before, without them. Nothing is deleted."""

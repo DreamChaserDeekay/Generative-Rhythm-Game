@@ -2,6 +2,7 @@ import type { ReplayData } from '../engine/replay';
 import { keyModes, type JudgementModeId } from '../engine/config';
 import type { AudioTrack, Chart, ChartSection, KeyModeId, StemName } from '../engine/types';
 import type { StageScript, VisualProfile } from '../stage/aiDirector';
+import type { SongSound } from '../stage/sound';
 
 export type SongStatus = 'queued' | 'analyzing' | 'ready' | 'error';
 
@@ -375,6 +376,8 @@ export const api = {
   analysis: (id: string) => request<AnalysisResult>(`/api/songs/${id}/analysis`),
   sections: (id: string) => request<SongSections>(`/api/songs/${id}/sections`),
   sketch: (id: string) => request<SongSketch>(`/api/songs/${id}/sketch`),
+  /** What is heard of the song, for the stage's direction. */
+  sound: (id: string) => request<SongSound>(`/api/songs/${id}/sound`),
   stageScript: (id: string, refresh = false) =>
     request<{ script: StageScript; cached: boolean }>(`/api/songs/${id}/stage-script${refresh ? '?refresh=1' : ''}`),
   generate: (id: string, req: ChartRequest) => request<{ chart: ServerChart; cached: boolean; notice?: string }>(`/api/songs/${id}/charts`, json(req)),
