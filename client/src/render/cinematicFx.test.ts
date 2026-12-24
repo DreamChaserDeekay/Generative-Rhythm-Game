@@ -152,7 +152,7 @@ describe('Phase 5 Cinematics: combo milestones, FEVER x2-x5 evolution, shaders &
   it('suppresses gameplay stage FX when stageGameplayFx=false while preserving song-end & TRACK CRASH cinematics', () => {
     const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
     const vfx: VfxTextureSet = { noise: t, flow: t, ring: t, flare: t, onContextRestored: () => {}, dispose: () => {} };
-    const emblems: EmblemTextureSet = { fever: t, milestone: t, clear: t, crash: t, onContextRestored: () => {}, dispose: () => {} };
+    const emblems: EmblemTextureSet = { clear: t, crash: t, onContextRestored: () => {}, dispose: () => {} };
     const fx = new CinematicFx3D(
       {
         trackWidth: 4,
@@ -166,7 +166,7 @@ describe('Phase 5 Cinematics: combo milestones, FEVER x2-x5 evolution, shaders &
 
     fx.triggerMilestone(200, 1000);
     fx.triggerFeverShock(4, 1000);
-    // Gameplay stage FX disabled (스테이지 연출 끔): milestone, FEVER shock, FEVER crests, and intro are all hidden
+    // Gameplay stage FX disabled (스테이지 연출 끔): milestone, FEVER shock, and intro are all hidden
     fx.update(
       1150,
       4,
@@ -192,6 +192,45 @@ describe('Phase 5 Cinematics: combo milestones, FEVER x2-x5 evolution, shaders &
     fx.update(1800, 0, undefined, { kind: 'crashed', elapsedMs: 280 }, true, 1.0, 'high', false);
     expect(fx.stats.active).toBe(true);
     expect(fx.stats.shatterActive).toBe(true);
+
+    fx.dispose();
+    t.dispose();
+  });
+
+  it('stands no emblem beside the track, neither in FEVER nor for a milestone, and nothing at all once their light is over', () => {
+    const t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    const vfx: VfxTextureSet = { noise: t, flow: t, ring: t, flare: t, onContextRestored: () => {}, dispose: () => {} };
+    const emblems: EmblemTextureSet = { clear: t, crash: t, onContextRestored: () => {}, dispose: () => {} };
+    const fx = new CinematicFx3D({ trackWidth: 4, trackLength: 24, reducedFlash: false, still: false }, vfx, emblems);
+    /** What the frame draws, by its shader: [the wings, the emblems, the shockwave's ring], on the screen and in the bloom. */
+    const drawn = () =>
+      [fx.sceneGroup, fx.bloomGroup].map((group) =>
+        [MILESTONE_WING_FRAGMENT, EMBLEM_CREST_FRAGMENT, SHOCK_HALO_FRAGMENT].map(
+          (shader) => group.children.filter((o) => group.visible && o.visible && ((o as THREE.Mesh).material as THREE.RawShaderMaterial).fragmentShader === shader).length,
+        ),
+      );
+    let now = 1000;
+    for (const tier of [1, 2, 3, 4] as const) {
+      fx.triggerFeverShock(tier, now);
+      fx.update(now + 180, tier, undefined, null, true, 1.0);
+      expect(drawn(), `x${tier + 1} as it starts`).toEqual([[0, 0, 1], [0, 0, 1]]);
+      fx.update(now + 900, tier, undefined, null, true, 1.0);
+      expect(drawn(), `x${tier + 1} as it lasts`).toEqual([[0, 0, 0], [0, 0, 0]]);
+      expect([fx.stats.active, fx.stats.feverTier]).toEqual([false, tier]);
+      now += 1000;
+    }
+    // a combo's milestone is its two waves of light, in FEVER and out of it
+    for (const tier of [0, 1] as const) {
+      fx.triggerMilestone(200, now);
+      fx.update(now + 200, tier, undefined, null, true, 1.0);
+      expect(drawn()).toEqual([[2, 0, 0], [2, 0, 0]]);
+      fx.update(now + 900, tier, undefined, null, true, 1.0);
+      expect(drawn()).toEqual([[0, 0, 0], [0, 0, 0]]);
+      now += 1000;
+    }
+    // (the emblem's shader is the song's end's)
+    fx.update(now + 500, 0, undefined, { kind: 'clear', elapsedMs: 500 }, true, 1.0);
+    expect(drawn()).toEqual([[0, 1, 0], [0, 1, 0]]);
 
     fx.dispose();
     t.dispose();

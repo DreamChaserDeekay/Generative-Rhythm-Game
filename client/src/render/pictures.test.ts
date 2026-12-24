@@ -94,11 +94,14 @@ describe('the pictures every track is drawn with', () => {
     const { createEmblemTextures } = await import('./emblemTextures');
     const coming: Promise<unknown>[] = [];
     const emblems = createEmblemTextures(coming);
-    expect(coming).toHaveLength(4);
-    asked[1].come();
-    asked[3].onerror();
-    expect(await done(coming)).toEqual([false, true, false, true]);
-    expect(emblems.milestone.image).toBe(asked[1]);
+    // (FEVER's is on the HUD's banner alone: the track has none of it)
+    expect(asked.map((im) => im.src)).toEqual(['/emblems/emblem_clear.webp', '/emblems/emblem_crash.webp']);
+    expect(coming).toHaveLength(2);
+    asked[0].come();
+    expect(await done(coming)).toEqual([true, false]);
+    asked[1].onerror();
+    expect(await done(coming)).toEqual([true, true]);
+    expect(emblems.clear.image).toBe(asked[0]);
   });
 
   it('are at hand for the next track, and put nowhere once their track is gone', async () => {

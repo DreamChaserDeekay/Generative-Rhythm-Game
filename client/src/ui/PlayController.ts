@@ -25,10 +25,12 @@ import { PadPlayControls, type PadPlayAction } from '../input/padPlay';
 import { laneTakes, playActionsOf, type PlayAction } from '../input/playKeys';
 import { CameraFx, type CameraPoseFx } from '../render/cameraFx';
 import { comboMilestoneReached, type EndingCinematicKind, type EndingCinematicState } from '../render/cinematicFx';
+import { emblemUrl } from '../render/emblemTextures';
 import { guard } from '../render/frameWatch';
 import { classifyHitGrade, resolveInstrumentVoice } from '../render/hitVfx';
 import { hexString } from '../render/noteColors';
 import { GRADE_COLORS } from '../render/palette';
+import { picture } from '../render/pictures';
 import type { SkinArt } from '../render/skinArt';
 import {
   entryPose,
@@ -710,7 +712,8 @@ export class PlayController {
    * this run's show goes by the chart alone and the next run has it.
    */
   async prepare(): Promise<void> {
-    await this.renderer.prepare([this.laneLight]);
+    // (the picture on FEVER's banner as well: the HUD shows the banner once behind the card)
+    await this.renderer.prepare([this.laneLight, picture(emblemUrl('fever'))]);
     if (this.hearing) await Promise.race([this.hearing, new Promise<void>((done) => window.setTimeout(done, SOUND_WAIT_MS))]);
     if (this.disposed) return;
     this.takeSound();

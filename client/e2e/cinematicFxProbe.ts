@@ -23,7 +23,7 @@ for (let v = 0; v < 256; v++) {
 const relLum = (r: number, g: number, b: number) => 0.2126 * LIN[r] + 0.7152 * LIN[g] + 0.0722 * LIN[b];
 
 let decodedVfx: Record<'noise' | 'flow' | 'ring' | 'flare', HTMLImageElement> | null = null;
-let decodedEmblems: Record<'fever' | 'milestone' | 'clear' | 'crash', HTMLImageElement> | null = null;
+let decodedEmblems: Record<'clear' | 'crash', HTMLImageElement> | null = null;
 
 function decodeImg(url: string): Promise<HTMLImageElement> {
   return new Promise((res, rej) => {
@@ -41,9 +41,9 @@ export async function loadPhase5Images(): Promise<{ vfxCount: number; emblemCoun
     decodedVfx = { noise: imgs[0], flow: imgs[1], ring: imgs[2], flare: imgs[3] };
   }
   if (!decodedEmblems) {
-    const keys = ['fever', 'milestone', 'clear', 'crash'] as const;
+    const keys = ['clear', 'crash'] as const;
     const imgs = await Promise.all(keys.map((k) => decodeImg(`/emblems/emblem_${k}.webp`)));
-    decodedEmblems = { fever: imgs[0], milestone: imgs[1], clear: imgs[2], crash: imgs[3] };
+    decodedEmblems = { clear: imgs[0], crash: imgs[1] };
   }
   const vfxCount = Object.values(decodedVfx).filter((im) => im.naturalWidth > 0).length;
   const emblemCount = Object.values(decodedEmblems).filter((im) => im.naturalWidth > 0).length;
@@ -61,7 +61,7 @@ function attachDecodedTextures(tr: TrackRenderer): void {
   }
   if (decodedEmblems) {
     const eset = (tr as unknown as { emblemTextures: EmblemTextureSet }).emblemTextures;
-    for (const k of ['fever', 'milestone', 'clear', 'crash'] as const) {
+    for (const k of ['clear', 'crash'] as const) {
       eset[k].dispose();
       eset[k].image = decodedEmblems[k];
       eset[k].needsUpdate = true;

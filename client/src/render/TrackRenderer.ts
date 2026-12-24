@@ -952,7 +952,7 @@ export class TrackRenderer {
   private readonly cyberStage: CyberStage3D;
   /** Phase 4 3D side FX energy ribbons & outer plasma arcs synchronized to `FxRack.visualAt`. */
   private readonly fxRibbon: FxRibbon3D;
-  /** Phase 5 Gemini 2K emblem masks & 3D cinematics (milestones, FEVER shock/x2-x5 crests, clear/FC/AP, TRACK CRASH shatter). */
+  /** Phase 5 Gemini 2K emblem masks & 3D cinematics (milestones, FEVER shock, clear/FC/AP, TRACK CRASH shatter). */
   private readonly emblemTextures: EmblemTextureSet;
   private readonly cinematicFx: CinematicFx3D;
   private readonly beamMats: THREE.RawShaderMaterial[] = [];
@@ -1584,7 +1584,7 @@ export class TrackRenderer {
     }
     for (const texture of this.ownedTextures) take(texture);
     for (const texture of [this.vfxTextures.noise, this.vfxTextures.flow, this.vfxTextures.ring, this.vfxTextures.flare]) take(texture);
-    for (const texture of [this.emblemTextures.fever, this.emblemTextures.milestone, this.emblemTextures.clear, this.emblemTextures.crash]) take(texture);
+    for (const texture of [this.emblemTextures.clear, this.emblemTextures.crash]) take(texture);
     this.renderer.compile(this.scene, this.camera);
     this.scene.remove(notes);
     this.renderer.compile(this.stageScene, this.stageCamera);
@@ -2497,9 +2497,7 @@ export class TrackRenderer {
                   ? `milestone:t${cin.milestoneTier}`
                   : cin.introActive
                     ? 'intro'
-                    : cin.feverTier > 0
-                      ? `aura:x${Math.max(2, frame.fever.multiplier)}`
-                      : '';
+                    : '';
         if (cinTag !== this.lastPostData.cinematic) {
           this.lastPostData.cinematic = cinTag;
           this.pageCanvas.dataset.cinematic = cinTag;
