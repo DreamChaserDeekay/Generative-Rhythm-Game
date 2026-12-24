@@ -1,3 +1,4 @@
+import { smoothstep } from './frameMath';
 import { lastAtOrBefore } from './structure';
 import { eased, LEAN_RELEASE_MS, NEUTRAL, PUSH_RELEASE_MS, reachOf, TRACKS, type BackdropScene, type Hit, type Key, type ShotCue, type Show, type TrackName } from './show';
 
@@ -7,7 +8,9 @@ export { eased };
 export interface ShotState {
   current: Readonly<ShotCue>;
   previous: Readonly<ShotCue>;
+  /** How much of its time the shot has had, and how much of its move it has made (0..1). */
   progress: number;
+  phase: number;
   blend: number;
   whipAmt: number;
 }
@@ -16,6 +19,19 @@ const REST_SHOT: Readonly<ShotCue> = Object.freeze({
   t0: 0, t1: 0, mode: 0, poiFrom: 5, poiTo: 5, zoomFrom: 1.55, zoomTo: 1.55,
   tiltX: 0, tiltY: 0, angleDeg: 0, grade: 0, transMs: 0, whip: false, whipDirX: 1, whipDirY: 0,
 });
+
+/** How much of its move a shot has made `t` into the song: bar by bar where it goes with the bars (ShotCue.steps), else eased in and out. */
+function shotPhase(cue: Readonly<ShotCue>, t: number, progress: number): number {
+  const { steps, surge = 0 } = cue;
+  if (!steps) return smoothstep(0, 1, progress);
+  let i = steps.length - 1;
+  while (i > 0 && steps[i].t > t) i--;
+  const from = steps[i], to = steps[i + 1];
+  if (!to) return from.at;
+  const x = clamp01((t - from.t) / (to.t - from.t));
+  // (off on the bar line and there by the middle of the bar, going on slowly from then on: never still, never back)
+  return from.at + (to.at - from.at) * ((1 - surge) * x + surge * outCubic(Math.min(1, 2 * x)));
+}
 
 /** Reuse the state's two references and the immutable cues. Hold the outgoing
  * shot at its endpoint while dissolving, even after a backward seek. */
@@ -31,6 +47,7 @@ export function sampleShot(shots: readonly ShotCue[], t: number, out: ShotState)
   out.current = cur;
   out.previous = prev ?? cur;
   out.progress = cur.t1 > cur.t0 ? clamp01((t - cur.t0) / (cur.t1 - cur.t0)) : 0.5;
+  out.phase = shotPhase(cur, t, out.progress);
   // A gap is a non-jacket scene. Its own backdrop crossfade handles the cut.
   out.blend = prev && prev.t1 === cur.t0 && cur.transMs > 0 ? clamp01((t - cur.t0) / Math.min(cur.transMs, cur.t1 - cur.t0)) : 1;
   out.whipAmt = cur.whip && out.blend < 1 ? Math.sin(out.blend * Math.PI) : 0;
@@ -103,7 +120,7 @@ export interface StageState {
 
 export function restState(): StageState {
   return {
-    shot: { current: REST_SHOT, previous: REST_SHOT, progress: 0.5, blend: 1, whipAmt: 0 },
+    shot: { current: REST_SHOT, previous: REST_SHOT, progress: 0.5, phase: 0.5, blend: 1, whipAmt: 0 },
     zoom: 0,
     roll: 0,
     spin: 0,

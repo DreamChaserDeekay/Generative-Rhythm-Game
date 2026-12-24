@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { smoothstep } from './frameMath';
 import { packPrint, packShots, PRINT_FLOATS, SHOT_FLOATS, type PrintView } from './jacketArt';
 import { restState, type ShotState } from './sample';
 import type { ShotCue, ShotMode } from './show';
@@ -7,7 +8,7 @@ const MODES = [0, 1, 2, 3, 4, 5, 6, 7, 8] as const;
 const FRAMINGS = [undefined, 'build', 'outro', 'chorusIn', 'chorusOut'] as const;
 const pois = Float32Array.from([0.2, 0.3, 0.8, 0.7, 0.45, 0.1, 0.9, 0.9, 0.1, 0.6, 0.5, 0.5]);
 const view = (over: Partial<PrintView> = {}): PrintView => ({
-  aspect: 16 / 9, roll: 0, pulse: 0.8, bright: 0.6, pois, angle: 0.3, risk: 0, reduced: false, still: false, ...over,
+  aspect: 16 / 9, roll: 0, pulse: 0.8, bright: 0.6, pois, angle: 0.3, risk: 0, pale: 0, reduced: false, still: false, ...over,
 });
 const lens = (mode: ShotMode, over: Partial<ShotCue> = {}): ShotCue => ({
   t0: 0, t1: 4000, mode, poiFrom: 0, poiTo: 3, zoomFrom: 1.6, zoomTo: 2.2, tiltX: 0.2, tiltY: -0.2, angleDeg: 9, grade: 0.6,
@@ -16,7 +17,7 @@ const lens = (mode: ShotMode, over: Partial<ShotCue> = {}): ShotCue => ({
 function pack(shot: Partial<ShotState>, over: Partial<PrintView> = {}): Float32Array {
   const v = view(over);
   const cuts = new Float32Array(SHOT_FLOATS), out = new Float32Array(PRINT_FLOATS);
-  packShots(cuts, { ...restState().shot, ...shot }, v.still, v.reduced);
+  packShots(cuts, { ...restState().shot, phase: smoothstep(0, 1, shot.progress ?? 0.5), ...shot }, v.still, v.reduced);
   packPrint(out, cuts, v);
   return out;
 }
@@ -52,9 +53,25 @@ describe('the cameras on the print', () => {
     expect(at('chorusIn', 1)).toBeGreaterThan(1.4 * at('chorusIn', 0));
     expect(at('chorusOut', 0)).toBeGreaterThan(1.4 * at('chorusOut', 1));
     expect(at('chorusIn', 0.5, { pulse: 1 })).toBeGreaterThan(1.05 * at('chorusIn', 0.5));
+    // (a beat a note was hit on counts for more, up to a bound; a verse's beat is a small one)
+    expect(at('chorusIn', 0.5, { pulse: 1.4 })).toBeGreaterThan(1.02 * at('chorusIn', 0.5, { pulse: 1 }));
+    expect(at('chorusIn', 0.5, { pulse: 3 })).toBe(at('chorusIn', 0.5, { pulse: 1.4 }));
+    expect(at(undefined, 0.5, { pulse: 1 }) / at(undefined, 0.5)).toBeCloseTo(1.018, 3);
     for (const held of [{ reduced: true }, { still: true }, { bright: 1 }]) {
-      expect(at('chorusIn', 0.5, { ...held, pulse: 1 })).toBeCloseTo(at('chorusIn', 0.5, { ...held, pulse: 0 }), 6);
+      for (const framing of ['chorusIn', undefined] as const) {
+        expect(at(framing, 0.5, { ...held, pulse: 1 })).toBeCloseTo(at(framing, 0.5, { ...held, pulse: 0 }), 6);
+      }
     }
+  });
+
+  it('make as much of their move as the shot has, whatever its time: a verse goes on by its bars', () => {
+    const zoom = (shot: Partial<ShotState>, over: Partial<PrintView> = {}) => 1 / pack({ current: lens(0), ...shot }, { pulse: 0, ...over })[8];
+    expect(zoom({ progress: 0.2, phase: 0.6 })).toBe(zoom({ progress: 0.9, phase: 0.6 }));
+    expect(zoom({ progress: 0.2, phase: 0.6 })).toBeGreaterThan(zoom({ progress: 0.9, phase: 0.4 }));
+    // the shot that goes out stands at its end, and 동작 줄이기 holds the one in view at its middle
+    const out = pack({ current: lens(4), previous: lens(0), blend: 0.5, phase: 0.1 }, { pulse: 0 });
+    expect(1 / out[16 + 8]).toBeCloseTo(zoom({ phase: 1 }), 5);
+    expect(zoom({ phase: 0.9 }, { still: true })).toBe(zoom({ phase: 0.1 }, { still: true }));
   });
 
   it('slide and smear only in a whip cut, the outgoing shot ahead of the incoming one', () => {
@@ -78,6 +95,12 @@ describe('the cameras on the print', () => {
     expect(pack({}, { reduced: true })[33]).toBeCloseTo(0.62 + 1.2, 6);
     expect(pack({}, { bright: 1 })[33]).toBeCloseTo(0.62 + 2, 6);
     expect(pack({}, { risk: 0.8 })[34]).toBeCloseTo(5.65 * 0.8, 6);
+    // a hard beat lights the highlights up, a soft one leaves them; and hardly those of a pale cover: they are the whole screen
+    const beat = (pale: number, pulse = 1.4) => pack({}, { pale, pulse })[35] - pack({}, { pale, pulse: 0 })[35];
+    expect(beat(0)).toBeGreaterThan(0.3);
+    expect(beat(0, 0.5)).toBe(0);
+    expect(beat(0, 0.9)).toBeLessThan(0.5 * beat(0));
+    expect(beat(1)).toBeLessThan(0.2 * beat(0));
     // and hold the light of its highlights back
     for (const over of [{ reduced: true }, { bright: 1 }]) expect(pack({}, over)[35]).toBeLessThan(0.4 * plain[35]);
   });

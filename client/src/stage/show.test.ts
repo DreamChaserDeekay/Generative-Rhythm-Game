@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { ChartSection, ChartTiming } from '../engine/types';
 import { restState, sampleShow, trackAt } from './sample';
-import { BEAT_MIN_MS, FLASH_GAP_MS, NEUTRAL, planShow, seedOf, seeded, themeOf, TRACKS, type Show, type StageLevel } from './show';
+import { BEAT_MIN_MS, BETWEEN_BEATS, FLASH_GAP_MS, NEUTRAL, planShow, seedOf, seeded, themeOf, TRACKS, type Show, type StageLevel } from './show';
+import type { SongSound, SoundOnset } from './sound';
 import { structureOf, type StageNote } from './structure';
+import type { VisualProfile } from './visualProfile';
 
 const timingAt = (bpm: number): ChartTiming => ({ offsetMs: 0, tempoMap: [{ beat: 0, bpm }], meter: [{ measure: 0, beatsPerMeasure: 4 }] });
 const keys4 = Array.from({ length: 4 }, () => ({ kind: 'key' as const }));
@@ -33,7 +35,7 @@ const hitsOf = (show: Show, kind: string) => show.hits.filter((h) => h.kind === 
 const at = (show: Show, t: number) => sampleShow(show, t, restState());
 
 describe('jacket camera edit', () => {
-  it('starts with a tunnel, then keeps the edited camera across consecutive chorus labels', () => {
+  it('starts with a tunnel, then takes the edited camera and the tunnel in turn over a chorus of two labels', () => {
     const { s, show, bar } = song();
     const build = show.shots.filter(q => q.t0 >= 12 * bar && q.t0 < 16 * bar);
     expect(build.map(q => [q.t0 / bar, q.t1 / bar])).toEqual([[12, 14], [14, 16]]);
@@ -42,15 +44,67 @@ describe('jacket camera edit', () => {
     expect(at(show, 13 * bar).backdrop).toBe('kaleido');
     expect(at(show, 16 * bar)).toMatchObject({ backdropFrom: 'kaleido', backdrop: 'tunnel' });
     const peaks = s.scenes.filter(scene => scene.kind === 'peak');
-    expect(peaks.map(p => at(show, p.t1 - 1).backdrop)).toEqual(['tunnel', 'kaleido', 'kaleido']);
-    expect(show.shots.some(q => q.t0 < 24 * bar && q.t1 > 16 * bar)).toBe(false);
+    expect(peaks.map(p => at(show, p.t1 - 1).backdrop)).toEqual(['tunnel', 'kaleido', 'tunnel']);
+    for (const tunnel of [16, 40]) expect(show.shots.some(q => q.t0 < (tunnel + 8) * bar && q.t1 > tunnel * bar)).toBe(false);
     const cuts = show.shots.filter(q => q.t0 >= 32 * bar && q.t0 < 48 * bar);
-    expect(cuts.map(q => q.t0 / bar)).toEqual([32, 34, 36, 38, 40, 42, 44, 46]);
-    expect(cuts.map(q => q.framing)).toEqual(Array(4).fill(['chorusOut', 'chorusIn']).flat());
+    expect(cuts.map(q => q.t0 / bar)).toEqual([32, 34, 36, 38]);
+    expect(cuts.map(q => q.framing)).toEqual(Array(2).fill(['chorusOut', 'chorusIn']).flat());
     expect(cuts.every(q => q.mode >= 4 && q.whip && q.grade === 0)).toBe(true);
-    expect(at(show, 43 * bar).shot.current).toBe(cuts[5]);
+    expect(at(show, 37 * bar).shot.current).toBe(cuts[2]);
     expect(at(show, 33 * bar).shot.current).toBe(cuts[0]);
     expect(show.shots.at(-1)).toMatchObject({ framing: 'outro', poiTo: 5, zoomTo: 1.3 });
+  });
+
+  it('divides a long chorus into its two pictures on the heads of its phrases, none of them short, and a pop song’s not at all', () => {
+    for (const [bpm, choruses] of [[120, [32, 45]], [174, [64, 24]], [90, [12, 20]], [240, [16, 70]]] as const) {
+      const { s, bar } = song(bpm);
+      let bar0 = 0;
+      const scenes = choruses.flatMap((n) => {
+        const pair = [['groove', 8], ['peak', n]] as const;
+        return pair.map(([kind, bars]) => {
+          const scene = { kind, energy: 1, bar0, bar1: bar0 + bars, t0: bar0 * bar, t1: (bar0 + bars) * bar };
+          bar0 += bars;
+          return scene;
+        });
+      });
+      const bars = Array.from({ length: bar0 }, (_, i) => ({ ...s.bars[0], t0: i * bar, t1: (i + 1) * bar, beat: i * 4 }));
+      const structure = { ...s, scenes, bars, lastMs: bar0 * bar };
+      const { backdrops, shots } = planShow(structure, { level: 'standard', seed: 3 });
+      scenes.forEach((scene, i) => {
+        if (scene.kind !== 'peak') return;
+        const parts = backdrops.filter((q) => q.t >= scene.t0 - 1 && q.t < scene.t1 - 1);
+        const ends = [...parts.slice(1).map((q) => q.t), scene.t1];
+        expect(parts[0].t).toBeCloseTo(scene.t0, 6);
+        parts.forEach((q, k) => {
+          expect((q.t - scene.t0) / (4 * bar)).toBeCloseTo(Math.round((q.t - scene.t0) / (4 * bar)), 6);
+          expect(ends[k] - q.t).toBeGreaterThan(7000);
+          expect(ends[k] - q.t).toBeLessThan(26_000);
+          // the pictures take turns, the next chorus's first another than this one's
+          expect(q.scene).toBe((k + (i > 1 ? 1 : 0)) % 2 === 0 ? 'tunnel' : 'kaleido');
+          // (the cover's own camera only where the cover is)
+          expect(shots.some((x) => x.t0 < ends[k] - 1 && x.t1 > q.t + 1)).toBe(q.scene === 'kaleido');
+        });
+        expect(new Set(parts.map((q) => q.variant)).size).toBe(parts.length);
+      });
+      for (const visualProfile of ['melodic_pop', 'jazz_lounge', 'classical'] as const satisfies VisualProfile[]) {
+        const pop = planShow(structure, { level: 'standard', seed: 3, visualProfile }).backdrops;
+        expect(pop.map((q) => q.t)).toEqual(scenes.map((x) => x.t0));
+      }
+    }
+  });
+
+  it('moves a verse’s picture on with its bars: a step on each bar line, the shot’s end its last', () => {
+    for (const visualProfile of ['electronic_cyber', 'melodic_pop'] as const) {
+      const { s, bar } = song();
+      const show = planShow(s, { level: 'standard', seed: 7, visualProfile });
+      const verse = show.shots.filter(q => q.t0 >= 4 * bar && q.t0 < 12 * bar);
+      expect(verse.map(q => q.steps?.map(x => [x.t / bar, x.at]))).toEqual([4, 8].map(b => [0, 1, 2, 3, 4].map(k => [b + k, k / 4])));
+      expect(show.shots.filter(q => q.framing || q.whip).every(q => !q.steps)).toBe(true);
+      const { phase } = at(show, 5.25 * bar).shot;
+      expect(phase - 0.25).toBeGreaterThan(0.4 * 0.25);
+      const soft = planShow(s, { level: 'standard', seed: 7, visualProfile, reducedFlash: true });
+      expect(at(soft, 5.25 * bar).shot.phase).toBeLessThan(phase);
+    }
   });
 
   it('alternates five separate choruses without consuming the five build lenses', () => {
@@ -155,6 +209,122 @@ describe('a song’s show', () => {
   it('opens the bars as the song gets under way', () => {
     const { show, bar } = song();
     expect(at(show, 4 * bar + 10).letterbox).toBeCloseTo(0, 5);
+  });
+});
+
+describe('a show that goes with the song’s sound', () => {
+  /** The same song with its sound: how loud each bar is (among a song's 18 dB), and the beats of a bar something is struck on, how hard. */
+  function heardSong(bpm: number, level: (bar: number) => number, struck: (bar: number) => [beat: number, strength: number][], options: Partial<Parameters<typeof planShow>[1]> = {}) {
+    const beat = 60_000 / bpm;
+    const bar = 4 * beat;
+    const plain = song(bpm);
+    const onsets = Array.from({ length: 52 }, (_, b) => struck(b).map(([k, strength]): SoundOnset => [(4 * b + k) * beat, strength, 0.5, 0.2])).flat();
+    const sound: SongSound = { frameMs: 100, energy: Array.from({ length: Math.ceil((52 * bar) / 100) }, (_, i) => 0.6 + 0.3 * level(Math.floor(((i + 0.5) * 100) / bar))), onsets };
+    const chart = plain.s;
+    const notes = chart.instants.map((x) => ({ t: x.t, lane: 0 }));
+    const sections = [section('intro', 0, 4, 0), section('verse', 4, 12, 0.6), section('pre-chorus', 12, 16, 0.9), section('chorus', 16, 24, 1), section('bridge', 24, 32, 0.3), section('chorus', 32, 40, 1), section('chorus', 40, 48, 1), section('outro', 48, 52, 0.1)];
+    const s = structureOf({ notes, lanes: keys4, timing: timingAt(bpm), sections, durationMs: 52 * bar, sound });
+    return { s, show: planShow(s, { level: 'standard', seed: 7, ...options }), bar, beat };
+  }
+  const usual = (bar: number) => (bar < 4 ? 0.1 : bar < 16 ? 0.7 : bar >= 24 && bar < 32 ? 0.2 : bar >= 48 ? 0.2 : 1);
+  /** A song with its hard hits off the beat: on 1, the half after 2, and 4. */
+  const syncopated = (): [number, number][] => [[0, 1], [0.5, 0.2], [1, 0.25], [1.5, 1], [2, 0.25], [2.5, 0.2], [3, 1], [3.5, 0.2]];
+
+  it('beats on what is struck, as hard as that is, and not on the beats it leaves empty', () => {
+    const { show, bar, beat } = heardSong(120, usual, syncopated);
+    const inBar = (kind: string, b: number, least = 0) => hitsOf(show, kind).filter((h) => h.a >= least && h.t >= b * bar - 1 && h.t < (b + 1) * bar - 1).map((h) => (h.t - b * bar) / beat);
+    // (a chorus's bar and a verse's, no phrase's first)
+    expect(inBar('bump', 18, 0.04)).toEqual([0, 1.5, 3]);
+    expect(inBar('pulse', 18, 0.9)).toEqual([0, 1.5, 3]);
+    expect(inBar('pulse', 6, 0.6)).toEqual([0, 1.5, 3]);
+    // without the sound it is every beat alike
+    const plain = hitsOf(song().show, 'pulse').filter((h) => h.t >= 18 * bar - 1 && h.t < 19 * bar - 1);
+    expect(plain.map((h) => (h.t - 18 * bar) / beat)).toEqual([0, 1, 2, 3]);
+  });
+
+  it('never beats more than three times a second, nor hard or with a flash more than twice, whatever is struck and however the song goes', () => {
+    const roll = () => Array.from({ length: 32 }, (_, i): [number, number] => [i / 8, 0.3 + 0.7 * ((i * 5) % 7) / 6]);
+    for (const bpm of [90, 128, 174, 200, 240]) {
+      for (const level of [usual, (bar: number) => (bar % 2 ? 1 : 0.2), (bar: number) => ((bar * 7) % 5) / 4]) {
+        const { show, s } = heardSong(bpm, level, roll, { level: 'high' });
+        const builds = s.scenes.filter((x) => x.kind === 'build');
+        // (a build's last bar beats on the half beats, too faint to count: "a build and its drop")
+        const beats = hitsOf(show, 'pulse').filter((h) => !builds.some((b) => h.t > b.t1 - (b.t1 - b.t0) / (b.bar1 - b.bar0) - 1 && h.t < b.t1 - 1)).map((h) => h.t);
+        for (let i = 1; i < beats.length; i++) expect(beats[i] - beats[i - 1], `${bpm} BPM at ${beats[i]}`).toBeGreaterThanOrEqual(BEAT_MIN_MS - 1.5);
+        const flashes = show.hits.filter((h) => h.kind === 'flash').map((h) => h.t);
+        for (let i = 1; i < flashes.length; i++) expect(flashes[i] - flashes[i - 1]).toBeGreaterThanOrEqual(FLASH_GAP_MS);
+        const hard = hitsOf(show, 'pulse').filter((h) => h.a > BETWEEN_BEATS).map((h) => h.t);
+        for (let i = 1; i < hard.length; i++) expect(hard[i] - hard[i - 1], `${bpm} BPM at ${hard[i]}`).toBeGreaterThanOrEqual(FLASH_GAP_MS - 1);
+      }
+    }
+    // (the harder of two so close is the one that keeps its light)
+    const { show, bar, beat } = heardSong(150, usual, () => [[0, 0.7], [1, 1], [2, 0.7], [3, 1]]);
+    const inBar = hitsOf(show, 'pulse').filter((h) => h.t >= 18 * bar - 1 && h.t < 19 * bar - 1);
+    expect(inBar.map((h) => [Math.round((h.t - 18 * bar) / beat), h.a > BETWEEN_BEATS])).toEqual([[0, false], [1, true], [2, false], [3, true]]);
+  });
+
+  it('dims within a beat where the song falls away in a verse, and is back at once with it', () => {
+    const { show, bar, beat, s } = heardSong(120, (b) => (b === 7 || b === 8 ? 0.1 : usual(b)), syncopated);
+    expect(s.scenes.map((x) => x.kind)).toEqual(['intro', 'groove', 'build', 'peak', 'break', 'build', 'peak', 'peak', 'outro']);
+    const before = at(show, 7 * bar - 100), away = at(show, 7 * bar + beat + 50), back = at(show, 9 * bar + 1);
+    expect(away.glow).toBeLessThan(before.glow - 0.25);
+    expect(away.speed).toBeLessThan(0.7 * before.speed);
+    expect(away.sat).toBeLessThan(before.sat);
+    expect(back.glow).toBeCloseTo(before.glow, 1);
+    // its return is a moment of its own, the bar line it fell away on is none
+    expect(hitsOf(show, 'burst').some((h) => Math.abs(h.t - 9 * bar) < 1)).toBe(true);
+    expect(hitsOf(show, 'burst').some((h) => Math.abs(h.t - 7 * bar) < 1)).toBe(false);
+  });
+
+  it('holds the light where the song is as loud as it was, and keeps a chorus over a verse over a quiet stretch', () => {
+    const { show, bar } = heardSong(120, usual, syncopated);
+    const light = (b: number) => at(show, b * bar - 1).glow;
+    expect(light(7)).toBeCloseTo(light(11), 6);
+    expect(light(23)).toBeGreaterThan(light(11) + 0.2);
+    expect(light(11)).toBeGreaterThan(light(29) + 0.1);
+    // a drop's look is there on its first beat, as without the sound
+    expect(at(show, 16 * bar)).toMatchObject({ dim: 0, letterbox: 0 });
+    expect(at(show, 16 * bar).glow).toBeCloseTo(light(23), 6);
+  });
+
+  it('keeps its strongest look for the climax: the choruses on the way there are between it and a verse', () => {
+    const { show, bar, s } = heardSong(120, usual, syncopated);
+    expect(s.scenes.filter((x) => x.kind === 'peak').map((x) => x.climax)).toEqual([false, true, true]);
+    const [verse, chorus, climax] = [11, 23, 39].map((b) => ({ ...at(show, b * bar - 1) }));
+    for (const track of ['glow', 'speed', 'sat', 'lines'] as const) {
+      expect(chorus[track], track).toBeGreaterThan(verse[track]);
+      expect((climax[track] - verse[track]) / (chorus[track] - verse[track]), track).toBeGreaterThan(1.5);
+    }
+    // there on its first beat, and its beats land harder
+    expect(at(show, 32 * bar).glow).toBeCloseTo(climax.glow, 6);
+    const hardest = (b: number) => Math.max(...hitsOf(show, 'bump').filter((h) => h.t >= b * bar - 1 && h.t < (b + 1) * bar - 1).map((h) => h.a));
+    expect(hardest(34)).toBeGreaterThan(1.3 * hardest(18));
+    // it opens on the tunnel, whichever of a song's choruses it is, and the two pictures still take turns
+    expect([17, 33, 41].map((b) => at(show, b * bar).backdrop)).toEqual(['kaleido', 'tunnel', 'kaleido']);
+    const early = heardSong(120, (b) => (b >= 32 && b < 48 ? 0.8 : usual(b)), syncopated).show;
+    expect([17, 33, 41].map((b) => at(early, b * bar).backdrop)).toEqual(['tunnel', 'kaleido', 'tunnel']);
+    // where the chorus goes on softer after it, the look comes down over a bar
+    const past = heardSong(120, (b) => (b >= 40 && b < 48 ? 0.85 : usual(b)), syncopated).show;
+    expect(at(past, 40 * bar).glow).toBeCloseTo(climax.glow, 1);
+    expect(at(past, 41 * bar).glow).toBeLessThan(climax.glow - 0.15);
+    // the chart alone does not tell which it is: every chorus has all of it
+    const plain = song().show;
+    expect(at(plain, 23 * bar - 1).glow).toBeCloseTo(at(plain, 39 * bar - 1).glow, 6);
+  });
+
+  it('breathes on what is struck in a quiet stretch, not on more than every other beat', () => {
+    const { show, bar, beat } = heardSong(120, usual, (b) => (b >= 24 && b < 32 ? [[0, 0.3], [2, 0.9], [3, 0.2]] : syncopated()));
+    const breaths = hitsOf(show, 'pulse').filter((h) => h.t >= 25 * bar - 1 && h.t < 27 * bar - 1);
+    const hard = breaths.filter((h) => h.a > 0.4).map((h) => (h.t - 25 * bar) / beat);
+    expect(hard).toEqual([2, 6]);
+    for (let i = 1; i < breaths.length; i++) expect(breaths[i].t - breaths[i - 1].t).toBeGreaterThanOrEqual(1.5 * beat - 1);
+  });
+
+  it('is the same every time, and the chart’s own where nothing is heard', () => {
+    const args = [128, usual, syncopated] as const;
+    expect(heardSong(...args).show).toEqual(heardSong(...args).show);
+    const { s } = song();
+    expect(s.heard).toBeUndefined();
   });
 });
 

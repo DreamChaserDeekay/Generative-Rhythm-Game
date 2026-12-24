@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { jacketFeatures, jacketMotionRisk, materialOf, materials, packedPois, type JacketFeatures, type StageMaterial } from '../stage/jacketForm';
+import { jacketFeatures, jacketMotionRisk, jacketPale, materialOf, materials, packedPois, type JacketFeatures, type StageMaterial } from '../stage/jacketForm';
 import { clamp, gradeMatrix, mix, smoothstep, srgbToLinear, turnMatrix } from '../stage/frameMath';
 import { JACKET_ART, packPrint, packShots, PRINT_FLOATS, SHOT_FLOATS, type PrintView } from '../stage/jacketArt';
 import { packWings, WING_ART, type WingState } from './wingArt';
@@ -48,6 +48,19 @@ void main() {
   gl_Position = vec4(position.xy, 0.0, 1.0);
 }`;
 
+/** What a scene's picture is drawn with, from the show's light and shade: about 1 in a verse once the play is warm. */
+export function sceneLight(s: Pick<StageState, 'glow' | 'dim'>): number {
+  return (0.42 + 0.95 * s.glow) * (1 - clamp(s.dim, 0, 1));
+}
+
+/**
+ * How much of FEVER's own light the backdrop has: all of it in a verse or a chorus, less where the show goes dark
+ * with the song. It goes by the square, as the light of the picture under it does (near enough).
+ */
+export function feverLight(s: Pick<StageState, 'glow' | 'dim' | 'fever'>): number {
+  return s.fever * Math.min(1, sceneLight(s)) ** 2;
+}
+
 /** Four vec4s per scene (uScene): the one in view, then the one it is coming from. */
 export const SCENE_FLOATS = 16;
 
@@ -64,6 +77,8 @@ export interface SceneView {
   reduced: boolean;
   /** jacketForm's materials, by index. */
   material: number;
+  /** How far a cover that flickers in motion holds its scenes back (jacketMotionRisk: 0..1). */
+  risk: number;
   jacket: Readonly<JacketFeatures>;
   colors: Readonly<Palette>;
 }
@@ -86,6 +101,13 @@ function lit(out: THREE.Vector3 | THREE.Vector4, from: Rgb, to: Rgb, share: numb
   out.y = srgbToLinear(mix(from[1], to[1], share)) * gain;
   out.z = srgbToLinear(mix(from[2], to[2], share)) * gain;
 }
+
+/** How far the tunnel's wall is lifted beside the lanes (the print's ink curve of jacketArt, further): none of it on a bright backdrop, for a cover that flickers in motion or under 번쩍임 줄이기. */
+const TUNNEL_LIFT = 1.8;
+/** How much brighter the picture is on a beat, and the most a beat a note was hit on counts for: 번쩍임 줄이기 and a pale cover have the hit's part left out. */
+const BEAT_LIGHT = 0.2;
+const BEAT_LIGHT_REDUCED = 0.14;
+const BEAT_MOST = 1.5;
 
 /** A tunnel's or a ring's pace: a faster scroll brings it on, a bright backdrop holds it back (WCAG 2.3.1). */
 const paced = (speed: number, most: number, high: number) => mix(mix(1, most, clamp((speed - 1) / 0.85, 0, 1)), 1, high);
@@ -117,16 +139,20 @@ export function packScene(out: Float32Array, at: number, scene: number, variant:
     out[at] = seg;
     out[at + 1] = jacket.angle * 0.35 + flow * 0.028;
     out[at + 2] = sides ? Math.cos(seg * 0.5) : 0;
-    // WCAG 2.3.1 safety: the wall keeps a constant scroll (0.22 / 0.12) and its LOD floor, whatever the scroll speed
-    out[at + 3] = flow * mix(0.22, 0.12, high);
-    out[at + 7] = 2.1 + 2.8 * high + 1.1 * reduced;
+    // WCAG 2.3.1 safety: the wall keeps a constant scroll (0.22 / 0.12) and its LOD floor, whatever the scroll speed,
+    // and a cover that flickers in motion is held back as a bright backdrop is
+    const held = Math.max(high, v.risk);
+    out[at + 3] = flow * mix(0.22, 0.12, held);
+    out[at + 7] = 2.1 + 2.8 * held + 1.1 * reduced;
     out[at + 11] = v.ribFlow * mix(3.2, 1.6, high) * paced(v.speed, 1.22, high);
     // Boosted low/default-brightness rib clarity (bright at b=0.35, safely damped as high -> 1.0 for WCAG)
-    const beat = Math.min(pulse, 0.85);
+    const beat = Math.min(pulse, mix(1.3, 0.85, Math.max(high, reduced)));
     const clear = mix(1.22, 0.24, high) * (1 - 0.72 * reduced);
     tinted(out, at + 4, colors.accent, WHITE, 0.36, 0.94 * clear * (0.72 + 0.45 * beat + 0.25 * fever));
     tinted(out, at + 8, colors.main, WHITE, 0.55, (v.material === 6 ? 0.92 : 0.78) * clear * (0.75 + 0.40 * beat));
     tinted(out, at + 12, colors.main, WHITE, 0.45, 0.42 + 0.52 * beat);
+    // The wall's own light, toward the sides: a chorus's picture is no darker than the verse's before it.
+    out[at + 15] = TUNNEL_LIFT * (1 - held) * (1 - reduced);
   } else if (scene === 0) {
     // The field tilted gently by the cover's dominant orientation, and two wells of its colours round its bright centroid.
     // (the flow already has the profile's pace in it, so a profile that changes mid-track moves nothing)
@@ -254,6 +280,7 @@ vec3 tunnel(vec2 p, int at, out vec3 emissive) {
   vec3 c = pic(vec2(a / PI, depth * 0.35 + wall.w), ribs.w + 1.6 * log2(1.0 + depth));
   float fog = smoothstep(0.04, 0.56, rEuclid);
   c *= fog;
+  c += c * (1.0 - min(c, 1.0)) * (uScene[at + 3].w * smoothstep(0.12, 0.40, abs(vUv.x - uCenter.x)));
 
   // Perspective log(rPoly) rib spacing: guarantees 4-6 crisp advancing wireframe ribs across BOTH left & right wings (rPoly 0.14..1.72)
   float logR = -log(max(rPoly, 0.04));
@@ -448,9 +475,9 @@ export class StageBackdropPass {
     const { main, accent } = this.palette;
     const bright = backdropBrightness(options.brightness);
     const { reducedFlash: reduced } = options;
-    this.print = { aspect: 16 / 9, roll: 0, pulse: 0, bright, pois: packedPois(), angle: 0, risk: 0, reduced, still: !!options.still };
+    this.print = { aspect: 16 / 9, roll: 0, pulse: 0, bright, pois: packedPois(), angle: 0, risk: 0, pale: 0, reduced, still: !!options.still };
     this.sceneView = {
-      flow: this.flow, ribFlow: this.ribFlow, pulse: 0, fever: 0, bright, speed: 1, reduced, material: 0, jacket: this.jacketFeat, colors: this.palette,
+      flow: this.flow, ribFlow: this.ribFlow, pulse: 0, fever: 0, bright, speed: 1, reduced, material: 0, risk: 0, jacket: this.jacketFeat, colors: this.palette,
     };
     this.material = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
@@ -621,6 +648,7 @@ export class StageBackdropPass {
     const pulse = this.options.still ? 0 : s.pulse;
     const bright = backdropBrightness(this.options.brightness);
     const dim = clamp(s.dim, 0, 1);
+    const fever = feverLight(s);
     const high = smoothstep(0.72, 1, bright);
     const stem = finale?.dominantStem;
     const struck = trace?.lastStem;
@@ -649,7 +677,8 @@ export class StageBackdropPass {
     packPrint(u.uPrint.value, this.cuts, this.print);
     u.uCenter.value.set(this.centerX, this.centerY);
     // (the point read is turned by +roll, which shows the backdrop leaning with the lane)
-    turnMatrix(u.uTurn.value, 0, roll, u.uAspect.value, 1 / (1 + 0.5 * s.zoom + 0.032 * Math.min(pulse, 1)));
+    const beat = Math.min(pulse, reduced ? 1 : mix(BEAT_MOST, 1, this.print.pale));
+    turnMatrix(u.uTurn.value, 0, roll, u.uAspect.value, 1 / (1 + 0.5 * s.zoom + 0.032 * beat));
 
     const from = BACKDROPS.indexOf(s.backdropFrom);
     const to = BACKDROPS.indexOf(s.backdrop);
@@ -658,10 +687,11 @@ export class StageBackdropPass {
     view.flow = this.flow;
     view.ribFlow = this.ribFlow;
     view.pulse = pulse;
-    view.fever = s.fever;
+    view.fever = fever;
     view.bright = bright;
     view.speed = speed;
     view.material = wings.material;
+    view.risk = this.print.risk;
     view.jacket = this.jacketFeat;
     view.colors = this.palette;
     // (a wide outro shot takes the whole stage)
@@ -676,19 +706,19 @@ export class StageBackdropPass {
     const mono = smoothstep(0.18, 0.06, this.jacketFeat.chroma);
     const sat = Math.min(2, s.sat / Math.max(0.05, filterSat(s.sat))) * mix(1, 0.38, mono);
     const hue = (s.hue * Math.PI) / 180;
-    gradeMatrix(u.uGrade.value, sat, hue, (0.42 + 0.95 * s.glow) * (1 + 0.14 * Math.min(pulse, 1)) * (1 - dim));
+    gradeMatrix(u.uGrade.value, sat, hue, sceneLight(s) * (1 + mix(reduced ? BEAT_LIGHT_REDUCED : BEAT_LIGHT, BEAT_LIGHT_REDUCED, Math.max(high, this.print.pale)) * beat));
     gradeMatrix(u.uGlowGrade.value, 1, hue, (0.45 + 0.72 * s.glow) * (1 - dim));
 
     const hdr = Math.max(0.4, emissiveScale) * (reduced ? 0.5 : 1.0);
     u.uBright.value = bright;
     u.uGlowLight.value = (0.45 + 0.55 * bright) * hdr;
     const profile = profSpec.shaderIndex;
-    lit(u.uFeverLight.value, accent, accent, 0, s.fever > 0.001 ? 0.035 * s.fever * mix(0.45, 1, smoothstep(0, 2, profile)) * hdr : 0);
+    lit(u.uFeverLight.value, accent, accent, 0, fever > 0.001 ? 0.035 * fever * mix(0.45, 1, smoothstep(0, 2, profile)) * hdr : 0);
     // The rings between the scenes' own light: none in a tunnel, nor for serene classical / jazz.
     const isTunnel = mix(from === 2 ? 1 : 0, to === 2 ? 1 : 0, s.backdropMix);
     const ringed = smoothstep(0.6, 2.1, profile);
     lit(u.uRing.value, accent, main, 0.35, isTunnel < 0.98 && ringed > 0.01
-      ? (0.20 + 0.24 * pulse + 0.22 * s.fever) * (1 - dim) * (1 - high) * (reduced ? 0 : 1) * ringed * (1 - isTunnel) * 0.58 * hdr : 0);
+      ? (0.20 + 0.24 * pulse + 0.22 * fever) * (1 - dim) * (1 - high) * (reduced ? 0 : 1) * ringed * (1 - isTunnel) * 0.58 * hdr : 0);
     u.uRing.value.w = this.ribFlow * mix(3.6, 2.0, high) * paced(speed, 1.30, high);
     const front = 0.14 + 1.65 * s.burst;
     u.uBurstLight.value = s.burstLight;
@@ -739,6 +769,7 @@ export class StageBackdropPass {
       this.print.pois = packedPois(colors, SWATCH_PX);
       this.print.angle = feat.angle;
       this.print.risk = jacketMotionRisk(feat);
+      this.print.pale = jacketPale(colors);
       this.palette = paletteOf(colors, this.options.seed);
       this.texture.needsUpdate = true;
       this.options.onPalette?.(this.palette);

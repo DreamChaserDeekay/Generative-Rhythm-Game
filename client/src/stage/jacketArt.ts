@@ -2,8 +2,9 @@ import { clamp, mix, smoothstep, turnMatrix } from './frameMath';
 import type { ShotState } from './sample';
 import type { ShotCue } from './show';
 
-/** Three vec4s per camera plus a transition: what packPrint works the frame's cameras out of. */
-export const SHOT_FLOATS = 28;
+/** Three vec4s per camera, a transition and how much of its move each camera has made: what packPrint works the frame's cameras out of. */
+export const SHOT_FLOATS = 30;
+const PHASE_AT = 28;
 
 function packLens(data: Float32Array, offset: number, cue: Readonly<ShotCue>, progress: number): void {
   data[offset] = cue.mode;
@@ -29,6 +30,8 @@ export function packShots(data: Float32Array, shot: ShotState, still: boolean, r
   data[25] = still || reduced ? 0 : shot.whipAmt;
   data[26] = shot.current.whipDirX;
   data[27] = shot.current.whipDirY;
+  data[PHASE_AT] = still ? 0.5 : shot.phase;
+  data[PHASE_AT + 1] = 1;
 }
 
 /** What the cameras depend on besides their shots: the screen, the stage at this moment and the jacket (jacketForm). */
@@ -39,10 +42,11 @@ export interface PrintView {
   pulse: number;
   /** 배경 밝기 as the shader has it (backdropBrightness). */
   bright: number;
-  /** The jacket's spots (packedPois), the angle of its strongest lines and how it flickers in motion (jacketMotionRisk). */
+  /** The jacket's spots (packedPois), the angle of its strongest lines, how it flickers in motion (jacketMotionRisk) and how pale it is (jacketPale). */
   pois: Float32Array;
   angle: number;
   risk: number;
+  pale: number;
   reduced: boolean;
   still: boolean;
 }
@@ -53,14 +57,21 @@ export const PRINT_FLOATS = 36;
 /** How the moment and the jacket hold the cameras back. */
 interface Restraint { high: number; calm: number; free: number; beat: number }
 
+/** How much nearer the print comes on a beat: a verse's a little, a chorus's as it always has. */
+const VERSE_BEAT = 0.018;
+const CHORUS_BEAT = 0.06;
+/** A beat the player has struck counts for up to this much of one (the director adds the hit to it). */
+const BEAT_MOST = 1.4;
+/** The print's highlights glint on a beat harder than this only: not on the softer ones in between (show.ts BETWEEN_BEATS), struck or not. */
+const GLINT_FROM = 0.55;
+
 /** The camera of the shot at `cut` of `cuts` for this frame, into the four vec4s from `at`. */
-function packCamera(out: Float32Array, at: number, cuts: Float32Array, cut: number, view: Readonly<PrintView>, held: Restraint, slide: number, smear: number): void {
+function packCamera(out: Float32Array, at: number, cuts: Float32Array, cut: number, phase: number, view: Readonly<PrintView>, held: Restraint, slide: number, smear: number): void {
   const mode = cuts[cut], along = cuts[cut + 3];
   const zoomFrom = cuts[cut + 4], zoomTo = cuts[cut + 5];
   const bankTo = cuts[cut + 8], levels = cuts[cut + 10], framing = cuts[cut + 11];
   const dirX = cuts[26], dirY = cuts[27];
   const { high, calm, free, beat } = held;
-  const phase = smoothstep(0, 1, along);
   const motion = (1 - 0.65 * calm) * (1 - 0.6 * high);
   const chorus = framing <= -0.5 ? free : 0;
   const tilt = (1 - phase * levels) * motion;
@@ -77,8 +88,8 @@ function packCamera(out: Float32Array, at: number, cuts: Float32Array, cut: numb
     const wide = Math.max(1.38, zoomFrom * 0.83);
     const closeUp = clamp(zoomTo * 1.18, 2.35, 2.95);
     zoom = mix(zoom, mix(wide, closeUp, framing < -1.5 ? 1 - travel : travel), chorus);
-    zoom *= 1 + chorus * beat * (mode === 5 ? 0.026 : 0.060);
   }
+  zoom *= 1 + beat * mix(VERSE_BEAT, mode === 5 ? 0.026 : CHORUS_BEAT, chorus);
   if (mode === 5) zoom *= 1 + 0.08 * beat;
 
   // Frame the subject near a third so the lane does not cover the entire
@@ -156,19 +167,21 @@ export function packPrint(out: Float32Array, cuts: Float32Array, view: Readonly<
   const high = Math.max(view.risk, smoothstep(0.72, 1, view.bright));
   const calm = view.reduced || view.still ? 1 : 0;
   const free = (1 - calm) * (1 - high);
-  const held = { high, calm, free, beat: Math.min(view.pulse, 1) * free };
+  const held = { high, calm, free, beat: Math.min(view.pulse, BEAT_MOST) * free };
   const blend = cuts[24], whip = cuts[25] * free;
   const slide = 0.42 * whip * Math.max(1, view.aspect);
   // (a smear too short to see is not drawn: it costs four more readings of the print)
   const smear = 0.035 * whip * Math.hypot(cuts[26], cuts[27]) > 0.0001 ? 0.035 * whip : 0;
-  packCamera(out, 0, cuts, 0, view, held, (blend - 1) * slide, smear);
-  packCamera(out, 16, cuts, 12, view, held, blend * slide, smear);
+  packCamera(out, 0, cuts, 0, cuts[PHASE_AT], view, held, (blend - 1) * slide, smear);
+  packCamera(out, 16, cuts, 12, cuts[PHASE_AT + 1], view, held, blend * slide, smear);
   // the share of the shot in view, how soft the print is and its softest edge, and the light of its highlights
   out[32] = blend >= 0.999 ? 1 : mix(smoothstep(0, 1, blend), smoothstep(0.42, 0.58, blend), whip);
   out[33] = 0.62 + 2 * high + (view.reduced ? 1.2 : 0);
   // Filter repeated fine edges before moving them, not after composition.
   out[34] = 5.65 * view.risk;
-  out[35] = (0.24 + 0.34 * held.beat) * (1 - 0.72 * high) * (1 - 0.75 * calm);
+  // (a hard beat lights those up, and a pale cover is a highlight all over: next to none of it there, WCAG 2.3.1)
+  const glint = Math.max(0, held.beat - GLINT_FROM) / (BEAT_MOST - GLINT_FROM);
+  out[35] = (0.24 + 0.34 * glint * (1 - 0.85 * view.pale)) * (1 - 0.72 * high) * (1 - 0.75 * calm);
 }
 
 /** Always project the entire viewport onto one print. The only screen-space

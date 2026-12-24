@@ -10,12 +10,15 @@ import type { VfxTextureSet } from './vfxTextures';
  * Powers four commercial rhythm-game spectacle layers strictly respecting SDR note readability,
  * judge-line stability, WCAG 2.3.1 photosensitivity limits, `reducedFlash`, and `still`:
  *   1. Combo Milestone Outer Light Bursts (50 / 100 / 200 / 500 / 1000+): twin outer-flank 3D chevron
- *      wing waves + outer `emblem_milestone` crests strictly behind `trackOccluder` (`renderOrder = -1.1`).
- *   2. FEVER Activation 3D Outer Shockwave & x2..x5 Persistent Holographic Stage Crests (`emblem_fever`).
+ *      wing waves strictly behind `trackOccluder` (`renderOrder = -1.1`).
+ *   2. FEVER Activation 3D Outer Shockwave (x2..x5).
  *   3. Intro Power-Up Convergence Halo & Clear / Full Combo / ALL PERFECT 3D Ceremonial Finale
  *      (`emblem_clear` + ascending celebratory 3D embers).
  *   4. TRACK CRASH 3D Shatter Finale: 64 GPU-instanced tumbling obsidian-crystal track shards +
  *      48 short-circuit electrical sparks + fractured `emblem_crash` horizon emblem.
+ *
+ * No emblem stands beside the track during the song. FEVER's winged crests did as long as it lasted, and a
+ * milestone's star for a moment, mostly just before FEVER: taken out at the user's request (2026-12-24).
  *
  * Idle frames hide every group (`visible = false`, 0 draw calls) for bit-exact 0/255 SDR preservation.
  */
@@ -62,17 +65,15 @@ export interface FeverStageSpec {
   readonly warpBoost: number;
   /** Additional laser/spotlight harmonic lift (WCAG-bounded). */
   readonly stageLift: number;
-  /** Emblem wing crest scale multiplier. */
-  readonly crestScale: number;
 }
 
 /** Multi-stage FEVER x2..x5 3D arena evolution specs (all WCAG red-safe, R/(R+G+B) <= 0.62). */
 export const FEVER_STAGE_SPECS: Readonly<Record<FeverStageTier, FeverStageSpec>> = {
-  0: { label: '', primaryHex: 0x37e2ff, secondaryHex: 0x7a5cff, accentHex: 0xff3ca6, warpBoost: 0, stageLift: 0, crestScale: 0 },
-  1: { label: 'x2', primaryHex: 0x37e2ff, secondaryHex: 0x2a88ff, accentHex: 0x62f5ff, warpBoost: 0.18, stageLift: 0.12, crestScale: 0.92 },
-  2: { label: 'x3', primaryHex: 0xa855ff, secondaryHex: 0x37e2ff, accentHex: 0xff62c8, warpBoost: 0.34, stageLift: 0.22, crestScale: 1.02 },
-  3: { label: 'x4', primaryHex: 0xffcf48, secondaryHex: 0x37e2ff, accentHex: 0xff70b8, warpBoost: 0.5, stageLift: 0.32, crestScale: 1.12 },
-  4: { label: 'x5', primaryHex: 0xeafbff, secondaryHex: 0xffcf48, accentHex: 0xc56bff, warpBoost: 0.66, stageLift: 0.42, crestScale: 1.24 },
+  0: { label: '', primaryHex: 0x37e2ff, secondaryHex: 0x7a5cff, accentHex: 0xff3ca6, warpBoost: 0, stageLift: 0 },
+  1: { label: 'x2', primaryHex: 0x37e2ff, secondaryHex: 0x2a88ff, accentHex: 0x62f5ff, warpBoost: 0.18, stageLift: 0.12 },
+  2: { label: 'x3', primaryHex: 0xa855ff, secondaryHex: 0x37e2ff, accentHex: 0xff62c8, warpBoost: 0.34, stageLift: 0.22 },
+  3: { label: 'x4', primaryHex: 0xffcf48, secondaryHex: 0x37e2ff, accentHex: 0xff70b8, warpBoost: 0.5, stageLift: 0.32 },
+  4: { label: 'x5', primaryHex: 0xeafbff, secondaryHex: 0xffcf48, accentHex: 0xc56bff, warpBoost: 0.66, stageLift: 0.42 },
 };
 
 /**
@@ -566,7 +567,6 @@ export class CinematicFx3D {
   private readonly emberGeo: THREE.InstancedBufferGeometry;
 
   private readonly milestoneWings: readonly [DualPlane, DualPlane];
-  private readonly outerCrests: readonly [DualPlane, DualPlane];
   private readonly centerCrest: DualPlane;
   private readonly shockHalo: DualPlane;
   private readonly shatterSceneMesh: THREE.Mesh;
@@ -676,10 +676,10 @@ export class CinematicFx3D {
     wingR.bloomMesh.rotation.copy(wingR.sceneMesh.rotation);
     this.milestoneWings = [wingL, wingR];
 
-    // 2) Twin outer floating holographic emblem crests (FEVER x2..x5 & milestone crests, unclipped in open side sky)
+    // 2) Ceremonial central crest (used ONLY during endings/TRACK CRASH — above darkened ending shade 2.6, below shatter 4.6)
     this.crestGeo = new THREE.PlaneGeometry(4.8, 4.8);
     const makeCrestUniforms = (srgb: number) => ({
-      uEmblemTex: { value: emblems.fever },
+      uEmblemTex: { value: emblems.clear },
       uRingTex: { value: vfx.ring },
       uPrimary: { value: new THREE.Color(0x37e2ff) },
       uSecondary: { value: new THREE.Color(0x7a5cff) },
@@ -689,26 +689,13 @@ export class CinematicFx3D {
       uGain: { value: 0 },
       uOutputSrgb: { value: srgb },
     });
-    const crestL = makeDual(this.crestGeo, EMBLEM_CREST_FRAGMENT, makeCrestUniforms, -1.12);
-    const crestR = makeDual(this.crestGeo, EMBLEM_CREST_FRAGMENT, makeCrestUniforms, -1.12);
-    crestL.sceneMesh.position.set(-(this.halfW + 7.1), 1.05, -18);
-    crestL.sceneMesh.rotation.set(-0.28, 0.14, 0);
-    crestL.bloomMesh.position.copy(crestL.sceneMesh.position);
-    crestL.bloomMesh.rotation.copy(crestL.sceneMesh.rotation);
-    crestR.sceneMesh.position.set(this.halfW + 7.1, 1.05, -18);
-    crestR.sceneMesh.rotation.set(-0.28, -0.14, 0);
-    crestR.bloomMesh.position.copy(crestR.sceneMesh.position);
-    crestR.bloomMesh.rotation.copy(crestR.sceneMesh.rotation);
-    this.outerCrests = [crestL, crestR];
-
-    // 3) Ceremonial central crest (used ONLY during endings/TRACK CRASH — above darkened ending shade 2.6, below shatter 4.6)
     this.centerCrest = makeDual(this.crestGeo, EMBLEM_CREST_FRAGMENT, makeCrestUniforms, 3.2);
     this.centerCrest.sceneMesh.position.set(0, 0.45, -13.5);
     this.centerCrest.sceneMesh.rotation.set(-0.42, 0, 0);
     this.centerCrest.bloomMesh.position.copy(this.centerCrest.sceneMesh.position);
     this.centerCrest.bloomMesh.rotation.copy(this.centerCrest.sceneMesh.rotation);
 
-    // 4) Hollow outer-corridor shockwave halo (FEVER activation & Intro power-up, masked strictly outside track lanes)
+    // 3) Hollow outer-corridor shockwave halo (FEVER activation & Intro power-up, masked strictly outside track lanes)
     this.haloGeo = new THREE.PlaneGeometry(18, 16);
     this.shockHalo = makeDual(
       this.haloGeo,
@@ -728,7 +715,7 @@ export class CinematicFx3D {
     this.shockHalo.bloomMesh.position.copy(this.shockHalo.sceneMesh.position);
     this.shockHalo.bloomMesh.rotation.copy(this.shockHalo.sceneMesh.rotation);
 
-    // 5) TRACK CRASH 64 GPU-instanced tumbling 3D shards (normal blended obsidian + glowing rim; additive bloom rim)
+    // 4) TRACK CRASH 64 GPU-instanced tumbling 3D shards (normal blended obsidian + glowing rim; additive bloom rim)
     this.shatterGeo = buildShatterGeometry(this.halfW, this.trackLength);
     this.shatterSceneMat = makeMat(
       SHATTER_SHARD_VERTEX,
@@ -889,7 +876,7 @@ export class CinematicFx3D {
     const milestoneActive = stageGameplayFx && !this.still && msAge >= 0 && msAge < BURST_DURATION_MS;
     const msP = milestoneActive ? msAge / BURST_DURATION_MS : 0;
 
-    // 2) Active FEVER activation shockwave & persistent outer crests (disabled when 스테이지 연출 is off)
+    // 2) Active FEVER activation shockwave (disabled when 스테이지 연출 is off)
     const effFeverTier: FeverStageTier = stageGameplayFx ? feverTier : 0;
     const fvAge = perfNow - this.feverShockStartMs;
     const feverShockActive = stageGameplayFx && !this.still && fvAge >= 0 && fvAge < FEVER_SHOCK_DURATION_MS;
@@ -914,13 +901,12 @@ export class CinematicFx3D {
 
     // Hide all children first, then enable strictly active rigs (guarantees 0 draw calls when idle!)
     for (const w of this.milestoneWings) w.sceneMesh.visible = w.bloomMesh.visible = false;
-    for (const c of this.outerCrests) c.sceneMesh.visible = c.bloomMesh.visible = false;
     this.centerCrest.sceneMesh.visible = this.centerCrest.bloomMesh.visible = false;
     this.shockHalo.sceneMesh.visible = this.shockHalo.bloomMesh.visible = false;
     this.shatterSceneMesh.visible = this.shatterBloomMesh.visible = false;
     this.emberSceneMesh.visible = this.emberBloomMesh.visible = false;
 
-    const anyActive = milestoneActive || feverShockActive || effFeverTier > 0 || introActive || shatterActive || celebrateActive;
+    const anyActive = milestoneActive || feverShockActive || introActive || shatterActive || celebrateActive;
     this.sceneGroup.visible = anyActive;
     this.bloomGroup.visible = anyActive && bloomMult > 0.005;
 
@@ -964,53 +950,7 @@ export class CinematicFx3D {
       }
     }
 
-    // ── B) Twin Outer Holographic Emblem Crests (FEVER x2..x5 persistent evolution OR milestone crest) ──
-    if (effFeverTier > 0 || milestoneActive) {
-      const useMilestone = milestoneActive && effFeverTier === 0;
-      const tex = useMilestone ? this.emblems.milestone : this.emblems.fever;
-      const spec = FEVER_STAGE_SPECS[effFeverTier];
-      const [pHex, sHex] = useMilestone ? MILESTONE_PALETTE[this.milestoneTier] : [spec.primaryHex, spec.secondaryHex];
-      this.priColor.setHex(pHex);
-      this.secColor.setHex(sHex);
-
-      // Slow harmonic drift on x5 (<= 0.12 Hz, zero WCAG flashes!)
-      if (effFeverTier === 4 && !this.still && !this.reducedFlash) {
-        this.priColor.offsetHSL((tSec * 0.08) % 1, 0, 0);
-        this.secColor.offsetHSL((tSec * 0.08 + 0.25) % 1, 0, 0);
-      }
-
-      const env = useMilestone ? Math.sin(msP * Math.PI) : 0.65 + 0.12 * effFeverTier;
-      const scale = useMilestone ? 0.82 + msP * 0.28 : spec.crestScale * 0.92;
-      const hoverY = this.still ? 1.05 : 1.05 + Math.sin(tSec * 1.1) * 0.16;
-      const glint = this.still ? 0.5 : ((tSec * 0.45) % 1.8) - 0.4;
-      const sceneGain = (useMilestone ? 0.42 : 0.30 + 0.055 * effFeverTier) * env * rfScale;
-      const bloomGain = sceneGain * 0.52 * bloomMult;
-
-      for (let i = 0; i < 2; i++) {
-        const c = this.outerCrests[i];
-        const side = i === 0 ? -1 : 1;
-        c.sceneMesh.visible = true;
-        c.bloomMesh.visible = bloomMult > 0.005;
-        c.sceneMesh.position.set(side * (this.halfW + 7.1), hoverY, -18);
-        c.sceneMesh.scale.set(side * scale, scale, 1);
-        c.bloomMesh.position.copy(c.sceneMesh.position);
-        c.bloomMesh.scale.copy(c.sceneMesh.scale);
-        for (const [mat, gain] of [
-          [c.sceneMat, sceneGain],
-          [c.bloomMat, bloomGain],
-        ] as const) {
-          mat.uniforms.uEmblemTex.value = tex;
-          mat.uniforms.uPrimary.value.copy(this.priColor);
-          mat.uniforms.uSecondary.value.copy(this.secColor);
-          mat.uniforms.uTime.value = tSec;
-          mat.uniforms.uGlint.value = glint;
-          mat.uniforms.uRingMix.value = useMilestone ? 0.35 : 0;
-          mat.uniforms.uGain.value = gain;
-        }
-      }
-    }
-
-    // ── C) Hollow Shockwave Halo (FEVER activation OR Intro power-up) ──
+    // ── B) Hollow Shockwave Halo (FEVER activation OR Intro power-up) ──
     if (feverShockActive || introActive) {
       const isFever = feverShockActive;
       const p = isFever ? fvP : Math.min(1, Math.max(0, stage ? stage.line : 0.5));
@@ -1037,7 +977,7 @@ export class CinematicFx3D {
       }
     }
 
-    // ── D) Ceremonial Central Horizon Crest (Intro / Clear / FC / ALL PERFECT / TRACK CRASH ONLY) ──
+    // ── C) Ceremonial Central Horizon Crest (Intro / Clear / FC / ALL PERFECT / TRACK CRASH ONLY) ──
     if (celebrateActive || shatterActive) {
       const isCrash = shatterActive;
       const tex = isCrash ? this.emblems.crash : this.emblems.clear;
@@ -1091,7 +1031,7 @@ export class CinematicFx3D {
       }
     }
 
-    // ── E) TRACK CRASH 3D Tumbling Shatter Shards ──
+    // ── D) TRACK CRASH 3D Tumbling Shatter Shards ──
     if (shatterActive) {
       this.shatterGeo.instanceCount = lowTier ? 32 : SHATTER_SHARD_COUNT;
       const crashSec = endingKind === 'crashed' ? endSec : Math.max(0.08, (stage?.crack ?? 0.2) * 0.6);
@@ -1106,7 +1046,7 @@ export class CinematicFx3D {
       this.shatterBloomMat.uniforms.uGain.value = bloomGain;
     }
 
-    // ── F) GPU-Instanced 3D Sparks (TRACK CRASH) or Ascending Celebratory Embers (CLEAR / FC / AP) ──
+    // ── E) GPU-Instanced 3D Sparks (TRACK CRASH) or Ascending Celebratory Embers (CLEAR / FC / AP) ──
     if (shatterActive || celebrateActive) {
       this.emberGeo.instanceCount = lowTier ? 24 : CINEMATIC_EMBER_COUNT;
       const isCrash = shatterActive;
@@ -1148,7 +1088,7 @@ export class CinematicFx3D {
     this.haloGeo.dispose();
     this.shatterGeo.dispose();
     this.emberGeo.dispose();
-    for (const d of [...this.milestoneWings, ...this.outerCrests, this.centerCrest, this.shockHalo]) {
+    for (const d of [...this.milestoneWings, this.centerCrest, this.shockHalo]) {
       d.sceneMat.dispose();
       d.bloomMat.dispose();
     }

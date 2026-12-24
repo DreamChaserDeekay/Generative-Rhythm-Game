@@ -25,10 +25,12 @@ import { PadPlayControls, type PadPlayAction } from '../input/padPlay';
 import { laneTakes, playActionsOf, type PlayAction } from '../input/playKeys';
 import { CameraFx, type CameraPoseFx } from '../render/cameraFx';
 import { comboMilestoneReached, type EndingCinematicKind, type EndingCinematicState } from '../render/cinematicFx';
+import { emblemUrl } from '../render/emblemTextures';
 import { guard } from '../render/frameWatch';
 import { classifyHitGrade, resolveInstrumentVoice } from '../render/hitVfx';
 import { hexString } from '../render/noteColors';
 import { GRADE_COLORS } from '../render/palette';
+import { picture } from '../render/pictures';
 import type { SkinArt } from '../render/skinArt';
 import {
   entryPose,
@@ -64,6 +66,7 @@ import {
 import { StageLayers, type StageRoots } from '../stage/layers';
 import { cssColor, jacketPalette, stageLight, type Palette, type StageLight } from '../stage/palette';
 import { seedOf } from '../stage/show';
+import type { SongSound } from '../stage/sound';
 import { HUD_UNIT, TrackRenderer, type PostStageFrame, type TrackFrame } from '../render/TrackRenderer';
 import { LONG_OF } from '../render/tintArt';
 import {
@@ -176,6 +179,8 @@ type Pacer = { kind: 'share'; ratio: number } | { kind: 'ghost'; scores: number[
 const MIN_LEAD_IN_MS = 1500;
 const FIRST_NOTE_DELAY_MS = 3000;
 const RESUME_LEAD_IN_MS = 1500;
+/** The start waits this long at most for the song's sound to come from the server, everything else being ready (ms). */
+const SOUND_WAIT_MS = 800;
 /**
  * The end begins this long after the last note (1500 until 2026-11-26), and a full play's not before its song has
  * been heard out (songEndMs, 2026-12-05: a song going on past its last note was muffled out there).
@@ -298,6 +303,12 @@ export class PlayController {
   /** Phase 3 per-song AI Stage Director script (instant deterministic fallback, upgraded asynchronously via Gemini API). */
   private stageScript: StageScript | null = null;
   private readonly stageDirective: StageDirective = restStageDirective();
+  /**
+   * What is heard of the song, asked for as the play is made ready (null: not a song of the library's, or no show),
+   * and what came of it, until the show is planned by it (takeSound).
+   */
+  private readonly hearing: Promise<void> | null = null;
+  private songSound: SongSound | null = null;
   private lastAudioPerfMs = 0;
   private disposed = false;
   /** Song main palette RGB (0..1) passed to the GPU post-processing wash pass. */
@@ -586,9 +597,18 @@ export class PlayController {
           .catch(() => {
             // Offline or server without stage-script support: deterministic fallback remains active
           });
+        this.hearing = api
+          .sound(this.songId)
+          .then((sound) => {
+            this.songSound = sound;
+          })
+          .catch(() => {
+            // An older server, or a song without its analysis: the show goes by the chart alone
+          });
       }
     }
     setup.canvas.dataset.stageFx = this.director ? settings.stageFx : 'off';
+    setup.canvas.dataset.stageSound = 'off';
     // The start's lane light picture (TRACK CRASH shatter is rendered exclusively by Phase 5 CinematicFx3D)
     this.laneLight = loadEndArt().then((art) => {
       if (!art) return;
@@ -688,14 +708,31 @@ export class PlayController {
   /**
    * The track and the HUD with every picture and program of theirs made ready on the graphics card (TrackRenderer
    * and Hud, prepare), still behind the loading card: to be waited for before the start, so that the song does not
-   * run on while the picture stands still.
+   * run on while the picture stands still. The song's sound has come by then as well (it was asked for before them), or
+   * this run's show goes by the chart alone and the next run has it.
    */
   async prepare(): Promise<void> {
-    await this.renderer.prepare([this.laneLight]);
+    // (the picture on FEVER's banner as well: the HUD shows the banner once behind the card)
+    await this.renderer.prepare([this.laneLight, picture(emblemUrl('fever'))]);
+    if (this.hearing) await Promise.race([this.hearing, new Promise<void>((done) => window.setTimeout(done, SOUND_WAIT_MS))]);
     if (this.disposed) return;
+    this.takeSound();
     const from = performance.now();
     await this.hud.prepare(this.renderer.geometry.lanes);
     if (!this.disposed) this.setup.canvas.dataset.prepared += ` hud=${Math.round(performance.now() - from)}`;
+  }
+
+  /** The stage's show planned by the song's sound, once that has come (it is never changed in the middle of a run). */
+  private takeSound(): void {
+    const { director, songSound: sound } = this;
+    if (!director || !sound) return;
+    this.songSound = null;
+    // (should it not be one to plan by, the show stays the chart's and the play starts all the same)
+    guard('stage:sound', () => {
+      director.setSound(sound);
+      this.setup.canvas.dataset.stageSound = 'on';
+      this.fitHud();
+    });
   }
 
   /** The play begins: the song's clock runs from here, and the keys are the play's. */
@@ -778,6 +815,7 @@ export class PlayController {
     this.failedLook(false);
     delete this.setup.canvas.dataset.stage;
     delete this.setup.canvas.dataset.stageFx;
+    delete this.setup.canvas.dataset.stageSound;
     delete this.setup.canvas.dataset.stageBackdrop;
     delete this.setup.canvas.dataset.stagePicture;
     delete this.setup.canvas.dataset.stageScene;
@@ -852,6 +890,7 @@ export class PlayController {
       timeScale: this.rate,
     });
     this.renderer.reset();
+    this.takeSound();
     this.director?.reset();
     this.audioReactor.reset();
     this.lastAudioPerfMs = 0;
@@ -1204,9 +1243,13 @@ export class PlayController {
     this.renderer.resize(rect.width, rect.height);
     this.screenHeight = Math.max(1, rect.height);
     this.redrawPaused = true;
-    // the plate keeps clear of the track at the chart's peak tilt and zoom, not only as it is now
-    this.hud.fit(this.renderer.hudPlaneAt(this.director?.moves ? addPose(this.cameraFx.peak(), this.director.heldPose(), { roll: 0, fovScale: 1 }) : this.cameraFx.peak()));
+    this.fitHud();
     this.placeHud();
+  }
+
+  /** The plate keeps clear of the track at the chart's peak tilt and zoom, not only as it is now. */
+  private fitHud(): void {
+    this.hud.fit(this.renderer.hudPlaneAt(this.director?.moves ? addPose(this.cameraFx.peak(), this.director.heldPose(), { roll: 0, fovScale: 1 }) : this.cameraFx.peak()));
   }
 
   /**
@@ -1691,6 +1734,8 @@ export class PlayController {
       if (e.isBreak) this.renderer.missEffect(e.lane, now);
       else if (e.kind === 'tail') this.renderer.releaseEffect(e.lane, now);
       else {
+        // (a note on one of the show's beats strikes that beat harder)
+        this.director?.onHit(this.session.notes[e.noteIndex].t, now);
         const mat = materialOf(this.setup.request.song?.genre, this.director?.visualProfile ?? 'electronic_cyber');
         const inst = resolveInstrumentVoice(this.session.notes[e.noteIndex]?.src, mat);
         this.renderer.hitEffect(e.lane, GRADE_COLORS[e.cls] ?? 0xffffff, now, classifyHitGrade(e.percent, false), e.errorMs !== null, inst);

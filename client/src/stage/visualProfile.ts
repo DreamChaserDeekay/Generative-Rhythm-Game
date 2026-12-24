@@ -119,6 +119,7 @@ export const VISUAL_PROFILE_SPECS: Readonly<Record<VisualProfile, VisualProfileS
   },
 };
 
+// Korean tags go with the English ones that mean the same ('펑크' is both funk and punk: it is in none, and the sound tells).
 const CLASSICAL_KEYWORDS = [
   'classical', 'orchestra', 'symphony', 'concerto', 'sonata', 'piano', 'chamber', 'opera',
   'baroque', 'romantic', 'choral', 'choir', 'acoustic', 'ballad', 'string quartet', 'nocturne',
@@ -127,20 +128,21 @@ const CLASSICAL_KEYWORDS = [
 const JAZZ_KEYWORDS = [
   'jazz', 'lounge', 'bossa', 'chill', 'lofi', 'lo-fi', 'ambient', 'soul', 'r&b', 'rnb',
   'blues', 'swing', 'funk', 'downtempo', 'smooth', 'easy listening', 'new age', 'folk',
-  'fusion', '재즈', '라운지', '로파이',
+  'fusion', '재즈', '라운지', '로파이', '블루스', '소울', '알앤비', '포크', '뉴에이지', '보사노바',
 ];
 const ELECTRONIC_KEYWORDS = [
   'electronica', 'drum n bass', 'drum&bass', 'jungle', 'breakbeat', '드럼앤베이스',
   'electronic', 'edm', 'trance', 'hardcore', 'techno', 'house', 'dubstep', 'dnb', 'drum & bass',
   'drum and bass', 'cyber', 'synthwave', 'electro', 'rave', 'psy', 'breakcore', 'gabber',
   'artcore', 'future bass', 'chiptune', 'eurobeat', 'speedcore', 'frenchcore', 'phonk',
-  'industrial', 'club', 'dance', 'bgm', 'vgm', 'game', '일렉', '트랜스', '하드코어',
+  'industrial', 'club', 'dance', 'bgm', 'vgm', 'game', '일렉', '트랜스', '하드코어', '댄스', '하우스',
+  '테크노', '덥스텝', '게임',
 ];
 const MELODIC_KEYWORDS = [
   'hip hop', 'synthpop', 'synth pop', 'citypop', 'city pop', 'ballad', '발라드', '메탈',
   'pop', 'rock', 'j-pop', 'jpop', 'k-pop', 'kpop', 'anime', 'anison', 'indie', 'metal',
   'punk', 'vocaloid', 'soundtrack', 'ost', 'hip-hop', 'hiphop', 'rap', 'alternative', 'singer',
-  '팝', '록', '애니',
+  '팝', '록', '락', '애니', '가요', '트로트', '힙합', '인디', '보컬로이드',
 ];
 
 export function isVisualProfile(v: unknown): v is VisualProfile {

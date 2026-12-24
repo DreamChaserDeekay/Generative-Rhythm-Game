@@ -305,6 +305,23 @@ def test_stage_script_disk_cache_and_fastapi_route(tmp_path: Path, monkeypatch: 
         assert client.get("/api/songs/ffffffffffffffff/stage-script").status_code == 404
 
 
+def test_a_profile_kept_from_before_its_tag_was_understood_is_put_right(tmp_path: Path) -> None:
+    lib = Library(tmp_path)
+    songs = [("a" * 16, "가요", "melodic_pop"), ("b" * 16, "", "electronic_cyber"), ("c" * 16, "펑크", "electronic_cyber")]
+    for song_id, genre, expected in songs:
+        lib.song_dir(song_id).mkdir(parents=True, exist_ok=True)
+        with lib._lock:
+            lib._db.execute(
+                "INSERT INTO songs (id, title, artist, album, original_name, audio_hash, duration_ms, status, bpm, created_at, genre, visual_profile) "
+                "VALUES (?, 't', 'a', '', 'a.wav', 'h', 120000, 'ready', 104.0, 1.0, ?, 'electronic_cyber')",
+                (song_id, genre),
+            )
+            lib._db.commit()
+        lib.save_analysis(song_id, SAMPLE_ANALYSIS)
+        get_or_create_stage_script(lib, song_id, allow_gemini=False)
+        assert lib.get_song(song_id)["visualProfile"] == expected, genre
+
+
 def test_offline_genre_and_acoustic_visual_profile_classification() -> None:
     # 1) Explicit metadata genre tags (including Korean tags and classic-rock disambiguation)
     assert classify_visual_profile_from_tag("Classical") == "classical"
@@ -320,6 +337,14 @@ def test_offline_genre_and_acoustic_visual_profile_classification() -> None:
     assert classify_visual_profile_from_tag("Lo-Fi Chill") == "jazz_lounge"
     assert classify_visual_profile_from_tag("J-Pop") == "melodic_pop"
     assert classify_visual_profile_from_tag("UK Hardcore / Trance") == "electronic_cyber"
+    for tag in ("가요", "성인가요", "랩/힙합", "인디/락", "트로트"):
+        assert classify_visual_profile_from_tag(tag) == "melodic_pop", tag
+    for tag in ("댄스", "가요 / 댄스", "하우스", "게임음악"):
+        assert classify_visual_profile_from_tag(tag) == "electronic_cyber", tag
+    for tag in ("알앤비/소울", "포크", "뉴에이지"):
+        assert classify_visual_profile_from_tag(tag) == "jazz_lounge", tag
+    assert classify_visual_profile_from_tag("트랩") is None
+    assert classify_visual_profile_from_tag("펑크") is None
     # Word-boundary guard: 'Trap' must not match 'rap', 'Ghost' must not match 'ost'
     assert classify_visual_profile_from_tag("Trap") is None
     assert classify_visual_profile_from_tag("Ghost") is None

@@ -4,18 +4,19 @@ import { picture } from './pictures';
 
 /**
  * Runtime loader & procedural canvas fallback for Phase 5 Gemini 2K emblem masks
- * (`client/public/emblems/{emblem_fever,emblem_milestone,emblem_clear,emblem_crash}.webp`).
+ * (`client/public/emblems/{emblem_clear,emblem_crash}.webp`). The third, `emblem_fever.webp`, is on the HUD's
+ * FEVER banner alone (a CSS mask, Hud.ts): the track draws none of it and has no texture for it.
  *
  * Immediately provides valid GPU textures on frame 0 (synthesized once on offscreen PaintCanvas)
  * so shaders compile and render with zero wait or flicker, then seamlessly upgrades each texture
  * in-place once the WebP mask finishes decoding.
  */
 
-export type EmblemKind = 'fever' | 'milestone' | 'clear' | 'crash';
+export type EmblemKind = 'fever' | 'clear' | 'crash';
+/** The emblems the track draws. */
+type TrackEmblem = Exclude<EmblemKind, 'fever'>;
 
 export interface EmblemTextureSet {
-  fever: THREE.Texture;
-  milestone: THREE.Texture;
   clear: THREE.Texture;
   crash: THREE.Texture;
   /** Re-uploads procedural/loaded pixels after a WebGL context loss & recovery. */
@@ -29,18 +30,18 @@ const EMBLEM_BASE = `${BASE_URL.replace(/\/?$/, '/')}emblems`;
 
 export const EMBLEM_FILES: Readonly<Record<EmblemKind, string>> = {
   fever: 'emblem_fever.webp',
-  milestone: 'emblem_milestone.webp',
   clear: 'emblem_clear.webp',
   crash: 'emblem_crash.webp',
 };
 
-export const EMBLEM_KINDS: readonly EmblemKind[] = ['fever', 'milestone', 'clear', 'crash'];
+export const EMBLEM_KINDS: readonly EmblemKind[] = ['fever', 'clear', 'crash'];
+const TRACK_EMBLEMS: readonly TrackEmblem[] = ['clear', 'crash'];
 
 export function emblemUrl(kind: EmblemKind): string {
   return `${EMBLEM_BASE}/${EMBLEM_FILES[kind]}`;
 }
 
-function paintFallbackEmblem(canvas: PaintCanvas, kind: EmblemKind): void {
+function paintFallbackEmblem(canvas: PaintCanvas, kind: TrackEmblem): void {
   const n = 128;
   canvas.width = n;
   canvas.height = n;
@@ -52,41 +53,7 @@ function paintFallbackEmblem(canvas: PaintCanvas, kind: EmblemKind): void {
   g.fillStyle = '#ffffff';
   const r = n * 0.36;
 
-  if (kind === 'fever') {
-    g.lineWidth = 3.5;
-    g.beginPath();
-    for (let k = 0; k < 6; k++) {
-      const a = (k * Math.PI) / 3 + Math.PI / 6;
-      const x = Math.cos(a) * r * 0.65;
-      const y = Math.sin(a) * r * 0.65;
-      if (k === 0) g.moveTo(x, y);
-      else g.lineTo(x, y);
-    }
-    g.closePath();
-    g.stroke();
-    for (const side of [-1, 1] as const) {
-      g.beginPath();
-      g.moveTo(side * r * 0.72, -r * 0.25);
-      g.lineTo(side * r * 1.22, -r * 0.42);
-      g.lineTo(side * r * 1.05, 0);
-      g.lineTo(side * r * 1.22, r * 0.42);
-      g.lineTo(side * r * 0.72, r * 0.25);
-      g.closePath();
-      g.fill();
-    }
-  } else if (kind === 'milestone') {
-    g.beginPath();
-    for (let k = 0; k < 16; k++) {
-      const a = (k * Math.PI) / 8;
-      const rad = k % 2 === 0 ? r * 1.1 : r * 0.42;
-      const x = Math.cos(a) * rad;
-      const y = Math.sin(a) * rad;
-      if (k === 0) g.moveTo(x, y);
-      else g.lineTo(x, y);
-    }
-    g.closePath();
-    g.fill();
-  } else if (kind === 'clear') {
+  if (kind === 'clear') {
     g.lineWidth = 4;
     g.beginPath();
     g.arc(0, 0, r * 0.85, 0, Math.PI * 2);
@@ -134,18 +101,18 @@ function makeTexture(canvas: PaintCanvas): THREE.Texture {
   return tex;
 }
 
-/** The emblem masks. Each picture on its way is added to `coming`, settled once it is on its texture or cannot be read. */
+/** The track's emblem masks. Each picture on its way is added to `coming`, settled once it is on its texture or cannot be read. */
 export function createEmblemTextures(coming: Promise<unknown>[] = []): EmblemTextureSet {
-  const textures = {} as Record<EmblemKind, THREE.Texture>;
-  for (const kind of EMBLEM_KINDS) {
+  const textures = {} as Record<TrackEmblem, THREE.Texture>;
+  for (const kind of TRACK_EMBLEMS) {
     const c = paintCanvas();
     paintFallbackEmblem(c, kind);
     textures[kind] = makeTexture(c);
   }
-  const all = EMBLEM_KINDS.map((k) => textures[k]);
+  const all = TRACK_EMBLEMS.map((k) => textures[k]);
   let disposed = false;
 
-  for (const kind of EMBLEM_KINDS) {
+  for (const kind of TRACK_EMBLEMS) {
     coming.push(
       picture(emblemUrl(kind)).then((img) => {
         // (one that cannot be read: keep crisp procedural fallback silently)
@@ -159,8 +126,6 @@ export function createEmblemTextures(coming: Promise<unknown>[] = []): EmblemTex
   }
 
   return {
-    fever: textures.fever,
-    milestone: textures.milestone,
     clear: textures.clear,
     crash: textures.crash,
     onContextRestored() {

@@ -47,6 +47,30 @@ it('reuses the shot state across seeks and packs stable camera endpoints', () =>
   expect(ref.previous).toBe(first);
 });
 
+it('moves a shot in one sweep, or on by the bars it is given: off on each bar line, never still, never back', () => {
+  const s = show([]);
+  const ref = restState().shot.current;
+  const plain = { ...ref, t0: 0, t1: 8000 };
+  const steps = [{ t: 0, at: 0 }, { t: 2000, at: 0.3 }, { t: 4000, at: 0.5 }, { t: 6000, at: 0.8 }, { t: 8000, at: 1 }];
+  const phase = (cue: typeof plain, t: number) => {
+    s.shots = [cue];
+    return at(s, t).shot.phase;
+  };
+  expect([0, 2000, 4000, 8000].map((t) => phase(plain, t))).toEqual([0, 0.15625, 0.5, 1]);
+  for (const surge of [0, 0.62]) {
+    const cue = { ...plain, steps, surge };
+    expect(steps.map((x) => +phase(cue, x.t).toFixed(9))).toEqual([0, 0.3, 0.5, 0.8, 1]);
+    for (let t = 20; t <= 8000; t += 20) expect(phase(cue, t)).toBeGreaterThan(phase(cue, t - 20));
+    // how much of a bar's step is made in its first beat, and by its middle
+    const [first, half] = [2500, 3000].map((t) => (phase(cue, t) - 0.3) / 0.2);
+    if (surge > 0) expect(first).toBeGreaterThan(0.6);
+    else expect(first).toBeCloseTo(0.25, 9);
+    expect(half).toBeCloseTo(0.5 + surge / 2, 9);
+  }
+  // the camera is where it was as the bar turns: no jump on the line
+  expect(phase({ ...plain, steps, surge: 0.62 }, 4000.01) - phase({ ...plain, steps, surge: 0.62 }, 3999.99)).toBeLessThan(0.001);
+});
+
 describe('a track', () => {
   const keys: Key[] = [
     { t: 1000, v: 2, ease: 'step' },

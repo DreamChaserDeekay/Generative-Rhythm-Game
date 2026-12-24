@@ -41,9 +41,9 @@ test('Phase 5 GPU probe: combo milestones, FEVER x2-x5 evolution, intro/AP/TRACK
 
   expect(glErrors, glErrors.join('\n')).toEqual([]);
 
-  // 1) All 4 Phase 2 VFX WebPs & all 4 Phase 5 Gemini emblem WebPs actually decoded before measuring
+  // 1) All 4 Phase 2 VFX WebPs & the 2 Phase 5 Gemini emblem WebPs the track draws actually decoded before measuring
   expect(res.vfxCount).toBe(4);
-  expect(res.emblemCount).toBe(4);
+  expect(res.emblemCount).toBe(2);
 
   // 2) Idle 0 draw calls & full-screen on->off roundtrip exactness (<= 1/255)
   expect(res.idleActive).toBe(false);
